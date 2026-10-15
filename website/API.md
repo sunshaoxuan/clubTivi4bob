@@ -1,8 +1,8 @@
 # BobTV 应用端 API 契约
 
-核对日期：2026-09-27。服务基址：`https://bobtv.briconbric.com`。请求正文使用 UTF-8。应用端只访问本站，不需要访问 GitHub。
+核对日期：2026-10-16。服务基址：`https://bobtv.briconbric.com`。请求正文使用 UTF-8。应用端只访问本站，不需要访问 GitHub。
 
-本文依据当前服务端实现编写。现有发布包尚未接入这些新 API。服务端没有公开的报告网页、候选源查询接口、贡献者汇总接口或供应用端使用的 API 密钥。公网 API 可以被其他程序调用，服务端不能证明请求一定来自 BobTV。
+本文依据当前仓库实现编写；生产部署和客户端发行状态需要分别核对。服务端没有公开的报告网页、用户私有投稿查询接口、贡献者汇总接口或供应用端使用的 API 密钥。已登记公共上游的候选查询与订阅接口见 0.1。公网 API 可以被其他程序调用，服务端不能证明请求一定来自 BobTV。
 
 ## 0. 预分类频道快照
 
@@ -12,9 +12,35 @@
 
 有内容时，客户端从同一本站域名请求 `snapshotUrl`，路径格式为 `/api/v1/channel-catalog/snapshots/{sha256}.json.gz`。先核对压缩字节长度和 SHA-256，再解压、验证 `schemaVersion`、`version`、分类树及唯一的频道和线路 ID。快照的 `categories` 带有 `id`、`parentId`、`name`、`sortOrder`；`channels` 带有 `id`、`name`、`categoryId`、`countryCode`、`regionCode`、`sortOrder`、`epgId`、`logoUrl`、`routes`。每条 `routes` 包含 `id`、`url`、`source`、`lastPlayableAt`、`healthScore`。
 
-快照由管理者使用 `publish_channel_catalog.py` 从已整理的 JSON 文件发布。脚本在完整校验后写入不可变压缩文件，最后原子替换 manifest。空目录、无效分类、重复 ID、未通过公开地址检查的线路都不能覆盖上一版。网站目前尚无可发布的已分类频道数据；这套接口不把未经审核的 GitHub 探索结果称为有效线路。客户端继续保留用户订阅、收藏、淘汰记录与本机后备目录。
+快照由定时目录工作进程验证候选媒体后自动发布，也可由管理者使用 `publish_channel_catalog.py` 发布整理好的 JSON。完整校验后先写入不可变压缩文件，再原子替换 manifest。无效分类、重复 ID、未通过公开地址检查的线路不能覆盖上一版。有效空快照用于同步撤回最后的频道。客户端保留用户订阅、收藏、淘汰记录与本机后备目录。
 
-所有 BobTV 安装读取同一份已发布快照。简洁模式在取得网站快照后只展示该共享清单和用户自己的收藏；进阶模式仍可查看本机订阅。客户端每 15 分钟检查一次版本，下载成功后应用新增或撤回的线路。用户在本机淘汰的 URL 仍会被本机屏蔽，网站发布新版不会让该 URL 自动复活。发布操作由管理者执行，本机播放反馈不会自动修改所有用户的共享清单。
+所有 BobTV 安装读取同一份已发布快照。简洁模式在取得网站快照后展示该共享清单和用户自己的收藏；进阶模式仍可查看本机订阅。当前客户端每分钟检查版本，下载成功后应用新增或撤回的线路。本机淘汰仍会屏蔽等价 URL。元数据、权重、删除和淘汰通过持久事件同步；新线路经服务端验证进入快照，具体契约见第 8 节。
+
+## 0.1 公共上游目录与按网络使用的候选线路
+
+2026-10-16 增加六个已登记上游：iptv-org、Free-TV、vbskycn、CCSH、YueChan、fanmingming。注册文件为 website/public_sources.json。播放器、频道数据库及 EPG 工具列为独立资源类型。
+
+- GET /api/v1/channel-catalog/sources：返回 schemaVersion、sources、resources。每个来源包含 id、name、repositoryUrl、playlistUrl、resourceType、rightsStatus、network、notes、geoStatus、allowedCountries、subscriptionUrl、lastRefresh。
+- GET /api/v1/channel-catalog/source-routes?sourceId=iptv-org&limit=100：返回 routes、nextCursor。limit 范围为 1 到 200；下一页将 nextCursor 原值作为 after，来源保持不变。未知来源返回 404，无效游标返回 422。
+- GET /api/v1/channel-catalog/source-playlists/iptv-org.m3u：返回标准 M3U，现有客户端可通过已有订阅入口导入。目录中的 subscriptionUrl 为本站相对路径。空来源返回仅含 #EXTM3U 的有效空清单，未知来源返回 404。
+
+以上响应均为 Cache-Control: no-store。来源目录和候选订阅公开可查询；用户提交到旧 /source-candidates 的私有待审内容仍保持私有。旧 /api/v1/sources 继续表示直接播放地址，不写入上游 M3U 链接。
+
+每条候选包含稳定 id、name、url、group、sourceId、access、verification。access 的字段如下：
+
+| 字段 | 含义 |
+| --- | --- |
+| geoStatus | unknown 或 restricted。restricted 来自上游明确的 Geo-blocked 标签。 |
+| allowedCountries | 本次六源无经核实的逐条观看白名单，统一为 null。tvg-country、频道所属国家及分类不能生成观看白名单。 |
+| network | public、ipv6、operator-multicast。public 表示普通公网协议，观看地域仍可能未知；域名线路可能有额外运营商限制。 |
+| availability | unknown 或 not-24-7，后者来自上游明确标注。 |
+| evidenceUrl | 原始上游仓库，供追溯该条限制标签。 |
+
+verification 包含 scope=catalog-server、state、checkedAt、successAt，时间为 Unix 秒或 null。state 为 candidate、network-required、server-verified、server-unverified。验证只代表当前目录服务器网络，未记录服务器所在国家时不得推定观看地区。暂时失败不生成永久淘汰。组播候选只记录 239/8 的 RTP/UDP 地址，需要匹配的 IPTV 接入网络，服务器不探测、不转发。
+
+M3U 导出在名称中保留 [Geo-blocked]、[IPv6]、[IPTV Multicast] 和 [Not 24/7] 提示。此导出包含未验证候选，适用用户可以使用自己的网络测试。它与供所有安装自动同步的已验证快照分别提供。每条记录含稳定 bobtv-route-id，当前解析器以此区分同一 tvg-id 的多条线路，并将这些本站直播记录保持为直播类型；原 tvg-id 继续用于 EPG。旧客户端需要更新后获得多线路保留修复。
+
+通过既有服务端验证的 HTTP(S) 线路继续进入频道快照。快照 route 新增可选 origins 数组，每项为 sourceId 与上述 access；允许最多六个不同来源。现有客户端保留原有同步行为，新增结构化标签尚未新增客户端展示界面。rightsStatus 保留 unverified，不影响本次技术导入流程。
 
 ## 1. 已审核视频源目录
 

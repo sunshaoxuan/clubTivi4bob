@@ -108,5 +108,67 @@ http://example.com/valid
       expect(result.channelCount, 1);
       expect(result.channels[0].name, 'Valid Channel');
     });
+
+    test('keeps catalog routes with the same EPG ID independently', () {
+      const content = '''#EXTM3U
+#EXTINF:-1 bobtv-route-id="route-aaaaaaaaaaaaaaaaaaaaaaaa" tvg-id="regional" group-title="Movies",Regional [Geo-blocked]
+https://media.example.org/a.m3u8
+#EXTINF:-1 bobtv-route-id="route-bbbbbbbbbbbbbbbbbbbbbbbb" tvg-id="regional" group-title="Movies",Regional [IPv6]
+https://[2606:4700:4700::1111]/b.m3u8
+#EXTINF:-1 bobtv-route-id="route-cccccccccccccccccccccccc" group-title="Series",IPTV [IPTV Multicast]
+rtp://239.76.0.1:1234
+''';
+      final result = parser.parse(content, providerId: 'catalog');
+      expect(result.hasErrors, false);
+      expect(result.channels.map((c) => c.id).toSet(), {
+        'catalog_route-aaaaaaaaaaaaaaaaaaaaaaaa',
+        'catalog_route-bbbbbbbbbbbbbbbbbbbbbbbb',
+        'catalog_route-cccccccccccccccccccccccc',
+      });
+      expect(
+        result.channels.take(2).map((c) => c.tvgId),
+        everyElement('regional'),
+      );
+      expect(
+        result.channels.map((c) => c.streamType),
+        everyElement(StreamType.live),
+      );
+      expect(result.channels[0].displayName, 'Regional [Geo-blocked]');
+      expect(result.channels[1].displayName, 'Regional [IPv6]');
+      expect(result.channels[2].streamUrl, 'rtp://239.76.0.1:1234');
+      expect(
+        parser.parse(content, providerId: 'catalog').channels.map((c) => c.id),
+        result.channels.map((c) => c.id),
+      );
+    });
+
+    test('invalid catalog IDs retain ordinary provider semantics', () {
+      for (final routeId in [
+        'route-short',
+        'route-Zaaaaaaaaaaaaaaaaaaaaaaa',
+        'other',
+      ]) {
+        final content =
+            '''#EXTM3U
+#EXTINF:-1 bobtv-route-id="$routeId" tvg-id="original" group-title="Movies",Film
+https://media.example.org/movie.mp4
+''';
+        final channel = parser.parse(content, providerId: 'p').channels.single;
+        expect(channel.id, 'p_original');
+        expect(channel.streamType, StreamType.vod);
+      }
+    });
+
+    test('preserves commas and keeps display text out of attributes', () {
+      const content = '''#EXTM3U
+#EXTINF:-1 tvg-id="original" tvg-name="" group-title="Music, Arts",Arts, Culture tvg-id="display"
+https://media.example.org/arts.m3u8
+''';
+      final channel = parser.parse(content, providerId: 'p').channels.single;
+      expect(channel.name, 'Arts, Culture tvg-id="display"');
+      expect(channel.groupTitle, 'Music, Arts');
+      expect(channel.tvgId, 'original');
+      expect(channel.id, 'p_original');
+    });
   });
 }

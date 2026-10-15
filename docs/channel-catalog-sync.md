@@ -182,6 +182,52 @@ databases. It covers initialization, classification propagation, stale
 inventory, additive weights, candidate validation, deletion and fresh-client
 bootstrap. No test route is written to the production catalog.
 
+## Public upstream imports
+
+The six upstreams in website/public_sources.json are independent of the legacy
+direct-stream /api/v1/sources contract. public_source_catalog.py fetches only
+registered playlists, validates every redirect and resolved address with the
+existing public HTTP transport, and bounds each response to 8 MiB and 40,000
+entries. m3u-ipytv 1.0.2 parses entries; upstream parser warnings are disabled
+to avoid logging credentials. Custom player headers and DRM options are skipped.
+
+The public_sources_v1 migration adds two tables to the existing inventory
+database. It runs transactionally and once, preserves route IDs, manual edits
+and tombstones, and is safe to reopen. Older runtimes ignore these tables on
+rollback. An explicit immediate transaction includes migration DDL and its
+version marker, serializes concurrent initializations, and permits retry after
+an interrupted migration. Category segments exceeding the snapshot's 64-character
+limit are skipped before storage. Per-source refreshes replace active membership atomically. Failed,
+empty, oversized or structurally incomplete imports keep the last good data.
+Historical HTTP provenance remains attached to previously verified routes.
+
+Install bobtv-public-sources.service and bobtv-public-sources.timer alongside
+the existing catalog worker. The timer wakes hourly; successful sources refresh
+after six hours and failures retry after one hour. A run with any failed source
+exits nonzero while retaining successful independent imports. The existing
+five-minute catalog worker verifies candidates and publishes snapshots.
+Full failing verification batches record attempt times without incrementing
+failure counts, so later candidates can advance without globally retiring routes.
+
+GET /api/v1/channel-catalog/sources exposes registry and refresh state.
+GET /api/v1/channel-catalog/source-routes provides bounded keyset pagination.
+GET /api/v1/channel-catalog/source-playlists/{source_id}.m3u exports current
+safe candidates for the existing client subscription workflow. Blocked/deleted
+routes are filtered from JSON and M3U exports. Multicast candidates are retained
+only in this discovery directory and never enter the HTTP verifier or snapshots.
+
+Access labels keep geographic restrictions, IPv6 and operator multicast apart.
+Unknown viewing countries remain null, including when tvg-country is present.
+Server verification is scoped to catalog-server, with no global reachability
+claim. Snapshot route.origins carries sourceId and access for each upstream;
+the current client ignores extra fields and requires its own UI change to show
+these structured labels. Candidate M3U names carry visible restriction suffixes.
+Each exported record has a stable bobtv-route-id. The updated client uses it
+for route-level identity while retaining tvg-id for EPG, and treats these
+registered live subscriptions as live even under a Movies or Series group.
+Older client versions need the parser update to preserve multiple routes with
+one EPG ID. Names keep commas outside quoted attribute values.
+
 ## Acceptance checks
 
 Verify an empty server, offline launch, interrupted download, hash mismatch,

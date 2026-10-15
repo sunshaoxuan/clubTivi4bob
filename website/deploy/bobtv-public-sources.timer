@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh BobTV public playlists hourly
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

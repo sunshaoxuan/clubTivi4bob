@@ -55,16 +55,26 @@ class M3uParser {
     if (url.isEmpty) return null;
 
     // Parse #EXTINF:-1 tvg-id="..." tvg-name="..." ... , Channel Name
-    final attrs = _parseAttributes(extInf);
-    final displayName = _parseDisplayName(extInf);
+    final separator = _nameSeparator(extInf);
+    final attrs = _parseAttributes(
+      separator < 0 ? extInf : extInf.substring(0, separator),
+    );
+    final displayName = separator < 0
+        ? ''
+        : extInf.substring(separator + 1).trim();
 
     if (displayName.isEmpty && attrs['tvg-name'] == null) return null;
 
     final name = displayName.isNotEmpty ? displayName : attrs['tvg-name']!;
 
-    // Generate a stable ID from provider + tvg-id or URL
+    // BobTV subscriptions preserve each route while sharing the original EPG ID.
     final tvgId = attrs['tvg-id'];
-    final channelId = tvgId != null && tvgId.isNotEmpty
+    final routeId = attrs['bobtv-route-id'];
+    final isCatalogRoute =
+        routeId != null && RegExp(r'^route-[a-f0-9]{24}$').hasMatch(routeId);
+    final channelId = isCatalogRoute
+        ? '${providerId}_$routeId'
+        : tvgId != null && tvgId.isNotEmpty
         ? '${providerId}_$tvgId'
         : '${providerId}_${url.hashCode}';
 
@@ -85,7 +95,9 @@ class M3uParser {
       groupTitle: _emptyToNull(attrs['group-title']),
       channelNumber: channelNumber,
       streamUrl: url,
-      streamType: _inferStreamType(attrs, url),
+      streamType: isCatalogRoute
+          ? StreamType.live
+          : _inferStreamType(attrs, url),
     );
   }
 
@@ -103,11 +115,14 @@ class M3uParser {
     return attrs;
   }
 
-  /// Extract the display name (after the last comma in #EXTINF line).
-  String _parseDisplayName(String extInf) {
-    final commaIndex = extInf.lastIndexOf(',');
-    if (commaIndex == -1) return '';
-    return extInf.substring(commaIndex + 1).trim();
+  /// Attribute values may contain commas; the first unquoted comma starts the name.
+  int _nameSeparator(String extInf) {
+    var quoted = false;
+    for (var i = 0; i < extInf.length; i++) {
+      if (extInf[i] == '"') quoted = !quoted;
+      if (extInf[i] == ',' && !quoted) return i;
+    }
+    return -1;
   }
 
   StreamType _inferStreamType(Map<String, String> attrs, String url) {

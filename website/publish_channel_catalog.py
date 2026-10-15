@@ -2,8 +2,8 @@
 
 Usage: python publish_channel_catalog.py catalog.json
 The input contains schemaVersion, version, categories, and channels as
-described in docs/channel-catalog-sync.md. Empty catalogs are rejected so a
-mistaken publication cannot erase a working client catalog.
+described in docs/channel-catalog-sync.md. Valid empty catalogs synchronize
+withdrawals; invalid or partial inputs never replace the last valid snapshot.
 """
 
 import gzip
@@ -19,6 +19,7 @@ from pathlib import Path
 from channel_catalog import DATA, DIRECTORY
 from source_registry import validate_public_url
 from catalog_inventory import validate_media_url
+from public_source_catalog import SOURCES, validate_access
 
 IDENTIFIER = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
 MAX_CHANNELS = 10000
@@ -82,8 +83,22 @@ def validate(payload):
             validate_public_url(channel["logoUrl"])
         channel_ids.add(channel_id)
         for route in channel["routes"]:
-            if not isinstance(route, dict) or set(route) - {'revision'} != {"id", "url", "source", "lastPlayableAt", "healthScore"}:
+            if not isinstance(route, dict) or set(route) - {'revision', 'origins'} != {"id", "url", "source", "lastPlayableAt", "healthScore"}:
                 raise ValueError("Invalid route")
+            if 'origins' in route:
+                origins = route['origins']
+                if not isinstance(origins, list) or not 1 <= len(origins) <= len(SOURCES):
+                    raise ValueError('Invalid route origins')
+                seen_origins = set()
+                for origin in origins:
+                    if (not isinstance(origin, dict) or set(origin) != {'sourceId', 'access'}
+                            or not isinstance(origin['sourceId'], str) or origin['sourceId'] not in SOURCES
+                            or origin['sourceId'] in seen_origins):
+                        raise ValueError('Invalid route origin')
+                    validate_access(origin['access'])
+                    if origin['access']['network'] == 'operator-multicast':
+                        raise ValueError('Multicast is discovery-only')
+                    seen_origins.add(origin['sourceId'])
             if 'revision' in route and (type(route['revision']) is not int or route['revision'] < 0):
                 raise ValueError('Invalid route revision')
             route_id = route["id"]

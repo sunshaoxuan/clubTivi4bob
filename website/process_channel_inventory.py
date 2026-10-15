@@ -17,6 +17,7 @@ from urllib.parse import urljoin, urlsplit
 from catalog_inventory import DATA, database, ingest, validate_media_url
 from route_identity import canonical_route_url
 from publish_channel_catalog import publish
+from public_source_catalog import origins_for
 
 
 def _public_target(url):
@@ -159,7 +160,10 @@ def _verify_pending(data_dir, limit, verifier):
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         results=list(pool.map(verifier,[row['url'] for row in pending]))
     # A disconnected verifier must not mark the entire shared catalog dead.
-    if len(results)>=8 and not any(results): return len(pending)
+    if len(results)>=8 and not any(results):
+        with database(data_dir) as conn:
+            conn.executemany("UPDATE routes SET checked_at=? WHERE digest=?", [(now,row['digest']) for row in pending])
+        return len(pending)
     with database(data_dir) as conn:
         for row,success in zip(pending,results):
             conn.execute("UPDATE routes SET checked_at=?,success_at=CASE WHEN ? THEN ? ELSE success_at END,failures=CASE WHEN ? THEN 0 ELSE failures+1 END WHERE digest=?",(now,success,now,success,row['digest']))
@@ -186,6 +190,7 @@ def process(data_dir=DATA, limit=120, verifier=probe):
         with database(data_dir) as conn:
             rows = conn.execute("SELECT * FROM routes WHERE blocked=0 AND deleted=0 AND success_at>=? AND failures<3 ORDER BY group_name,name,digest", (now - 7 * 86400,)).fetchall()
             blocked = {canonical_route_url(row[0]) for row in conn.execute("SELECT url FROM routes WHERE blocked=1 OR deleted=1")}
+            origins = origins_for(conn)
         categories = {}
         channels = {}
         for row in rows:
@@ -206,6 +211,8 @@ def process(data_dir=DATA, limit=120, verifier=probe):
             learned = (row['success_votes'] + 4) / (row['success_votes'] + row['failure_votes'] + 5)
             score = max(.1, .8 - row['failures'] * .2) * (1-confidence) + learned * confidence
             channel["routes"].append({"id": "route-" + row["digest"][:24], "url": row["url"], "source": row["source"], "lastPlayableAt": datetime.fromtimestamp(row["success_at"], timezone.utc).isoformat().replace("+00:00", "Z"), "healthScore": score, 'revision':row['revision']})
+            if row["digest"] in origins:
+                channel["routes"][-1]["origins"] = origins[row["digest"]]
         # Keep prior reviewed routes until their inventory record is verified.
         if current:
             inventory_urls = {canonical_route_url(row["url"]) for row in rows}

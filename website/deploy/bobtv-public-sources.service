@@ -1,0 +1,15 @@
+[Unit]
+Description=Refresh BobTV public playlist inventory
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=bobtv
+Group=bobtv
+WorkingDirectory=/opt/bobtv/site
+Environment=BOBTV_DATA_DIR=/var/lib/bobtv
+ExecStart=/opt/bobtv/venv/bin/python /opt/bobtv/site/public_source_catalog.py
+TimeoutStartSec=600
+NoNewPrivileges=true
+PrivateTmp=true

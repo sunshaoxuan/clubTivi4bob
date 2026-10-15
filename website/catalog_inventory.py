@@ -99,11 +99,23 @@ def database(data_dir=None):
     conn.execute('CREATE TABLE IF NOT EXISTS route_origins (digest TEXT NOT NULL, source TEXT NOT NULL, PRIMARY KEY(digest,source))')
     try:
         with conn:
+            # Include schema DDL in one transaction across concurrent startup workers.
+            conn.execute('BEGIN IMMEDIATE')
             _migrate_route_identity(conn)
+            _migrate_public_sources(conn)
             conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS routes_url_unique ON routes(url)')
             yield conn
     finally:
         conn.close()
+
+
+def _migrate_public_sources(conn):
+    if conn.execute("SELECT 1 FROM catalog_migrations WHERE name='public_sources_v1'").fetchone():
+        return
+    conn.execute("CREATE TABLE public_source_routes (source_id TEXT NOT NULL, digest TEXT NOT NULL, url TEXT NOT NULL, name TEXT NOT NULL, group_name TEXT NOT NULL, access TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(source_id,digest))")
+    conn.execute("CREATE INDEX public_source_route_digest ON public_source_routes(digest)")
+    conn.execute("CREATE TABLE public_source_refreshes (source_id TEXT PRIMARY KEY, attempted_at INTEGER NOT NULL, succeeded_at INTEGER, status TEXT NOT NULL, discovered INTEGER NOT NULL, retained INTEGER NOT NULL, skipped INTEGER NOT NULL)")
+    conn.execute("INSERT INTO catalog_migrations VALUES ('public_sources_v1')")
 
 
 def ingest(rows, fingerprint, data_dir=None):

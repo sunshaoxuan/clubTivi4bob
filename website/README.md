@@ -94,6 +94,21 @@ The package mirror alone does not update the static feature descriptions.
 
 ## Endpoints
 
+Public upstream imports are provided by public_source_catalog.py and the six
+entries in public_sources.json. Install the new bobtv-public-sources service
+and timer as well as the existing catalog worker. Source refreshes are bounded,
+idempotent and independent; they retain the last successful result on failure.
+See API.md section 0.1 and docs/channel-catalog-sync.md for restriction semantics,
+public candidate subscriptions and verified snapshot publication.
+
+- GET /api/v1/channel-catalog/sources: upstream registry, network conditions,
+  restriction uncertainty, subscription paths and last refresh state.
+- GET /api/v1/channel-catalog/source-routes?sourceId=iptv-org: paginated current
+  candidates with geographic/network metadata and server-scoped verification.
+- GET /api/v1/channel-catalog/source-playlists/{source_id}.m3u: standard M3U for
+  the existing client subscription workflow, with visible restriction labels.
+  This includes unverified candidates; server-verified snapshots remain separate.
+
 The shared installation inventory is implemented separately from the legacy
 opt-in reviewed-source directory. Every installation contributes public TV
 metadata in batches through `POST /api/v1/channel-catalog/inventory`.
@@ -116,11 +131,11 @@ and manual; it does not govern the new shared channel inventory.
 - `POST /api/v1/logs`: `Content-Type: application/x-ndjson`, at most 1 MiB and 5000 lines. Every line is a JSON object with `time` and `event`; only `time`, `event`, `source`, `fatal`, `uptimeSeconds`, `rssBytes`, `maxRssBytes`, and `platform` are accepted. Successful responses return `201` and a SHA-256 `id`; repeated bodies return `200`. Invalid payloads return `415`, `422`, or `413`. Requests are capped at 300/hour per origin-visible IP with `429` and `Retry-After`. Behind Cloudflare this may group visitors by edge address; the proxy overwrites untrusted incoming `X-Forwarded-For`.
 - `GET /api/v1/sources`: reviewed public HTTPS playback URLs and counts of distinct anonymous reports received in the last 30 minutes. `Cache-Control: no-store`. An empty catalog is valid. Counts are untrusted client feedback, never independent availability verification.
 - `POST /api/v1/source-reports`: JSON with exactly `sourceId`, a stable client-generated 64-character lowercase hexadecimal `fingerprint`, and boolean `playable`. Maximum 512 bytes. Only IDs in the reviewed catalog are accepted. `202` means the observation was stored, `404` means unknown ID, `413`/`415`/`422` reject invalid input, `429` has `Retry-After`. Reports are deduplicated per source/fingerprint/5-minute bucket, expire after 30 minutes, and are capped at 100,000 live rows and 3,600 attempts/hour per origin-visible IP. No playlist URL, token, stream headers, raw MAC address, or account data may be reported. The server stores only the SHA-256 digest of the fingerprint. Client observations cannot establish trust in a source.
-- `POST /api/v1/source-candidates`: explicit opt-in contribution of a public HTTPS playback URL for private review. JSON fields are exactly `name`, `url`, `device` (`Windows`, `Android`, `iOS`, `macOS`, `Linux`, or `Other`), `fingerprint` as above, and `consent: true`, maximum 4 KiB. The server records source name/URL, IP, coarse device category, and country code when a trusted Cloudflare edge supplied it. Only the SHA-256 digest of the fingerprint is stored, allowing continuity across IP changes during retention. It rejects credentials, query parameters, fragments, IP literals, custom ports, and private hostnames. Pending sources are not served to other clients and are removed after 14 days unless resubmitted. No public read endpoint exposes candidates or contributor attribution. Thirty attempts/hour per visible origin and 10,000 live records bound abuse. The `cloudflare_ranges.json` trust list comes from Cloudflare's published IP ranges and needs maintenance when Cloudflare changes them.
+- `POST /api/v1/source-candidates`: explicit opt-in contribution of a public HTTPS playback URL for private review. JSON fields are exactly `name`, `url`, `device` (`Windows`, `Android`, `iOS`, `macOS`, `Linux`, or `Other`), `fingerprint` as above, and `consent: true`, maximum 4 KiB. The server records source name/URL, IP, coarse device category, and country code when a trusted Cloudflare edge supplied it. Only the SHA-256 digest of the fingerprint is stored, allowing continuity across IP changes during retention. It rejects credentials, query parameters, fragments, IP literals, custom ports, and private hostnames. Pending sources are not served to other clients and are removed after 14 days unless resubmitted. No public read endpoint exposes these private submitted candidates or contributor attribution. Thirty attempts/hour per visible origin and 10,000 live records bound abuse. The `cloudflare_ranges.json` trust list comes from Cloudflare's published IP ranges and needs maintenance when Cloudflare changes them.
 
 The reviewed catalog lives in `sources.json` and is versioned with the site. Entries require unique lowercase IDs, names, and publicly distributable HTTPS URLs without credentials, query parameters, fragments, IP literals, or custom ports. The server never probes client-supplied URLs and never publishes client-submitted URLs automatically. Review pending records through private server access, confirm redistribution permission and playback from relevant networks, then add approved entries to `sources.json` through version control. An empty catalog is safer than advertising an unverified source. Client integration is specified in `SOURCE_INTEGRATION_PROMPT.md`.
 
-For faster first launch, prepare a separate preclassified channel JSON file with the schema in `API.md`, then run `BOBTV_DATA_DIR=/var/lib/bobtv python publish_channel_catalog.py /path/to/reviewed-channel-catalog.json` as the `bobtv` user. Its manifest and compressed snapshots live in `/var/lib/bobtv/channel-catalog`. The reviewed source endpoint remains independent. The publisher refuses empty or invalid catalogs and does not fetch GitHub sources on its own.
+For faster first launch, prepare a separate preclassified channel JSON file with the schema in `API.md`, then run `BOBTV_DATA_DIR=/var/lib/bobtv python publish_channel_catalog.py /path/to/reviewed-channel-catalog.json` as the `bobtv` user. Its manifest and compressed snapshots live in `/var/lib/bobtv/channel-catalog`. The reviewed source endpoint remains independent. The publisher rejects invalid catalogs and accepts valid empty snapshots for withdrawals. Upstream fetching is handled by the separate import worker.
 
 No client authentication material is embedded in a public application. The API is a public, rate-limited intake. Caller identity is not established by the returned digest. Uploaded logs are private on disk, have no public read route, and are pruned after 14 days when another upload arrives. Server storage is capped at 512 MiB. Schedule `prune.py` daily so retention also runs during idle periods.
 

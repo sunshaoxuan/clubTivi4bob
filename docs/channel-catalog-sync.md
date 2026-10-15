@@ -209,6 +209,47 @@ five-minute catalog worker verifies candidates and publishes snapshots.
 Full failing verification batches record attempt times without incrementing
 failure counts, so later candidates can advance without globally retiring routes.
 
+### Automatic classification and channel matching
+
+channel_matching.py runs in the existing catalog worker before publication.
+Its versioned channel_matching_v1 migration adds persistent channel identities
+and route assignments, retaining the current published IDs on first startup.
+Category changes do not regenerate channel identity. Manual names, categories,
+explicit merges, transfers and global tombstones remain authoritative.
+
+Known station names, explicit aliases and compatible EPG evidence attach new
+routes across upstream groups to existing channels. Country, province, language,
+time-shift and independent 4K/8K variants guard matching. Conflicting or ambiguous
+evidence remains pending and is reconsidered on later worker runs. Verified
+unresolved routes retain separate identities. Chinese province and international
+country labels reuse the client classifier's exported rules; regenerate them
+with dart run tool/export_channel_classification.dart after classifier changes.
+
+The inventory transaction commits migrations and assignments together. Existing
+production manual-edit columns are preserved. Previously verified routes remain
+published through catalog-server failures until an explicit deletion/retirement;
+recent verification state and regional reachability remain separate observations.
+source-routes exposes channelId and matching.state/reason for audit. A matching
+assignment alone does not bypass media validation or publish a candidate.
+
+Permanent retirement and deletion are keyed by canonical route URL and remain
+authoritative through source refresh, name/EPG matching and publication. A new
+upstream membership, route ID, hostname case, default port or recent successful
+probe cannot clear a tombstone. Source JSON and M3U exports exclude these routes.
+Independent replacement URLs may join the same channel without reinstating its
+old URLs. Client synchronization preserves its local/global blocked registry
+even if a newer snapshot supplies a new route ID and recent verification data.
+
+For deployments onto an independently extended runtime, preserve its app routers,
+inventory migrations and worker modules. Add the public-source router explicitly
+and deploy only the matching/import/publishing modules and rules. Back up SQLite
+with its backup API and preserve the current manifest and immutable snapshots.
+Run the new worker against that backup first, checking retained channel IDs,
+route membership and an unchanged second publication. Rollback restores the prior
+worker/publisher/app files and disables the new upstream timer; the older runtime
+ignores added tables. Restore the database only during a coordinated write pause
+when reverting data is explicitly necessary, to avoid losing later user edits.
+
 GET /api/v1/channel-catalog/sources exposes registry and refresh state.
 GET /api/v1/channel-catalog/source-routes provides bounded keyset pagination.
 GET /api/v1/channel-catalog/source-playlists/{source_id}.m3u exports current

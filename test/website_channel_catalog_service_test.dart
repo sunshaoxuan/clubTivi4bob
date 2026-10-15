@@ -16,8 +16,9 @@ class _CatalogApi extends BobTvApiClient {
 
   Map<String, Object?>? catalog;
   String version = '2026-09-28.1';
+  List<String> blockedRoutes = [];
   @override
-  Future<List<String>> fetchCatalogBlockedRoutes() async => const [];
+  Future<List<String>> fetchCatalogBlockedRoutes() async => blockedRoutes;
 
   List<int> get bytes => gzip.encode(utf8.encode(jsonEncode(catalog)));
 
@@ -60,7 +61,10 @@ Map<String, Object?> _catalog() => {
       'epgId': 'cctv5plus',
       'logoUrl': null,
       'routes': [
-        <String,Object?>{'id': 'route-one', 'url': 'https://media.example.org/live.m3u8'},
+        <String, Object?>{
+          'id': 'route-one',
+          'url': 'https://media.example.org/live.m3u8',
+        },
       ],
     },
   ],
@@ -402,6 +406,80 @@ void main() {
     expect(await service.sync(), 0);
     expect(service.state.value.error, isFalse);
   });
+
+  for (final global in [false, true]) {
+    test(
+      'replacement sync retains ${global ? "global" : "local"} retirement despite a new route ID',
+      () async {
+        final database = db.AppDatabase.forTesting(NativeDatabase.memory());
+        const oldUrl = 'https://media.example.org/live.m3u8';
+        const newUrl = 'https://media.example.org/replacement.m3u8';
+        final api = _CatalogApi(_catalog());
+        final service = WebsiteChannelCatalogService(
+          database: database,
+          api: api,
+        );
+        addTearDown(() async {
+          service.dispose();
+          await database.close();
+        });
+        expect(await service.sync(), 1);
+        await database.upsertStreamChecks([
+          db.StreamChecksCompanion.insert(
+            streamUrl: oldUrl,
+            providerId: WebsiteChannelCatalogService.providerId,
+            channelId: '${WebsiteChannelCatalogService.providerId}:route-one',
+            lastCheckedAt: Value(
+              DateTime.now().subtract(const Duration(days: 1)),
+            ),
+            retired: const Value(true),
+          ),
+        ]);
+        if (global) {
+          api.blockedRoutes = [oldUrl];
+        } else {
+          await database.blockAndDeleteStreamUrl(
+            oldUrl,
+            reason: 'permanent_retirement',
+          );
+        }
+        final updated = _catalog();
+        final channel = (updated['channels'] as List).single as Map;
+        channel['routes'] = [
+          {
+            'id': 'route-reintroduced',
+            'url': 'https://MEDIA.EXAMPLE.ORG:443/live.m3u8',
+            'lastPlayableAt': DateTime.now().toUtc().toIso8601String(),
+          },
+          {
+            'id': 'route-replacement',
+            'url': newUrl,
+            'lastPlayableAt': DateTime.now().toUtc().toIso8601String(),
+          },
+        ];
+        for (final version in ['2026-09-28.2', '2026-09-28.3']) {
+          api.version = version;
+          api.catalog = {...updated, 'version': version};
+          expect(await service.sync(), 1);
+          final rows = await database.getChannelsForProvider(
+            WebsiteChannelCatalogService.providerId,
+          );
+          expect(rows.map((r) => r.streamUrl), [newUrl]);
+          expect(rows.single.name, 'CCTV-5+ 体育赛事');
+          expect(await database.getBlockedStreamUrls(), contains(oldUrl));
+          final checks = await database.getAllStreamChecks();
+          expect(
+            checks.singleWhere((r) => r.streamUrl == oldUrl).retired,
+            isTrue,
+          );
+          expect(
+            checks.singleWhere((r) => r.streamUrl == newUrl).retired,
+            isFalse,
+          );
+        }
+      },
+    );
+  }
 
   test(
     'shared categories include routes without matching name keywords',

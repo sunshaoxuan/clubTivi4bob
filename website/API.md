@@ -26,7 +26,7 @@
 
 以上响应均为 Cache-Control: no-store。来源目录和候选订阅公开可查询；用户提交到旧 /source-candidates 的私有待审内容仍保持私有。旧 /api/v1/sources 继续表示直接播放地址，不写入上游 M3U 链接。
 
-每条候选包含稳定 id、name、url、group、sourceId、access、verification。access 的字段如下：
+每条候选包含稳定 id、name、url、group、sourceId、access、verification，以及 channelId 和 matching。channelId 为后台持久频道身份或尚未处理时的 null；matching.state 为 assigned 或 pending，reason 记录匹配依据或歧义原因。该归属不代表媒体已经通过验证。access 的字段如下：
 
 | 字段 | 含义 |
 | --- | --- |

@@ -101,6 +101,21 @@ idempotent and independent; they retain the last successful result on failure.
 See API.md section 0.1 and docs/channel-catalog-sync.md for restriction semantics,
 public candidate subscriptions and verified snapshot publication.
 
+The catalog worker also runs persistent automatic classification and matching
+through channel_matching.py and channel_classification_rules.json. Existing
+published channel IDs are seeded once; explicit aliases and compatible EPG
+evidence add routes to those identities across source groups. Manual edits,
+merges, transfers and tombstones remain authoritative. Unresolved evidence stays
+pending for later worker runs. The client classifier supplies the exported
+province/country tables. Ordinary snapshot synchronization uses the existing
+client release; no additional subscription or new desktop package is required.
+
+When the live runtime includes modules absent from the checkout, preserve its
+app routers and inventory migration chain and add only the public-source router
+and changed modules. Back up the inventory and current immutable snapshot, run
+the worker on that copy, and check stable IDs and a repeated unchanged publish
+before cutover. Detailed deployment and rollback constraints are in the sync doc.
+
 - GET /api/v1/channel-catalog/sources: upstream registry, network conditions,
   restriction uncertainty, subscription paths and last refresh state.
 - GET /api/v1/channel-catalog/source-routes?sourceId=iptv-org: paginated current

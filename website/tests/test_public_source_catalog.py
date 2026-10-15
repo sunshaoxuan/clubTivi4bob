@@ -57,6 +57,21 @@ def test_all_sources_and_non_playlist_resource_types(tmp_path, monkeypatch):
     assert json.loads(Path(__file__).parents[1].joinpath("sources.json").read_bytes()) == {"sources": []}
 
 
+def test_source_route_exposes_automatic_existing_channel_assignment(tmp_path, monkeypatch):
+    body = playlist(entry('CCTV-1', url='https://media.example.org/one.m3u8'))
+    import_one(tmp_path, body=body)
+    process(tmp_path, verifier=lambda _: True)
+    identity = snapshot(tmp_path)['channels'][0]['id']
+    body = playlist(entry('CCTV1HD', url='https://media.example.org/two.m3u8'))
+    import_one(tmp_path, 'free-tv', body)
+    process(tmp_path, verifier=lambda _: True)
+    response = client(tmp_path, monkeypatch).get('/api/v1/channel-catalog/source-routes?sourceId=free-tv')
+    item = response.json()['routes'][0]
+    assert item['channelId'] == identity
+    assert item['matching']['state'] == 'assigned'
+    assert item['verification']['state'] == 'server-verified'
+
+
 def test_migration_is_idempotent_and_preserves_existing_routes(tmp_path):
     ingest([dict(name="Original", url="https://media.example.org/old.m3u8", group="其他", source="old", blocked=True)], "a" * 64, tmp_path)
     with database(tmp_path) as conn:
@@ -207,6 +222,39 @@ def test_route_dedup_and_manual_classification_and_tombstones(tmp_path, monkeypa
     process(tmp_path, limit=0)
     assert snapshot(tmp_path)["channels"] == []
     assert client(tmp_path, monkeypatch).get("/api/v1/channel-catalog/source-routes?sourceId=iptv-org").json()["routes"] == []
+
+
+@pytest.mark.parametrize("kind", ["delete", "retire"])
+def test_replacement_merges_without_restoring_retired_route(tmp_path, monkeypatch, kind):
+    old_url = "https://media.example.org/live.m3u8"
+    new_url = "https://media.example.org/replacement.m3u8"
+    old = import_one(tmp_path, body=playlist(entry("CCTV-1", old_url)))[0]
+    process(tmp_path, verifier=lambda _: True)
+    identity = snapshot(tmp_path)["channels"][0]["id"]
+    ingest_events([dict(id="e" * 32, kind=kind, url=old_url)], "a" * 64, tmp_path)
+    process(tmp_path, limit=0)
+    assert snapshot(tmp_path)["channels"] == []
+    for _ in range(2):
+        import_one(tmp_path, "free-tv", playlist(
+            entry("CCTV1HD", "HTTPS://MEDIA.EXAMPLE.ORG:443/live.m3u8"),
+            entry("CCTV1HD", new_url)))
+        probed = []
+        process(tmp_path, verifier=lambda url: probed.append(url) or True)
+        assert old_url not in probed
+        channels = snapshot(tmp_path)["channels"]
+        assert len(channels) == 1
+        assert channels[0]["id"] == identity
+        assert [r["url"] for r in channels[0]["routes"]] == [new_url]
+        api = client(tmp_path, monkeypatch)
+        items = api.get("/api/v1/channel-catalog/source-routes?sourceId=free-tv").json()["routes"]
+        assert [r["url"] for r in items] == [new_url]
+        assert items[0]["channelId"] == identity
+        exported = api.get("/api/v1/channel-catalog/source-playlists/free-tv.m3u").text
+        assert new_url in exported
+        assert old_url not in exported
+        with database(tmp_path) as conn:
+            row = conn.execute("SELECT blocked,deleted FROM routes WHERE digest=?", (old["digest"],)).fetchone()
+            assert tuple(row) == ((1, 0) if kind == "retire" else (0, 1))
 
 
 def test_refresh_atomic_failure_scheduling_and_no_secret_error_text(tmp_path, monkeypatch):

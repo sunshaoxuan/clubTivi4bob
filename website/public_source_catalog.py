@@ -7,6 +7,7 @@ import logging
 import re
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -14,7 +15,8 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 from ipytv.channel import from_playlist_entry
 
-from catalog_inventory import DATA, database, validate_media_url
+from catalog_inventory import DATA, database as inventory_database, validate_media_url
+from channel_matching import migrate
 
 REGISTRY = json.loads(Path(__file__).with_name("public_sources.json").read_text(encoding="utf-8"))
 SOURCES = {source["id"]: source for source in REGISTRY["sources"]}
@@ -23,6 +25,13 @@ MAX_ENTRIES = 40000
 router = APIRouter(prefix="/api/v1/channel-catalog")
 # The parser can log malformed rows verbatim, including upstream credentials.
 logging.getLogger("ipytv.channel").disabled = True
+
+
+@contextmanager
+def database(data_dir=None):
+    with inventory_database(data_dir) as conn:
+        migrate(conn)
+        yield conn
 
 
 def validate_access(access):
@@ -262,8 +271,9 @@ def source_routes(sourceId: str, after: str = Query("", pattern=r"^(?:[a-f0-9]{6
     if sourceId not in SOURCES:
         raise HTTPException(404, "Unknown public source")
     with database(DATA) as conn:
-        rows = conn.execute("""SELECT p.*,r.checked_at,r.success_at,r.failures FROM public_source_routes p
+        rows = conn.execute("""SELECT p.*,r.checked_at,r.success_at,r.failures,m.channel_id,m.state AS match_state,m.reason AS match_reason FROM public_source_routes p
             LEFT JOIN routes r ON r.digest=p.digest
+            LEFT JOIN catalog_channel_routes m ON m.digest=p.digest
             WHERE p.source_id=? AND p.active=1 AND p.digest>? AND COALESCE(r.blocked,0)=0 AND COALESCE(r.deleted,0)=0
             ORDER BY p.digest LIMIT ?""", (sourceId, after, limit + 1)).fetchall()
     items = []
@@ -278,6 +288,7 @@ def source_routes(sourceId: str, after: str = Query("", pattern=r"^(?:[a-f0-9]{6
             state = "server-unverified"
         items.append({"id": "route-" + row["digest"][:24], "name": row["name"], "url": row["url"],
                       "group": row["group_name"], "sourceId": sourceId, "access": access,
+                      "channelId": row["channel_id"], "matching": {"state": row["match_state"] or "pending", "reason": row["match_reason"]},
                       "verification": {"scope": "catalog-server", "state": state,
                                        "checkedAt": row["checked_at"], "successAt": row["success_at"]}})
     return JSONResponse({"schemaVersion": 1, "routes": items,

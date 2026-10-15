@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'dart:convert';
 import 'dart:io';
 import 'package:clubtivi/data/services/channel_category_classifier.dart';
@@ -7,9 +8,40 @@ import 'package:clubtivi/data/services/website_channel_catalog_service.dart';
 import 'package:clubtivi/data/datasources/local/database.dart' as db;
 import 'package:drift/native.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:crypto/crypto.dart';
+
+class _UpgradeApi extends BobTvApiClient {
+  _UpgradeApi(this.payload);
+  final Map<String, dynamic> payload;
+  bool baseline = true;
+  List<int> get bytes => gzip.encode(utf8.encode(jsonEncode(payload)));
+
+  @override
+  Future<BobTvChannelCatalogManifest?> fetchChannelCatalogManifest() async {
+    if (!baseline) return super.fetchChannelCatalogManifest();
+    final digest = sha256.convert(bytes).toString();
+    return BobTvChannelCatalogManifest(
+      version: payload['version'] as String,
+      channelCount: (payload['channels'] as List).length,
+      routeCount: (payload['channels'] as List).fold<int>(
+        0,
+        (count, channel) => count + (channel['routes'] as List).length,
+      ),
+      snapshotPath: '/api/v1/channel-catalog/snapshots/$digest.json.gz',
+      compressedBytes: bytes.length,
+      sha256: digest,
+    );
+  }
+
+  @override
+  Future<List<int>> downloadChannelCatalog(
+    BobTvChannelCatalogManifest manifest,
+  ) async => baseline ? bytes : super.downloadChannelCatalog(manifest);
+}
 
 void main() {
   const runLive = bool.fromEnvironment('BOBTV_LIVE_TEST');
+  const baselinePath = String.fromEnvironment('BOBTV_CATALOG_BASELINE');
   test(
     'production catalog manifest and snapshot pass client validation',
     () async {
@@ -44,6 +76,94 @@ void main() {
   );
 
   test(
+    'existing client receives new upstream routes and retains favorites',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final before =
+          jsonDecode(await File(baselinePath).readAsString())
+              as Map<String, dynamic>;
+      final api = _UpgradeApi(before);
+      final database = db.AppDatabase.forTesting(NativeDatabase.memory());
+      final service = WebsiteChannelCatalogService(
+        database: database,
+        api: api,
+      );
+      addTearDown(() async {
+        service.dispose();
+        await database.close();
+      });
+      expect(
+        await service.sync(),
+        greaterThan(0),
+        reason: '${service.lastError}',
+      );
+      final oldRows = await database.getChannelsForProvider(
+        WebsiteChannelCatalogService.providerId,
+      );
+      api.baseline = false;
+      final manifest = (await api.fetchChannelCatalogManifest())!;
+      final after =
+          jsonDecode(
+                utf8.decode(
+                  gzip.decode(await api.downloadChannelCatalog(manifest)),
+                ),
+              )
+              as Map;
+      final previous = {
+        for (final c in before['channels'] as List) c['id']: c as Map,
+      };
+      final grown = (after['channels'] as List).cast<Map>().firstWhere((c) {
+        final old = previous[c['id']];
+        if (old == null) return false;
+        final urls = (old['routes'] as List).map((r) => r['url']).toSet();
+        return (c['routes'] as List).any(
+          (r) =>
+              !urls.contains(r['url']) &&
+              (r['origins'] as List? ?? []).isNotEmpty,
+        );
+      });
+      final oldUrls = (previous[grown['id']]!['routes'] as List)
+          .map((r) => r['url'])
+          .toSet();
+      final stillPresent = (grown['routes'] as List)
+          .map((r) => r['url'])
+          .toSet();
+      final favorite = oldRows.firstWhere(
+        (r) =>
+            oldUrls.contains(r.streamUrl) && stillPresent.contains(r.streamUrl),
+      );
+      await database.toggleFavorite(favorite.id);
+      expect(
+        await service.sync(),
+        greaterThan(0),
+        reason: '${service.lastError}',
+      );
+      final updated = await database.getChannelsForProvider(
+        WebsiteChannelCatalogService.providerId,
+      );
+      final kept = updated.singleWhere((r) => r.id == favorite.id);
+      expect(kept.favorite, isTrue);
+      final newUrls = (grown['routes'] as List)
+          .map((r) => r['url'])
+          .where((url) => !oldUrls.contains(url))
+          .toSet();
+      final received = updated.where((r) => newUrls.contains(r.streamUrl));
+      expect(received, isNotEmpty);
+      expect(
+        received.every(
+          (r) => r.name == kept.name && r.groupTitle == kept.groupTitle,
+        ),
+        isTrue,
+      );
+      expect(await service.sync(), 0);
+      debugPrint(
+        'Upgrade client: ${grown['name']}, ${received.length} new routes, favorite retained',
+      );
+    },
+    skip: !runLive || baselinePath.isEmpty,
+  );
+
+  test(
     'fresh client initializes classified CCTV cards from production',
     () async {
       SharedPreferences.setMockInitialValues({});
@@ -64,7 +184,7 @@ void main() {
         checks.where((row) => row.lastSuccessAt != null && !row.retired),
         isNotEmpty,
       );
-      print(
+      debugPrint(
         'Fresh client: ${channels.length} shared routes, ${checks.length} verification records',
       );
     },

@@ -18,6 +18,7 @@ from catalog_inventory import DATA, database, ingest, validate_media_url
 from route_identity import canonical_route_url
 from publish_channel_catalog import publish
 from public_source_catalog import origins_for
+from channel_matching import Matcher
 
 
 def _public_target(url):
@@ -186,25 +187,32 @@ def process(data_dir=DATA, limit=120, verifier=probe):
             ingest(rows, "0" * 64, data_dir)
             with database(data_dir) as conn:
                 conn.execute("UPDATE routes SET success_at=?,checked_at=?", (int(time.time()), int(time.time())))
-        now = int(time.time())
         with database(data_dir) as conn:
-            rows = conn.execute("SELECT * FROM routes WHERE blocked=0 AND deleted=0 AND success_at>=? AND failures<3 ORDER BY group_name,name,digest", (now - 7 * 86400,)).fetchall()
+            matcher = Matcher(conn, current)
+            all_rows = conn.execute("SELECT * FROM routes WHERE blocked=0 AND deleted=0 ORDER BY manual_category DESC,received,name,digest").fetchall()
+            resolved = {row['digest']: matcher.resolve(row) for row in all_rows}
+            rows = [row for row in all_rows if row['success_at'] is not None]
             blocked = {canonical_route_url(row[0]) for row in conn.execute("SELECT url FROM routes WHERE blocked=1 OR deleted=1")}
             origins = origins_for(conn)
+            matching = dict(conn.execute("SELECT state,count(*) FROM catalog_channel_routes m JOIN routes r ON r.digest=m.digest WHERE r.blocked=0 AND r.deleted=0 GROUP BY state").fetchall())
         categories = {}
         channels = {}
+        existing_categories = {}
+        if current:
+            previous_categories = {item['id']: item for item in current['categories']}
+            existing_categories = {_group(item['id'], previous_categories): item for item in current['categories']}
         for row in rows:
             if not _television_media(row["name"], row["url"]): continue
-            path = row["group_name"].split(" / ")[:4]
-            if path[0] not in ("中国", "国际", "其他", "广播", "数字"): path = ["其他"]
+            entity = matcher.entities[resolved[row['digest']]]
+            path = entity['group'].split(' / ')
             parent = None
             for depth, name in enumerate(path):
-                identity = "category-" + hashlib.sha256(" / ".join(path[:depth+1]).encode()).hexdigest()[:24]
-                categories[identity] = {"id": identity, "parentId": parent, "name": name, "sortOrder": 0 if name == "中国" else 1 if name == "央视" else 10}
+                category_path = " / ".join(path[:depth+1])
+                identity = existing_categories[category_path]['id'] if category_path in existing_categories else "category-" + hashlib.sha256(category_path.encode()).hexdigest()[:24]
+                categories[identity] = dict(existing_categories.get(category_path) or {"id": identity, "parentId": parent, "name": name, "sortOrder": 0 if name == "中国" else 1 if name == "央视" else 10})
                 parent = identity
-            name = _identity(row["name"])
-            identity = "channel-" + hashlib.sha256((row["group_name"] + "\n" + name).encode()).hexdigest()[:24]
-            channel = channels.setdefault(identity, {"id": identity, "name": name, "categoryId": parent, "countryCode": "CN" if path[0] == "中国" else None, "regionCode": None, "sortOrder": len(channels), "epgId": row["epg_id"], "logoUrl": _public_logo(row["logo_url"]), "routes": []})
+            identity = resolved[row['digest']]
+            channel = channels.setdefault(identity, {**entity['metadata'], 'categoryId': parent, 'routes': []})
             if not channel["logoUrl"]: channel["logoUrl"] = _public_logo(row["logo_url"])
             if not channel["epgId"]: channel["epgId"] = row["epg_id"]
             confidence = min(1, (row['success_votes'] + row['failure_votes']) / 10)
@@ -213,6 +221,8 @@ def process(data_dir=DATA, limit=120, verifier=probe):
             channel["routes"].append({"id": "route-" + row["digest"][:24], "url": row["url"], "source": row["source"], "lastPlayableAt": datetime.fromtimestamp(row["success_at"], timezone.utc).isoformat().replace("+00:00", "Z"), "healthScore": score, 'revision':row['revision']})
             if row["digest"] in origins:
                 channel["routes"][-1]["origins"] = origins[row["digest"]]
+            if row['transferred']:
+                channel['routes'][-1]['transferred'] = True
         # Keep prior reviewed routes until their inventory record is verified.
         if current:
             inventory_urls = {canonical_route_url(row["url"]) for row in rows}
@@ -226,12 +236,12 @@ def process(data_dir=DATA, limit=120, verifier=probe):
                     seen_urls.add(url)
                     routes.append({**route, 'url': url, 'id': 'route-' + hashlib.sha256(url.encode()).hexdigest()[:24]})
                 if routes:
-                    with database(data_dir) as conn:
-                        routes = [route for route in routes if not conn.execute("SELECT 1 FROM routes WHERE url=? AND (failures>=3 OR (success_at IS NOT NULL AND success_at<?))", (route["url"],now-7*86400)).fetchone()]
-                if routes:
-                    channels[channel["id"]] = {**channel, "routes": routes}
+                    if channel['id'] in channels:
+                        channels[channel['id']]['routes'].extend(routes)
+                    else:
+                        channels[channel["id"]] = {**channel, "routes": routes}
                     for item in current["categories"]: categories.setdefault(item["id"], item)
-        if not channels and not current: return {"checked": checked, "published": False}
+        if not channels and not current: return {"checked": checked, "published": False, "matching": matching}
         used = {channel['categoryId'] for channel in channels.values()}
         for identity in list(used):
             parent = categories[identity]['parentId']
@@ -241,9 +251,9 @@ def process(data_dir=DATA, limit=120, verifier=probe):
         categories = {key:value for key,value in categories.items() if key in used}
         payload = {"schemaVersion": 1, "version": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "categories": list(categories.values()), "channels": list(channels.values())}
         if current and current["categories"] == payload["categories"] and current["channels"] == payload["channels"]:
-            return {"checked": checked, "published": False}
+            return {"checked": checked, "published": False, "matching": matching}
         manifest = publish(payload, data_dir)
-        return {"checked": checked, "published": True, **manifest}
+        return {"checked": checked, "published": True, "matching": matching, **manifest}
 
 
 if __name__ == "__main__":

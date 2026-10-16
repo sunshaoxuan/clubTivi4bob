@@ -1,0 +1,20 @@
+[Unit]
+Description=Classify and match unresolved BobTV routes with server AI
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=bobtv
+Group=bobtv
+WorkingDirectory=/opt/bobtv/site
+Environment=BOBTV_DATA_DIR=/var/lib/bobtv
+ExecStart=/opt/bobtv/venv/bin/python process_pending_channel_ai.py --batches 4
+TimeoutStartSec=600
+Nice=10
+MemoryMax=384M
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/bobtv

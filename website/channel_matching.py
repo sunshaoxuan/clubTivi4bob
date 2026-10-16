@@ -28,6 +28,10 @@ def migrate(conn):
         conn.execute("CREATE INDEX public_source_route_digest ON public_source_routes(digest)")
         conn.execute("CREATE TABLE public_source_refreshes (source_id TEXT PRIMARY KEY, attempted_at INTEGER NOT NULL, succeeded_at INTEGER, status TEXT NOT NULL, discovered INTEGER NOT NULL, retained INTEGER NOT NULL, skipped INTEGER NOT NULL)")
         conn.execute("INSERT INTO catalog_migrations VALUES ('public_sources_v1')")
+    if not conn.execute("SELECT 1 FROM catalog_migrations WHERE name='channel_ai_v1'").fetchone():
+        conn.execute("CREATE TABLE catalog_ai_decisions (digest TEXT PRIMARY KEY, signature TEXT NOT NULL, request_id TEXT NOT NULL, state TEXT NOT NULL, response TEXT, attempts INTEGER NOT NULL, attempted_at INTEGER NOT NULL, retry_at INTEGER NOT NULL, model TEXT NOT NULL, error_code TEXT)")
+        conn.execute("CREATE INDEX catalog_ai_retry ON catalog_ai_decisions(state,retry_at)")
+        conn.execute("INSERT INTO catalog_migrations VALUES ('channel_ai_v1')")
     if conn.execute("SELECT 1 FROM catalog_migrations WHERE name='channel_matching_v1'").fetchone():
         return
     columns = {row[1] for row in conn.execute("PRAGMA table_info(routes)")}
@@ -165,6 +169,7 @@ class Matcher:
             if entity["metadata"].get("mergeId"):
                 self.merges[entity["metadata"]["mergeId"]] = identity
         self.assignments = {r["digest"]: dict(r) for r in conn.execute("SELECT * FROM catalog_channel_routes")}
+        self.ai_decisions = {r["digest"]: dict(r) for r in conn.execute("SELECT digest,signature,response FROM catalog_ai_decisions WHERE state='accepted'")}
         # Previously accepted aliases are indexed only with the entity's scope.
         for row in conn.execute("SELECT r.*,m.channel_id,m.signature AS match_signature FROM routes r JOIN catalog_channel_routes m ON m.digest=r.digest WHERE m.state='assigned' AND r.blocked=0 AND r.deleted=0"):
             if row["match_signature"] not in ("", _signature(row)): continue
@@ -217,6 +222,20 @@ class Matcher:
                 identity = "channel-" + hashlib.sha256(json.dumps(["identity-v1", p], sort_keys=True).encode()).hexdigest()[:24]
                 reason = "new-channel"
         if p["conflict"] and identity is None: reason = "conflicting-scope"
+        if identity is None:
+            decision = self.ai_decisions.get(row["digest"])
+            if decision and decision["signature"] == signature and not any(row[k] for k in ("manual_name", "manual_category", "merge_id", "transferred")):
+                from channel_ai_matching import accepted_identity
+                accepted = accepted_identity(self, row, json.loads(decision["response"]))
+                if accepted:
+                    identity, p, group, display = accepted
+                    if identity not in self.entities or identity in self.pending_ids:
+                        previous = self.entities.get(identity)
+                        metadata = dict(previous["metadata"]) if previous else dict(id=identity, categoryId="", sortOrder=len(self.entities), logoUrl=None)
+                        metadata.update(name=display, epgId=row["epg_id"], countryCode=p["country"], regionCode=p["region"])
+                        self.pending_ids.discard(identity)
+                        self._save_entity(identity, metadata, group, p)
+                    reason = "ai-match"
         unresolved = identity is None
         if unresolved:
             identity = "channel-" + hashlib.sha256(("pending-v1\n" + row["digest"]).encode()).hexdigest()[:24]

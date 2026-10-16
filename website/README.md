@@ -171,3 +171,36 @@ Run `python mirror_releases.py` in this directory with `BOBTV_DATA_DIR=/var/lib/
 Install `requirements.txt` in `/opt/bobtv/venv`, deploy the runtime files from this `website/` directory to `/opt/bobtv/site`, create user `bobtv` and writable `/var/lib/bobtv`, then install the systemd service and timers. The `website/docs/` and `website/tests/` directories are source and verification artifacts, not runtime data. Before restarting a site version with the source registry, run `BOBTV_DATA_DIR=/var/lib/bobtv /opt/bobtv/venv/bin/python /opt/bobtv/site/migrate_source_reports.py` as `bobtv`. Before enabling candidate intake, likewise run `migrate_source_candidates.py` as `bobtv`. Both migrations create separate versioned databases and are idempotent; older code ignores the new candidate database on rollback. During first issuance use `deploy/nginx-bobtv-bootstrap.conf` and `certbot certonly --webroot -w /var/www/bobtv-acme -d bobtv.briconbric.com`. Replace the bootstrap with `deploy/nginx-bobtv.conf` after certificate issuance. Validate `nginx -t`, reload, and verify origin and Cloudflare TLS separately. The independent BobTV certificate leaves the shared `briconbric.com` SANs and renewal behavior intact. Do not publish the site until the release mirror and certificate both verify.
 
 Run `python -m pytest website/tests` from the repository root with `fastapi`, `httpx`, and `pytest` available. Flutter checks remain `flutter test` and `flutter analyze`.
+
+## Unresolved Inventory AI
+
+The operator worker process_pending_channel_ai.py consumes pending persistent
+channel matches in groups of up to eight metadata records. Install the matching
+service and timer to run up to four batches, then wake again one minute after
+completion. It uses the already installed server_worker.py AI transport,
+/etc/bobtv/ai.json configuration, health state and shared request budget.
+server_worker.py and server_jobs.py are existing production prerequisites and
+are not replaced by this deployment. Missing transport/configuration is reported
+as an error; no other provider or authentication route is selected.
+
+channel_ai_v1 is a transactional, idempotent inventory migration. Its durable
+decision tickets record the metadata signature, request generation, selected
+model, attempts, bounded retry time and sanitized outcome. AI receives only
+channel metadata and up to five current compatible candidate identities.
+No stream URLs or credentials are sent. Network I/O runs outside DB transactions.
+Uncertain results retry after one day; transport failures back off; new metadata
+and model revisions are eligible immediately. New work precedes old retries.
+
+Only high-confidence, structurally valid results with a recognized country and
+compatible region/language/feed can be applied. Every application rechecks
+current tombstones, manual fields, route revision, pending state and request
+generation. Existing target channels must still have active assigned routes.
+Manual edits, explicit merges/transfers and permanent URL retirement take
+precedence. AI cannot change media verification timestamps or access limits.
+
+Accepted hints use the ordinary atomic catalog publisher. Previously unverified
+routes wait for the catalog media worker. A restart replays committed hints
+before requesting more work. Existing clients receive published revisions through
+their normal sync; favorites and permanent local/global exclusions are retained.
+Inspect /var/lib/bobtv/pending-channel-ai-status.json and catalog_ai_decisions
+for progress. Enabled processing does not mean all inputs can be identified.

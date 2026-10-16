@@ -42,6 +42,8 @@ class _UpgradeApi extends BobTvApiClient {
 void main() {
   const runLive = bool.fromEnvironment('BOBTV_LIVE_TEST');
   const baselinePath = String.fromEnvironment('BOBTV_CATALOG_BASELINE');
+  const aiBaselinePath = String.fromEnvironment('BOBTV_AI_CATALOG_BASELINE');
+  const aiRouteId = String.fromEnvironment('BOBTV_AI_ROUTE_ID');
   test(
     'production catalog manifest and snapshot pass client validation',
     () async {
@@ -161,6 +163,84 @@ void main() {
       );
     },
     skip: !runLive || baselinePath.isEmpty,
+  );
+
+  test(
+    'existing client receives AI identity updates and retains favorites',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final before =
+          jsonDecode(await File(aiBaselinePath).readAsString())
+              as Map<String, dynamic>;
+      Map channelForRoute(Map payload) =>
+          (payload['channels'] as List).cast<Map>().singleWhere(
+            (channel) => (channel['routes'] as List).any(
+              (route) => route['id'] == aiRouteId,
+            ),
+          );
+      final previous = channelForRoute(before);
+      final api = _UpgradeApi(before);
+      final database = db.AppDatabase.forTesting(NativeDatabase.memory());
+      final service = WebsiteChannelCatalogService(
+        database: database,
+        api: api,
+      );
+      addTearDown(() async {
+        service.dispose();
+        await database.close();
+      });
+      expect(
+        await service.sync(),
+        greaterThan(0),
+        reason: '${service.lastError}',
+      );
+      final id = '${WebsiteChannelCatalogService.providerId}:$aiRouteId';
+      final oldRows = await database.getChannelsForProvider(
+        WebsiteChannelCatalogService.providerId,
+      );
+      final original = oldRows.singleWhere((row) => row.id == id);
+      await database.toggleFavorite(id);
+      api.baseline = false;
+      final manifest = (await api.fetchChannelCatalogManifest())!;
+      final after =
+          jsonDecode(
+                utf8.decode(
+                  gzip.decode(await api.downloadChannelCatalog(manifest)),
+                ),
+              )
+              as Map;
+      final target = channelForRoute(after);
+      expect(target['countryCode'], isNotNull);
+      expect(
+        [
+          'id',
+          'name',
+          'categoryId',
+          'countryCode',
+          'regionCode',
+        ].any((key) => target[key] != previous[key]),
+        isTrue,
+        reason: 'The selected AI route must have a real identity update',
+      );
+      expect(
+        await service.sync(),
+        greaterThan(0),
+        reason: '${service.lastError}',
+      );
+      final updated = await database.getChannelsForProvider(
+        WebsiteChannelCatalogService.providerId,
+      );
+      final kept = updated.singleWhere((row) => row.id == id);
+      expect(kept.name, target['name']);
+      expect(kept.streamUrl, original.streamUrl);
+      expect(kept.favorite, isTrue);
+      expect(kept.groupTitle, isNot(contains('待识别')));
+      expect(await service.sync(), 0);
+      debugPrint(
+        'AI client sync: ${kept.name}, ${kept.groupTitle}, favorite retained',
+      );
+    },
+    skip: !runLive || aiBaselinePath.isEmpty || aiRouteId.isEmpty,
   );
 
   test(

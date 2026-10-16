@@ -250,6 +250,39 @@ worker/publisher/app files and disables the new upstream timer; the older runtim
 ignores added tables. Restore the database only during a coordinated write pause
 when reverting data is explicitly necessary, to avoid losing later user edits.
 
+### AI processing of unresolved identities
+
+process_pending_channel_ai.py uses the installed server_worker AI transport and
+shared budget for pending inventory matches. The channel_ai_v1 migration stores
+versioned metadata signatures, request generations, leases and sanitized decision
+states in catalog_ai_decisions. A request contains up to eight distinct metadata
+groups and five compatible candidates each, excluding stream URLs and secrets.
+The database transaction ends before the request and resumes for result checks.
+
+Only confidence >= 0.95 with a recognized country, valid local scope and compatible
+language/feed/type can be accepted. Named targets must be supplied candidates and
+still active. Null targets may resolve to the current exact canonical identity;
+ambiguous targets remain pending. Previously published unresolved identities are
+retained when no existing identity matches. Tombstones, manual edits, transfer
+flags, changed revisions and superseded/expired requests reject stale answers.
+
+The existing publisher applies accepted hints and preserves media/access gates.
+The worker replays committed hints before new requests, making publication
+recoverable after interruption. Uncertain identities retry after one day;
+transport/budget failures have bounded backoff. New metadata bypasses old retry
+times and untouched work precedes retries. No alternate provider is selected.
+The timer wakes one minute after a run of up to four batches; the shared budget
+can defer processing. pending-channel-ai-status.json records current progress.
+Queue enablement does not assert that every input is identifiable.
+
+For this incremental deployment replace only channel_matching.py and add
+channel_ai_matching.py, process_pending_channel_ai.py and their service/timer.
+Preserve independently extended inventory, publisher, API and server workers.
+Before enabling, use a consistent backup for an unchanged dry run and real AI
+pilot. Rollback disables the new timer/service and restores the previous matcher;
+the prior runtime ignores the additive decision table. Retain live inventory
+and subsequent user edits unless a separately coordinated data rollback is needed.
+
 GET /api/v1/channel-catalog/sources exposes registry and refresh state.
 GET /api/v1/channel-catalog/source-routes provides bounded keyset pagination.
 GET /api/v1/channel-catalog/source-playlists/{source_id}.m3u exports current

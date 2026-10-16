@@ -1,0 +1,10 @@
+[Unit]
+Description=Process unresolved BobTV identities automatically
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

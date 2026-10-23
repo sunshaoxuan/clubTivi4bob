@@ -125,3 +125,21 @@ Evidence: [results](evidence/progress-log-failure-20261023/results.json),
 [contact sheet](evidence/progress-log-failure-20261023/contact-sheet.png).
 Reproduce: `pwsh -NoProfile -File tools/windows/test_update_progress_log_failure_ui.ps1`.
 Final syntax, artifact consistency and scoped git whitespace checks passed.
+
+## User-reported recurrence, 23:26 JST
+
+The user reports seeing the same error twice during what appeared to be two
+installations. Overall user-visible acceptance is reopened pending correlation
+with the complete error details and timing. The recorded fixture assertions
+remain valid for their captured inputs; they do not explain this new report.
+This task ran simulated windows only, with no installer execution.
+
+Read-only local recheck: installed file version remains 1.1.9+102. The installed
+update-directory progress script still has the original unguarded Log function,
+SHA-256 6ADBAB3D666A27EB88E938DA785F068A4DE614E9A9BCEB81F6029C5FF4214C65.
+Its last-write time is 22:14:16 JST. Latest status remains installed at
+22:19:34 JST; the corresponding Setup log reports success at 22:19:33 JST.
+No new installation record matching the reported two errors was found in the
+checked status and worker-log metadata. The cause of those two dialogs is not
+established. Requested one complete error-detail screenshot to identify the
+exception and call stack. No application or installed files were changed.

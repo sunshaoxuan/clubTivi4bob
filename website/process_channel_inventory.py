@@ -19,6 +19,7 @@ from route_identity import canonical_route_url
 from publish_channel_catalog import publish
 from public_source_catalog import origins_for
 from channel_matching import Matcher
+from channel_taxonomy import placeholder_url
 
 
 def _public_target(url):
@@ -69,6 +70,7 @@ class _HTTPSHandler(urllib.request.HTTPSHandler):
 
 class _Redirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if placeholder_url(newurl): raise ValueError('Offline placeholder')
         _public_target(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -77,11 +79,13 @@ def probe(url):
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Redirect(), _HTTPHandler(), _HTTPSHandler())
         for depth in range(4):
+            if placeholder_url(url): return False
             _public_target(url)
             request = urllib.request.Request(url, headers={"User-Agent": "BobTV-Catalog/1.0", "Range": "bytes=0-65535"})
             with opener.open(request, timeout=6) as response:
                 body = response.read(65536)
                 base = response.url
+                if placeholder_url(base): return False
             if body.lstrip().startswith(b"#EXTM3U"):
                 text = body.decode("utf-8-sig")
                 targets = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
@@ -142,16 +146,15 @@ def _public_logo(url):
 
 def _television_media(name, url):
     # Match the client rejection policy before atomic catalog publication.
-    if not _public_media(url): return False
+    if not _public_media(url) or placeholder_url(url): return False
     identity = name.strip().lower()
     if identity in ('直播中国', '熊猫直播') or re.fullmatch(r'咪咕直播\d+', identity):
         return False
-    if any(term in identity for term in ('游戏风云', '电竞', '购物', '商城')):
+    if any(term in identity for term in ('购物', '商城')):
         return False
     host = (urlsplit(url).hostname or '').lower()
     if host == '107.173.156.246': return False
-    return not host.endswith(('.huya.com', '.douyu.com', '.douyucdn.cn',
-        '.bilivideo.com', '.acgvideo.com', '.kwimgs.com'))
+    return True
 
 
 def _verify_pending(data_dir, limit, verifier):

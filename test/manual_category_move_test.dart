@@ -1,5 +1,6 @@
 import 'package:clubtivi/data/datasources/local/database.dart' as db;
 import 'package:clubtivi/data/services/manual_channel_category.dart';
+import 'package:clubtivi/data/services/catalog_category_path.dart';
 import 'package:clubtivi/features/channels/manual_category_move.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +19,20 @@ db.Channel row(String id) => db.Channel(
 
 void main() {
   final destination = ChannelCategoryDestination(['美国', '新闻']);
+  test('a scope-changing move retains verification under the new key', () {
+    final before = row('verified');
+    final moved = moveChannelRows([before], {before.streamUrl}, destination).single;
+    final oldKey = CatalogCategoryPath.contentScope(before.groupTitle, before.streamUrl);
+    final newKey = CatalogCategoryPath.contentScope(moved.groupTitle, moved.streamUrl);
+    expect(newKey, isNot(oldKey));
+    final counts = rekeyVerifiedRouteCounts({
+      newKey: {moved.streamUrl, 'https://example.org/unverified.m3u8'},
+      'unrelated': {'https://example.org/other.m3u8'},
+    }, {before.streamUrl});
+    expect(counts[newKey], 1);
+    expect(counts['unrelated'], 0);
+    expect(counts.containsKey(oldKey), isFalse);
+  });
   test(
     'move updates only known routes immediately and preserves identifiers',
     () {

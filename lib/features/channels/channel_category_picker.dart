@@ -3,14 +3,21 @@ import 'package:flutter/material.dart';
 import '../../data/services/manual_channel_category.dart';
 
 class ChannelCategoryPicker extends StatefulWidget {
-  const ChannelCategoryPicker({super.key, required this.channelName});
+  const ChannelCategoryPicker({
+    super.key,
+    required this.channelName,
+    this.groups = const [],
+  });
   final String channelName;
+  final List<String> groups;
 
   @override
   State<ChannelCategoryPicker> createState() => _ChannelCategoryPickerState();
 }
 
 class _ChannelCategoryPickerState extends State<ChannelCategoryPicker> {
+  List<String> _children(List<String> path) =>
+      ChannelCategoryDestination.children(path, groups: widget.groups);
   List<String> _path = [];
   String _query = '';
   int _pathRevision = 0;
@@ -20,7 +27,7 @@ class _ChannelCategoryPickerState extends State<ChannelCategoryPicker> {
     if (!mounted ||
         _finished ||
         revision != _pathRevision ||
-        !ChannelCategoryDestination.children(_path).contains(option)) {
+        !_children(_path).contains(option)) {
       return;
     }
     setState(() {
@@ -59,7 +66,7 @@ class _ChannelCategoryPickerState extends State<ChannelCategoryPicker> {
   Widget build(BuildContext context) {
     final destination = ChannelCategoryDestination(_path);
     final revision = _pathRevision;
-    final options = ChannelCategoryDestination.children(_path)
+    final options = _children(_path)
         .where((name) => name.toLowerCase().contains(_query.toLowerCase()))
         .toList();
     return Dialog(
@@ -85,6 +92,8 @@ class _ChannelCategoryPickerState extends State<ChannelCategoryPicker> {
                   Expanded(
                     child: Text(
                       '变更分类 · ${widget.channelName}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,
@@ -118,13 +127,14 @@ class _ChannelCategoryPickerState extends State<ChannelCategoryPicker> {
                         onPressed: index == _path.length - 1
                             ? null
                             : () => _backTo(index + 1, revision),
-                        child: Text(_path[index]),
+                        child: Text(_path[index], maxLines: 2,
+                            overflow: TextOverflow.ellipsis),
                       ),
                     ],
                   ],
                 ),
               ),
-              if (ChannelCategoryDestination.children(_path).isNotEmpty) ...[
+              if (_children(_path).isNotEmpty) ...[
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Padding(
@@ -222,13 +232,19 @@ class _ChannelCategoryPickerState extends State<ChannelCategoryPicker> {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(option),
+                                Flexible(
+                                  child: Tooltip(
+                                    message: option.length > 16 ? option : '',
+                                    child: Text(
+                                      option,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
                                 const SizedBox(width: 8),
                                 Icon(
-                                  ChannelCategoryDestination.children([
-                                        ..._path,
-                                        option,
-                                      ]).isEmpty
+                                  _children([..._path, option]).isEmpty
                                       ? Icons.check_rounded
                                       : Icons.chevron_right_rounded,
                                   size: 17,
@@ -248,7 +264,11 @@ class _ChannelCategoryPickerState extends State<ChannelCategoryPicker> {
                   size: 36,
                 ),
                 const SizedBox(height: 12),
-                Text(_path.join(' / '), style: const TextStyle(fontSize: 18)),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Text(_path.join(' / '), style: const TextStyle(fontSize: 18)),
+                  ),
+                ),
               ],
               const SizedBox(height: 24),
               Row(

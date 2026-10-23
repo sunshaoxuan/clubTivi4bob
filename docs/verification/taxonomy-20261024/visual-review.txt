@@ -1,0 +1,53 @@
+BobTV taxonomy UI review, 2026-10-24 Asia/Tokyo
+
+Evidence and environment
+Isolated in-memory QA data, not production user data.
+Native images: running Windows Flutter RepaintBoundary output, 1280x800 and
+390x844. OS-level window activation/capture failed; native interaction is unproven.
+Browser: production components in an isolated Flutter Web harness, 1280x720
+browser window; narrow component content width 390px.
+Final picker boundary: 64-character category and 128-character channel name.
+
+External review
+Gemini 3.1 Pro High: two minimum-image calls failed with upstream_error.
+Gemini 3.8 Flash High: minimum-image call and two screenshot reviews succeeded.
+No external review replaced the main agent's functional or visual checks.
+
+First external review, native-1280.png and native-390.png
+No blocking overflow or visible text truncation was reported. The one-item list's
+empty space was attributed to the test dataset. The review noted that static
+images alone cannot prove exact 48px dropdown or 180px preview dimensions.
+It also noted mixed icon/text optical weight in the mobile action row and asked
+for expanded menus, scrolling and long-label evidence. Those states were then
+captured in the browser and tested.
+
+Second external review, browser picker and expanded-menu images
+The reviewer flagged symmetric pale portions visible at the modal's sides and
+partly clipped first/last entries in the scrolled dropdown. It found complete
+modal corners, organized heading/close controls, expected long breadcrumb
+ellipsis, complete wrapped selected-path text and balanced bottom action buttons.
+
+Main agent review
+The pale portions are the underlying test-page dropdown visible through the
+modal barrier, outside the narrower dialog. They are not dialog overflow.
+Partial rows belong to the dropdown scroll viewport; the closed selector label
+is not clipped. The final 64-character selected-path view has complete body text
+and no bottom overflow. The earlier 2px bottom overflow is fixed and covered by
+the boundary test. No new blocking visual defect was observed in these captures.
+
+Geometry and status
+geometry-samples.json measures actual bright glyph raster bounds in both native
+selector samples. Background height 48px; vertical optical offset 0.5px within
+the predeclared 1.3px limit; left/top/bottom margins 13/17/16px.
+These samples do not cover every changed control's glyphs, inner bounds or hot
+zones. Full geometry acceptance and native interaction remain incomplete.
+Functional browser checks passed; overall client/UI acceptance is incomplete.
+
+Primary images
+native-1280.png: full desktop rendering.
+native-390.png: full narrow rendering.
+native-category-crop.png: original-size narrow category area.
+browser-picker-390.png: country/movie selection in narrow content.
+browser-picker-long-options.png: final maximum-length option list.
+browser-picker-long-selected.png: final full selected path.
+picker-long-crop.png: original-size final selected-path dialog.

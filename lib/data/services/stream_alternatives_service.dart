@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../datasources/local/database.dart' as db;
 import '../models/channel.dart' hide Provider;
 import 'channel_name_normalizer.dart';
+import 'catalog_category_path.dart';
 import 'source_visibility.dart';
 import 'stream_health_tracker.dart';
 import '../../features/providers/provider_manager.dart';
@@ -220,7 +221,10 @@ class StreamAlternativesService {
         ChannelNameNormalizer.isUltraHd(originalName ?? '') ||
         ChannelNameNormalizer.isUltraHd(tvgId ?? '');
 
+    final requested = _allChannels.where((c) => c.id == channelId || c.streamUrl == excludeUrl).firstOrNull;
+    final requestedScope = CatalogCategoryPath.contentScope(requested?.groupTitle, excludeUrl);
     bool isCompatible(Channel channel) {
+      if (CatalogCategoryPath.contentScope(channel.groupTitle, channel.streamUrl) != requestedScope) return false;
       if (_shouldHideChannel(channel)) return false;
       if (_hasInvalidStreamMetadata(channel)) return false;
       if (_isUltraHdChannel(channel) != requestedUltraHd) return false;
@@ -391,7 +395,10 @@ class StreamAlternativesService {
         ChannelNameNormalizer.isUltraHd(originalName ?? '') ||
         ChannelNameNormalizer.isUltraHd(tvgId ?? '');
 
+    final requested = _allChannels.where((c) => c.id == channelId || c.streamUrl == excludeUrl).firstOrNull;
+    final requestedScope = CatalogCategoryPath.contentScope(requested?.groupTitle, excludeUrl);
     bool isCompatible(Channel channel) {
+      if (CatalogCategoryPath.contentScope(channel.groupTitle, channel.streamUrl) != requestedScope) return false;
       if (_shouldHideChannel(channel)) return false;
       if (_hasInvalidStreamMetadata(channel)) return false;
       if (_isUltraHdChannel(channel) != requestedUltraHd) return false;

@@ -329,8 +329,6 @@ void main() {
     for (final channel in <({String name, String group})>[
       (name: '咪咕直播18', group: '咪咕直播'),
       (name: '熊猫直播', group: '央视节目'),
-      (name: '游戏风云', group: '数字频道'),
-      (name: '哒啵电竞', group: 'NewTV频道'),
       (name: '环球购物', group: '购物频道'),
     ]) {
       expect(

@@ -23,7 +23,12 @@ void main() {
     expect(news.country, '美国');
     expect(ChannelCategoryDestination(['美国']).valid, isTrue);
     expect(ChannelCategoryDestination(['中国', '地方', '美国']).valid, isFalse);
-    expect(ChannelCategoryDestination(['美国', '新闻', '北京']).valid, isFalse);
+    expect(ChannelCategoryDestination(['美国', '新闻', '地方新闻']).valid, isTrue);
+    expect(ChannelCategoryDestination(['美国', '新闻', '非法/路径']).valid, isFalse);
+    expect(ChannelCategoryDestination(['网络直播', '游戏']).group, '网络直播 / 游戏');
+    expect(ChannelCategoryDestination(['国际', 'Romania', '电影']).country, 'Romania');
+    expect(ChannelCategoryDestination(['国际']).valid, isFalse);
+    expect(ChannelCategoryDestination.children(['国际'], groups: ['国际 / Romania / 电影']), ['Romania']);
   });
 
   test(

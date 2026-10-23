@@ -1,0 +1,88 @@
+BobTV taxonomy and source verification, 2026-10-24 Asia/Tokyo
+
+Scope
+Backend taxonomy/reference/matching, source import, dynamic client category paths,
+manual moves and candidate isolation. Base revision: 3fa505017044fbf04784415c2760514a4747548b.
+All local changes are in the isolated codex/bobtv-dynamic-categories worktree.
+
+Backend full suite
+Command: PYTHONPATH=deps:website /opt/bobtv/venv/bin/python -m pytest website/tests -q
+Environment: isolated stage on the catalog host; production DB was not the test DB.
+Result: 235 passed, 1 warning in 36.41s.
+Warning: StarletteDeprecationWarning for httpx with starlette.testclient.
+Coverage includes full-path taxonomy, manual identity protection, migration
+idempotence, country/EPG consistency, AI country rejection and WAL concurrent reads.
+
+Flutter full suite
+Command: flutter test --no-pub
+Result: 330 passed, 10 skipped, 45 seconds.
+Skips: two opt-in visual preview tests; two unavailable live AI endpoint tests;
+one opt-in live inventory test; four opt-in live website catalog tests;
+one shared HTTP E2E test requiring BOBTV_SYNC_E2E_PYTHON.
+These skipped integrations are not reported as passed.
+Coverage includes full category paths, same-name country separation, scope
+separation, long labels, manual moves and verified-route count rekeying.
+
+Static analysis
+Command: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+Exit status: 0. 209 informational/warning diagnostics, zero errors, 26.9 seconds.
+This result does not mean the repository has zero lint findings.
+
+Browser component build
+Production category components in an isolated Flutter Web harness: PASS.
+Build log: Built build/web, 29.6 seconds.
+Actual browser actions: open/scroll/select dropdown; search; select network-live
+theme; select International/Romania/Movie; apply complete 64-character category.
+Console error/warning list: browser-console.json, empty.
+The browser window was 1280x720. The narrow harness content was 390px wide;
+this was not a browser viewport resize to 390px.
+
+Windows final application build
+Result: FAIL after 53.4 seconds.
+Existing flutter_secure_storage_windows plugin could not include atlstr.h.
+MSVC 14.44.35207 has no ATL component; the current process is not administrator.
+Additional CMake warning: AirPlay helper missing for release builds.
+No client installer was published. Earlier isolated native rendering does not
+establish final application build success or native window interaction success.
+
+Production evidence
+production.json records the first publication, stable IDs/routes and 157
+protected records. dryrun-4-report.json and dryrun-5-report.json record consistent
+database-copy checks and no-change second publications.
+final-verification.json records the deployed file hashes and public HTTP reads.
+All nine deployed file hashes matched the worktree during final review.
+The normal source refresh service was independently checked after recovery:
+Result=success
+ExecMainStartTimestamp=Fri 2026-10-23 15:54:10 UTC
+ExecMainExitTimestamp=Fri 2026-10-23 15:54:14 UTC
+ExecMainStatus=0
+ActiveState=inactive (completed oneshot)
+
+Source boundary
+72 registered fixed entrance URLs have strict local decode and two IPv4 host samples.
+The normal prepublication verifier passed 41 and failed 31; only the passed set
+was first published. Short media samples do not establish continuous availability.
+Migu ordinary direct URL replacements: zero. Host/DNS-dependent tests are recorded
+separately in the earlier task evidence and were not imported as plain IPv4 URLs.
+
+UI acceptance boundary
+Real Windows Flutter rendering: native-1280.png and native-390.png.
+Real browser component captures and original-size crops are retained here.
+Two selector glyph measurements passed the predefined sample budgets.
+Full per-control geometry and native OS interaction remain incomplete.
+Overall client/UI acceptance remains incomplete.
+
+Final scope and cleanup
+All nine deployed file SHA-256 values matched the final worktree files.
+Temporary browser tab and localhost HTTP server stopped.
+Remote isolated test stage removed; production rollback backup retained.
+Seven generated plugin files restored only in the isolated worktree.
+Primary worktree's seven pre-existing generated plugin changes preserved.
+Local task-temp/build-cache and author-probe cleanup was rejected by automatic
+approval review with blocked by policy, without a more specific reason.
+Those files remain outside the commit; no alternate deletion was attempted.
+
+Browser network evidence
+At 2026-10-24 00:48:33 Asia/Tokyo the final build served GET /,
+/flutter_bootstrap.js, /main.dart.js and /assets/FontManifest.json with HTTP 200.
+Earlier component visits also loaded both icon fonts and favicon with HTTP 200.

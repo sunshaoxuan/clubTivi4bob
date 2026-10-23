@@ -6,6 +6,7 @@ import '../../core/app_diagnostics.dart';
 import '../datasources/local/database.dart' as db;
 import 'bobtv_api_client.dart';
 import 'channel_category_classifier.dart';
+import 'catalog_category_path.dart';
 import 'channel_category_ai_service.dart';
 import 'channel_country_ai_service.dart';
 import 'client_fingerprint_service.dart';
@@ -104,7 +105,7 @@ class ChannelInventorySyncService {
           final payload = Map<String, Object?>.from(row['payload'] as Map);
           if (row['kind'] == 'upsert') {
             final group = payload['group'] as String? ?? '其他';
-            if (!group.startsWith('中国 / ') && !group.startsWith('国际 / ')) {
+            if (!CatalogCategoryPath.valid(group)) {
               final category = ChannelCategoryClassifier.classify(
                 name: payload['name'] as String,
                 groupTitle: group,
@@ -282,8 +283,10 @@ class ChannelInventorySyncService {
               : category == '其他'
               ? '其他'
               : '中国 / $category';
-          if (channel.providerId == WebsiteChannelCatalogService.providerId) {
+          if (CatalogCategoryPath.valid(channel.groupTitle)) {
             group = channel.groupTitle ?? group;
+          } else if (CatalogCategoryPath.valid(category)) {
+            group = category;
           }
           group = manualCategories[channel.streamUrl]?.group ?? group;
           final success = byUrl[channel.streamUrl]?.lastSuccessAt;

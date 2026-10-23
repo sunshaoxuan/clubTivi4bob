@@ -24,6 +24,7 @@ import '../../core/weather_clock_widget.dart';
 import '../../data/datasources/local/database.dart' as db;
 import '../../data/datasources/remote/tmdb_client.dart';
 import '../../data/services/channel_category_classifier.dart';
+import '../../data/services/catalog_category_path.dart';
 import '../../data/services/channel_country_ai_service.dart';
 import '../../data/services/channel_category_ai_service.dart';
 import '../../data/services/manual_channel_category.dart';
@@ -50,6 +51,7 @@ import 'channel_debug_dialog.dart';
 import 'channel_list_identity.dart';
 import 'channel_startup_progress.dart';
 import 'channel_programme_preview.dart';
+import 'catalog_category_selector.dart';
 import 'channel_programme_strip.dart';
 import 'inline_expanded_channel_grid.dart';
 import 'channel_card_feedback.dart';
@@ -89,6 +91,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
   bool _cctv5PlusRecoveryRunning = false;
   DateTime? _lastCctv5PlusRecovery;
   List<String> _groups = List.of(ChannelCategoryClassifier.categories);
+  List<String> _catalogPaths = [];
   String _selectedGroup = '央视';
   String _selectedInternationalCountry = '';
   String _selectedInternationalGenre = '全部';
@@ -518,6 +521,16 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       final favLists = results[1] as List<db.FavoriteList>;
       final favChannelIds = results[2] as Set<String>;
       final prefs = results[3] as SharedPreferences;
+      final providerGroups = await database.getProviderGroups();
+      final manualGroups = await ManualChannelCategory.load();
+      _catalogPaths = {
+        ...?providerGroups[WebsiteChannelCatalogService.providerId],
+        ...manualGroups.values.map((destination) => destination.group),
+      }.where(CatalogCategoryPath.valid).toList()..sort();
+      final groups = <String>{
+        ...ChannelCategoryClassifier.categories,
+        ..._catalogPaths.map(WebsiteChannelCatalogService.categoryForGroup),
+      }.toList();
       _sharedCatalogAvailable = providers.any((provider) =>
           provider.id == WebsiteChannelCatalogService.providerId);
       _simpleMode = prefs.getBool(_simpleModePreferenceKey) ?? true;
@@ -549,7 +562,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
         final savedGroup = prefs.getString(_kLastGroup);
         if (savedGroup == 'Favorites' ||
             (savedGroup?.startsWith('fav:') ?? false) ||
-            ChannelCategoryClassifier.categories.contains(savedGroup)) {
+            groups.contains(savedGroup)) {
           selectedGroup = savedGroup!;
         } else {
           selectedGroup = ChannelCategoryClassifier.categories.first;
@@ -561,7 +574,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
         _providers = providers;
         _favoriteLists = favLists;
         _favoritedChannelIds = favChannelIds;
-        _groups = List.of(ChannelCategoryClassifier.categories);
+        _groups = groups;
         _selectedGroup = selectedGroup;
       });
 
@@ -1100,7 +1113,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     }
 
     _filteredChannels = _deduplicateChannels(channels);
-    if (ChannelCategoryClassifier.categories.contains(_selectedGroup)) {
+    if (_groups.contains(_selectedGroup)) {
       _filteredChannels.sort((a, b) {
         final aKey = ChannelCategoryClassifier.sortKeyForCategory(
           category: _selectedGroup,
@@ -1207,7 +1220,11 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       vanity != null && vanity.isNotEmpty ? vanity : channel.name,
     );
     final qualityKey = _isUltraHdChannel(channel) ? 'uhd' : 'standard';
-    final qualifiedKey = '$key|$qualityKey';
+    final scope = CatalogCategoryPath.contentScope(
+      channel.groupTitle,
+      channel.streamUrl,
+    );
+    final qualifiedKey = '$key|$qualityKey|$scope';
     _automaticKeyByChannelId[channel.id] = qualifiedKey;
     return qualifiedKey;
   }
@@ -1219,6 +1236,9 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
   }
 
   bool _hasCompatibleQuality(db.Channel first, db.Channel second) {
+    if (CatalogCategoryPath.contentScope(first.groupTitle, first.streamUrl) !=
+        CatalogCategoryPath.contentScope(second.groupTitle, second.streamUrl))
+      return false;
     if (_hideIpv6Sources && _isIpv6Channel(second)) return false;
     if (_hasInvalidStreamMetadata(second)) return false;
     if (_isUltraHdChannel(first) != _isUltraHdChannel(second)) return false;
@@ -1322,6 +1342,9 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
             .add(channel.streamUrl);
       }
     }
+    _verifiedRouteCounts = rekeyVerifiedRouteCounts(
+      _automaticUrlSetsByKey, _verifiedRouteUrls,
+    );
   }
 
   int _representativeScore(db.Channel channel) {
@@ -1407,7 +1430,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       _applyFilters();
     });
     _playFirstFilteredChannelForGroup(_selectedGroup);
-    if (ChannelCategoryClassifier.categories.contains(_selectedGroup)) {
+    if (_groups.contains(_selectedGroup)) {
       unawaited(_verifyActiveCategory(channels, checks, generation, revision));
     }
   }
@@ -1662,6 +1685,10 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     return [
       '全部',
       ...ChannelCategoryClassifier.internationalGenres.where(found.contains),
+      ...(found
+          .difference(ChannelCategoryClassifier.internationalGenres.toSet())
+          .toList()
+        ..sort()),
     ];
   }
 
@@ -2085,18 +2112,31 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     };
     final destination = await showDialog<ChannelCategoryDestination>(
       context: context,
-      builder: (_) => ChannelCategoryPicker(channelName: _channelDisplayName(channel)),
+      builder: (_) => ChannelCategoryPicker(channelName: _channelDisplayName(channel),
+        groups: _catalogPaths,
+      ),
     );
     if (!mounted || destination == null) return;
     final database = ref.read(databaseProvider);
     final inventory = ref.read(sourceMaintenanceCoordinatorProvider).inventory;
     setState(() {
+      _catalogPaths = {..._catalogPaths, destination.group}.toList()..sort();
+      _groups = {..._groups, destination.category}.toList();
       for (final url in urls) {
         _manualCategories[url] = destination;
         _pendingManualCategories[url] = destination;
       }
       _pendingAutoplayGroup = null;
+      _availabilityRevision++;
+      _routeAvailabilityLoading = false;
+      _regionCheckedRoutes = 0;
+      _regionTotalRoutes = 0;
       _allChannels = moveChannelRows(_allChannels, urls, destination);
+      if (_previewChannel != null) {
+        _previewChannel = _allChannels.where((c) => c.id == _previewChannel!.id)
+            .firstOrNull ?? _previewChannel;
+      }
+      _rebuildAutomaticChannelIndex();
       _rebuildInternationalCountries(_allChannels, _selectedGroup);
       _applyFilters();
     });
@@ -2109,6 +2149,14 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     _manualCategorySaveQueue = _manualCategorySaveQueue.then((_) async {
       await painted;
       try {
+        if (mounted) {
+          await ref.read(streamAlternativesProvider).rebuildForChannels(_allChannels);
+          if (mounted && _previewChannel != null) {
+            await ref.read(playerServiceProvider).updateFailoverAlternatives(
+              _automaticAlternativeUrls(_previewChannel!, includeUnverified: true),
+            );
+          }
+        }
         await database.setManualChannelCategory(urls, destination);
         for (final url in urls) {
           if (identical(_pendingManualCategories[url], destination)) {
@@ -2232,11 +2280,12 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       _showManualRoutesExhausted();
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('正在检查所选线路…')),
-    );
+    ScaffoldMessenger.of(context,
+    ).showSnackBar(
+      const SnackBar(content: Text('正在检查所选线路…')));
     final switched = await service.switchCurrentRoute(
-      selectedUrl, onlyRequestedRoute: true);
+      selectedUrl, onlyRequestedRoute: true,
+    );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(switched ? '已切换到可播放线路' : '候选线路不可用，已保留当前画面'),
@@ -3196,8 +3245,14 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(30, 22, 30, 16),
-                child: Row(
-                  children: [
+                child: SizedBox(width: double.infinity, child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 16,
+                    runSpacing: 8,
+                    children: [
+                      Row(
+                  mainAxisSize: MainAxisSize.min,
+                        children: [
                     Container(
                       width: 34,
                       height: 34,
@@ -3221,10 +3276,18 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
                       ),
                       child: const Text('直播', style: TextStyle(
                           color: Colors.white70, fontSize: 10,
-                          fontWeight: FontWeight.w700, letterSpacing: 1.5)),
+                          fontWeight: FontWeight.w700, letterSpacing: 1.5,
+                              ),
                     ),
-                    const Spacer(),
-                    _buildUpdateBadge(),
+                    ),
+                    ],
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          _buildUpdateBadge(),
                     const DesktopExitButton(),
                     TextButton.icon(
                       onPressed: () => _setSimpleMode(false),
@@ -3255,6 +3318,8 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
                     ),
                   ],
                 ),
+                    ],
+                  )),
               ),
               Expanded(
                 child: LayoutBuilder(
@@ -3279,7 +3344,9 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
                       child: Column(
                         children: [
                           SizedBox(
-                            height: constraints.maxHeight >= 520
+                            height: constraints.maxWidth < 600
+                                  ? 180
+                                  : constraints.maxHeight >= 520
                                 ? 300
                                 : constraints.maxHeight * 0.45,
                             child: preview,
@@ -3332,6 +3399,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
         borderRadius: BorderRadius.circular(12),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
+          constraints: const BoxConstraints(minHeight: 44),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
             gradient: selected ? const LinearGradient(
@@ -3346,10 +3414,16 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(label, style: TextStyle(
+              Flexible(
+                child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis, style: TextStyle(
                   color: selected ? const Color(0xFF122039) : Colors.white70,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  fontSize: 14)),
+                  fontSize: 14,
+                  ),
+                ),
+              ),
               if (trailing != null) ...[
                 const SizedBox(width: 5),
                 Icon(trailing, size: 17,
@@ -3776,6 +3850,25 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
               ],
             ),
           ],
+          if (_groups.any(
+            (g) => !ChannelCategoryClassifier.categories.contains(g),
+          )) ...[
+            const SizedBox(height: 13),
+            const Text(
+              '更多内容',
+              style: TextStyle(color: Colors.white60, fontSize: 12),
+            ),
+            const SizedBox(height: 7),
+            CatalogCategorySelector(
+              groups: _groups
+                  .where(
+                    (g) => !ChannelCategoryClassifier.categories.contains(g),
+                  )
+                  .toList(),
+              selected: _selectedGroup,
+              onChanged: _selectGroupAndPlayFirst,
+            ),
+          ],
           if (_selectedGroup == '国际' && _internationalCountries.isNotEmpty) ...[
             const SizedBox(height: 13),
             const Text('国家或地区', style: TextStyle(
@@ -3811,7 +3904,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
             )),
             const SizedBox(height: 7),
             SizedBox(
-              height: 43,
+              height: 44,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: internationalGenres.length,
@@ -3853,7 +3946,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
           const SizedBox(height: 12),
           Expanded(
             child: _filteredChannels.isEmpty
-                ? Center(
+                ? SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -5427,8 +5520,16 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
                   ],
                 ],
               ],
-            ],
-          ),
+            for (final group in filteredMainGroups.where(
+              (g) => !ChannelCategoryClassifier.categories.contains(g),
+            ))
+              _buildTreeItem(
+                group,
+                group,
+                Icons.video_collection_outlined,
+                indent: 1,
+              ),
+          ]),
         // Shows & Movies
         const Divider(height: 1, color: Colors.white10),
         _buildTreeItem('影视资料', 'action:shows', Icons.movie_rounded, indent: 0),

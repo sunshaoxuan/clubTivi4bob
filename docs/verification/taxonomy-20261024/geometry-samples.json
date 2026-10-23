@@ -1,0 +1,69 @@
+{
+  "method": "Bright text raster bounds, actual final font pixels; not DOM/text element bounds. Coordinates exclude arrow. Background rect is read from actual screenshot. This is a subset, not full-control geometry acceptance.",
+  "measurements": [
+    {
+      "image": "native-390.png",
+      "control": "selector",
+      "background": [
+        41,
+        489,
+        349,
+        537
+      ],
+      "usableInner": [
+        42,
+        490,
+        348,
+        536
+      ],
+      "visibleGlyphBounds": [
+        55,
+        507,
+        146,
+        520
+      ],
+      "alignment": "left; vertical optical center",
+      "verticalCenterError": 0.5,
+      "allowedVerticalError": 1.3,
+      "margins": [
+        13,
+        17,
+        202,
+        16
+      ],
+      "passSample": true
+    },
+    {
+      "image": "native-1280.png",
+      "control": "selector",
+      "background": [
+        792,
+        257,
+        1229,
+        305
+      ],
+      "usableInner": [
+        793,
+        258,
+        1228,
+        304
+      ],
+      "visibleGlyphBounds": [
+        806,
+        275,
+        896,
+        288
+      ],
+      "alignment": "left; vertical optical center",
+      "verticalCenterError": 0.5,
+      "allowedVerticalError": 1.3,
+      "margins": [
+        13,
+        17,
+        332,
+        16
+      ],
+      "passSample": true
+    }
+  ]
+}

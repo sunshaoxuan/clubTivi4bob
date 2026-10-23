@@ -19,6 +19,45 @@ void main() {
 
   tearDown(() => database.close());
 
+  test('same-name TV alternatives preserve the published country', () async {
+    await database.upsertProvider(db.ProvidersCompanion.insert(id: 'source', name: 'Test', type: 'm3u'));
+    await database.upsertChannels([
+      for (final entry in {'main':'Romania', 'same':'Romania', 'foreign':'俄罗斯'}.entries)
+        db.ChannelsCompanion.insert(id: entry.key, providerId: 'source', name: 'Cinema',
+          tvgId: const Value('Cinema'), groupTitle: Value('国际 / ${entry.value} / 电影'),
+          streamUrl: 'https://example.org/${entry.key}.m3u8'),
+    ]);
+    final service = StreamAlternativesService(database, StreamHealthTracker());
+    await service.rebuild();
+    final urls = service.getAlternatives(channelId: 'main', channelName: 'Cinema', tvgId: 'Cinema',
+      excludeUrl: 'https://example.org/main.m3u8');
+    expect(urls, contains('https://example.org/same.m3u8'));
+    expect(urls, isNot(contains('https://example.org/foreign.m3u8')));
+    final details = service.getAlternativeDetails(channelId: 'main', channelName: 'Cinema', tvgId: 'Cinema',
+      excludeUrl: 'https://example.org/main.m3u8');
+    expect(details.map((c) => c.channel.streamUrl), ['https://example.org/same.m3u8']);
+    final moved = (await database.getAllChannels()).map((c) => c.id == 'main'
+        ? c.copyWith(groupTitle: const Value('国际 / 俄罗斯 / 电影')) : c).toList();
+    await service.rebuildForChannels(moved);
+    expect(service.getAlternatives(channelId: 'main', channelName: 'Cinema', tvgId: 'Cinema',
+      excludeUrl: 'https://example.org/main.m3u8'), ['https://example.org/foreign.m3u8']);
+  });
+
+  test('identical room names and EPG IDs do not cross room scopes', () async {
+    await database.upsertProvider(db.ProvidersCompanion.insert(id: 'source', name: 'Test', type: 'm3u'));
+    await database.upsertChannels([
+      for (final id in ['one', 'two']) db.ChannelsCompanion.insert(
+        id: id, providerId: 'source', name: '电影直播', tvgId: const Value('Same.us'),
+        groupTitle: const Value('网络直播 / 电影'), streamUrl: 'https://cdn.ttvb.eu.org/douyu/$id'),
+    ]);
+    final service = StreamAlternativesService(database, StreamHealthTracker());
+    await service.rebuild();
+    expect(service.getAlternatives(channelId: 'one', channelName: '电影直播', tvgId: 'Same.us',
+      excludeUrl: 'https://cdn.ttvb.eu.org/douyu/one'), isEmpty);
+    expect(service.getAlternativeDetails(channelId: 'one', channelName: '电影直播', tvgId: 'Same.us',
+      excludeUrl: 'https://cdn.ttvb.eu.org/douyu/one'), isEmpty);
+  });
+
   test(
     'keeps a mislabeled CCTV5 Plus route out of CCTV5 alternatives',
     () async {

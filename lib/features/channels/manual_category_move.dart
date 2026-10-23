@@ -15,6 +15,15 @@ List<db.Channel> moveChannelRows(
         : row,
 ];
 
+/// Verified URLs remain valid when a manual move changes the grouping key.
+Map<String, int> rekeyVerifiedRouteCounts(
+  Map<String, Set<String>> routesByKey,
+  Set<String> verifiedUrls,
+) => {
+  for (final entry in routesByKey.entries)
+    entry.key: entry.value.where(verifiedUrls.contains).length,
+};
+
 /// Database notifications for a locally applied category edit need no reload.
 /// Every other field, insertion, deletion and external edit still reloads.
 bool canRetainRowsAfterManualCategoryChange(

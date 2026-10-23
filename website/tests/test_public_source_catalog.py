@@ -50,7 +50,7 @@ def test_all_sources_and_non_playlist_resource_types(tmp_path, monkeypatch):
     response = api.get("/api/v1/channel-catalog/sources")
     assert response.status_code == 200
     data = response.json()
-    assert {s["id"] for s in data["sources"]} == {"iptv-org", "free-tv", "vbskycn", "ccsh", "yuechan", "fanmingming"}
+    assert {s["id"] for s in data["sources"]} == {"iptv-org", "free-tv", "vbskycn", "ccsh", "yuechan", "fanmingming", "yang-verified"}
     assert all(s["resourceType"] == "live-playlist" and s["rightsStatus"] == "unverified"
                and s["allowedCountries"] is None for s in data["sources"])
     assert {r["resourceType"] for r in data["resources"]} == {"player", "epg-tools", "channel-metadata"}

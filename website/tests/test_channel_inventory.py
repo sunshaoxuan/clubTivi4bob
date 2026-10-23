@@ -73,11 +73,11 @@ def test_webpage_routes_do_not_poison_the_whole_shared_catalog(tmp_path):
     assert [channel["name"] for channel in snapshot(tmp_path)["channels"]] == ["CCTV-5+"]
 
 
-def test_non_television_candidates_never_enter_shared_snapshot(tmp_path):
+def test_verified_live_rooms_are_separate_and_shopping_is_excluded(tmp_path):
     ingest([route(), route("购物", "https://media.example.org/shop.m3u8"),
         route("Live room", "https://live.huya.com/watch.m3u8")], "a" * 64, tmp_path)
     process(tmp_path, verifier=lambda url: True)
-    assert [channel["name"] for channel in snapshot(tmp_path)["channels"]] == ["CCTV-5+"]
+    assert [channel["name"] for channel in snapshot(tmp_path)["channels"]] == ["CCTV-5+", "Live room"]
 
 
 def test_inventory_api_and_global_tombstones(tmp_path, monkeypatch):

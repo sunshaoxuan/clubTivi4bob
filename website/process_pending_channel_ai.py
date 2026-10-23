@@ -15,7 +15,8 @@ def needs_replay(data_dir):
         migrate(conn)
         return conn.execute(
             "SELECT 1 FROM catalog_ai_decisions a JOIN catalog_channel_routes m ON m.digest=a.digest "
-            "JOIN routes r ON r.digest=a.digest WHERE a.state='accepted' AND m.state='pending' "
+            "JOIN catalog_channels c ON c.id=m.channel_id "
+            "JOIN routes r ON r.digest=a.digest WHERE a.state='accepted' AND (m.state='pending' OR c.group_name LIKE '其他%') "
             "AND a.signature=m.signature AND r.blocked=0 AND r.deleted=0 "
             "AND r.manual_name=0 AND r.manual_category=0 AND r.merge_id IS NULL AND r.transferred=0 LIMIT 1"
         ).fetchone() is not None

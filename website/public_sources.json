@@ -59,11 +59,33 @@
       "rightsStatus": "unverified",
       "network": "ipv6",
       "notes": "IPv6 清单需要可达的 IPv6 网络，部分线路还可能依赖运营商；凭据地址不公开。"
+    },
+    {
+      "id": "yang-verified",
+      "name": "YanG-1989 实测 IPv4",
+      "repositoryUrl": "https://github.com/YanG-1989/m3u",
+      "playlistUrl": "https://bobtv.briconbric.com/assets/playlists/yang-verified-ipv4.m3u",
+      "resourceType": "live-playlist",
+      "rightsStatus": "unverified",
+      "network": "public",
+      "notes": "作者公开清单经本地严格解码、CNDRP 境内及目录服务器 IPv4 媒体样本验证后筛选；仅保存稳定入口，直播状态可能变化。"
     }
   ],
   "resources": [
-    {"name": "iptv-org/database", "resourceType": "channel-metadata", "repositoryUrl": "https://github.com/iptv-org/database"},
-    {"name": "iptv-org/epg", "resourceType": "epg-tools", "repositoryUrl": "https://github.com/iptv-org/epg"},
-    {"name": "FongMi/TV", "resourceType": "player", "repositoryUrl": "https://github.com/FongMi/TV"}
+    {
+      "name": "iptv-org/database",
+      "resourceType": "channel-metadata",
+      "repositoryUrl": "https://github.com/iptv-org/database"
+    },
+    {
+      "name": "iptv-org/epg",
+      "resourceType": "epg-tools",
+      "repositoryUrl": "https://github.com/iptv-org/epg"
+    },
+    {
+      "name": "FongMi/TV",
+      "resourceType": "player",
+      "repositoryUrl": "https://github.com/FongMi/TV"
+    }
   ]
 }

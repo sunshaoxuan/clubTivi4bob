@@ -74,6 +74,96 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test(
+    'dynamic paths survive import and query without matching same leaves',
+    () async {
+      final database = db.AppDatabase.forTesting(NativeDatabase.memory());
+      final data = _catalog();
+      data['categories'] = [
+        {'id': 'live', 'name': '网络直播', 'parentId': null},
+        {'id': 'live-movie', 'name': '电影', 'parentId': 'live'},
+        {'id': 'loop', 'name': '轮播', 'parentId': null},
+        {'id': 'loop-movie', 'name': '电影', 'parentId': 'loop'},
+      ];
+      final original = Map<String, Object?>.from(
+        (data['channels'] as List).first as Map,
+      );
+      data['channels'] = [
+        {...original, 'categoryId': 'live-movie'},
+        {
+          ...original,
+          'id': 'channel-loop',
+          'categoryId': 'loop-movie',
+          'routes': [
+            {'id': 'route-loop', 'url': 'https://cdn.ttvb.eu.org/douyu/123'},
+          ],
+        },
+      ];
+      final service = WebsiteChannelCatalogService(
+        database: database,
+        api: _CatalogApi(data),
+      );
+      addTearDown(() async {
+        service.dispose();
+        await database.close();
+      });
+      expect(await service.sync(), 2);
+      expect(
+        await database.getChannelCategoryCandidates('网络直播 / 电影'),
+        hasLength(1),
+      );
+      expect(
+        await database.getChannelCategoryCandidates('轮播 / 电影'),
+        hasLength(1),
+      );
+      expect(
+        WebsiteChannelCatalogService.categoryForGroup('中国 / 纪录片 / 自然'),
+        '中国 / 纪录片 / 自然',
+      );
+      expect(
+        WebsiteChannelCatalogService.countryForGroup('国际 / Romania / 电影'),
+        'Romania',
+      );
+    },
+  );
+
+  test('published China category descendants remain visible', () async {
+    final database = db.AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(database.close);
+    const provider = WebsiteChannelCatalogService.providerId;
+    await database.upsertProvider(
+      db.ProvidersCompanion.insert(id: provider, name: 'Test', type: 'catalog'),
+    );
+    await database.upsertChannels([
+      for (final group in ['中国 / 数字 / 电影', '中国 / 其他 / 自然', '网络直播 / 电影'])
+        db.ChannelsCompanion.insert(
+          id: group,
+          providerId: provider,
+          name: group,
+          streamUrl: 'https://example.org/${Uri.encodeComponent(group)}',
+          groupTitle: Value(group),
+        ),
+    ]);
+    expect(
+      (await database.getChannelCategoryCandidates(
+        '数字',
+      )).map((c) => c.groupTitle),
+      ['中国 / 数字 / 电影'],
+    );
+    expect(
+      (await database.getChannelCategoryCandidates(
+        '其他',
+      )).map((c) => c.groupTitle),
+      ['中国 / 其他 / 自然'],
+    );
+    expect(
+      (await database.getChannelCategoryCandidates(
+        '网络直播 / 电影',
+      )).map((c) => c.groupTitle),
+      ['网络直播 / 电影'],
+    );
+  });
+
   test('an offline deletion is not resurrected by a newer snapshot', () async {
     final database = db.AppDatabase.forTesting(NativeDatabase.memory());
     final api = _CatalogApi(_catalog());

@@ -1,0 +1,47 @@
+{
+  "checkedAtEpoch": 1792770849,
+  "files": {
+    "channel_reference.py": "889016a1d50a1c633f823e37c131338c5d107c5bf99d6f8828a6956054ee2c50",
+    "channel_taxonomy.py": "6012961b3964cca4847c180e2300ffc2f626d3a46240a50301e166283afe0f52",
+    "channel_matching.py": "5d92a0733492e63902c4e590136a2007527af7737cfe3b19fa5ecdc313dd4db5",
+    "channel_ai_matching.py": "021d33bc5d6cdef94fddc80607d4ec6aee3f080a8e314a16514ed50e3c4411f9",
+    "process_channel_inventory.py": "3b44368f9b14e6500cd230228c4790ee9f1f74fc0bf2eac128063340dc77dc1f",
+    "process_pending_channel_ai.py": "4b4e26d352ef095caf8cd4ee930c3df64d3be90735dd374749790382953c1393",
+    "public_source_catalog.py": "3b9d708d20e16836f6feb0ecfd8ae5a855c662c3fcc24bff1ad77db9df791fe5",
+    "public_sources.json": "4457cadd7e62c0c8ae0e22730fca23fa4798096dcd7ff8f4b06cb1cfaf529390",
+    "assets/playlists/yang-verified-ipv4.m3u": "2007703974885c1363c5283551a76984973657ba0cc81b01095ede66ed0e737e"
+  },
+  "services": [
+    "active",
+    "active",
+    "active",
+    "active"
+  ],
+  "corrections": [
+    "Restored bobtv ownership of one-time publication files",
+    "Restored pre-existing WAL read fast path"
+  ],
+  "baselineAudit": "Only channel_matching.py had an existing deployed delta; the other five replaced existing files matched repository base.",
+  "/api/v1/channel-catalog/manifest": {
+    "status": 200,
+    "count": 0
+  },
+  "latestManifest": {
+    "schemaVersion": 1,
+    "version": "2026-10-23T15:48:01.400644Z",
+    "generatedAt": "2026-10-23T15:48:02.998448Z",
+    "channelCount": 9001,
+    "routeCount": 9972,
+    "snapshotUrl": "/api/v1/channel-catalog/snapshots/9392f1ed686f4ec82e0661fd99b623dd174f91396ec118b378d27aa555a61872.json.gz",
+    "compressedBytes": 996015,
+    "sha256": "9392f1ed686f4ec82e0661fd99b623dd174f91396ec118b378d27aa555a61872"
+  },
+  "/api/v1/channel-catalog/sources": {
+    "status": 200,
+    "count": 7
+  },
+  "/api/v1/channel-catalog/source-routes?sourceId=yang-verified&limit=100": {
+    "status": 200,
+    "count": 72
+  }
+}

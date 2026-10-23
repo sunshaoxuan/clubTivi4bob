@@ -335,6 +335,10 @@ class AppDatabase extends _$AppDatabase {
   /// Keeping the broad text match in SQLite prevents tens of thousands of
   /// channel rows from being materialized on the Flutter isolate at startup.
   Future<List<Channel>> getChannelCategoryCandidates(String category) async {
+    if (!ChannelCategoryClassifier.categories.contains(category) &&
+        ChannelCategoryClassifier.candidateTermsForCategory(category) == null) {
+      return (select(channels)..where((t) => t.groupTitle.equals(category))).get();
+    }
     final terms = ChannelCategoryClassifier.candidateTermsForCategory(category);
     if (terms == null) {
       // "Other" is evaluated only when selected. SQL removes every row that
@@ -361,12 +365,14 @@ class AppDatabase extends _$AppDatabase {
       }
       final rows = await customSelect(
         'SELECT * FROM channels WHERE '
-        '(provider_id = ? AND group_title IN (?, ?)) OR '
+        '(provider_id = ? AND (group_title IN (?, ?, ?) OR group_title LIKE ?)) OR '
         '(provider_id != ? AND NOT (${conditions.join(' OR ')}))',
         variables: [
           Variable.withString('bobtv-channel-catalog'),
           Variable.withString('其他'),
           Variable.withString('中国 / 其他'),
+          Variable.withString('其他 / 待识别'),
+          Variable.withString('中国 / 其他 / %'),
           Variable.withString('bobtv-channel-catalog'),
           ...variables,
         ],
@@ -437,7 +443,7 @@ class AppDatabase extends _$AppDatabase {
     // Website routes already carry reviewed categories. Include them by
     // category metadata so a channel name without category keywords is not
     // silently omitted from the shared list.
-    final websiteGroup = category == '国际' ? '国际 / %' : '中国 / $category';
+    final websiteGroup = category == '国际' ? '国际 / %' : '中国 / $category / %';
     final rows = await customSelect(
       'SELECT * FROM channels WHERE '
       '(provider_id = ? AND (group_title = ? OR group_title = ? '

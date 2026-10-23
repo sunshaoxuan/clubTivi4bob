@@ -13,6 +13,7 @@ import 'bobtv_api_client.dart';
 import 'channel_category_classifier.dart';
 import 'manual_channel_category.dart';
 import 'route_identity.dart';
+import 'catalog_category_path.dart';
 
 class WebsiteCatalogProgress {
   const WebsiteCatalogProgress({
@@ -38,7 +39,7 @@ class WebsiteChannelCatalogService {
   }) : api = api ?? BobTvApiClient();
 
   static const providerId = 'bobtv-channel-catalog';
-  static const _versionKey = 'bobtv_website_catalog_version_v1';
+  static const _versionKey = 'bobtv_website_catalog_version_v2';
 
   /// The website list is the common default on every installation. Personal
   /// subscriptions remain available in advanced mode and favorites.
@@ -52,25 +53,13 @@ class WebsiteChannelCatalogService {
       providerId == WebsiteChannelCatalogService.providerId;
 
   static String categoryForGroup(String? group) {
-    final parts = (group ?? '').split(' / ');
-    if (parts.first == '中国' && parts.length > 1) {
-      return ChannelCategoryClassifier.categories.contains(parts[1])
-          ? parts[1]
-          : '其他';
-    }
-    if (parts.first == '国际') return '国际';
-    return ChannelCategoryClassifier.categories.contains(parts.first)
-        ? parts.first
-        : '其他';
+    return ChannelCategoryClassifier.publishedCategory(group);
   }
 
   static String countryForGroup(String? group) {
     final parts = (group ?? '').split(' / ');
     if (parts.length > 1 &&
-        parts.first == '国际' &&
-        ChannelCategoryClassifier.internationalCountryNames.containsValue(
-          parts[1],
-        )) {
+        parts.first == '国际' && CatalogCategoryPath.valid(group)) {
       return parts[1];
     }
     return '未识别地区';
@@ -470,15 +459,10 @@ String _catalogGroupFor(
         categories[parentId] ??
         (throw const FormatException('Missing website category parent'));
   }
+  final canonical = chain.join(' / ');
+  if (CatalogCategoryPath.valid(canonical)) return canonical;
   final root = chain.first;
   final leaf = chain.last;
-  if (root == '中国') {
-    final categoryName = ChannelCategoryClassifier.categories.contains(leaf)
-        ? leaf
-        : '其他';
-    return '中国 / $categoryName';
-  }
-  if (root == '国际') return chain.join(' / ');
   if (ChannelCategoryClassifier.internationalCountryNames.containsValue(root)) {
     return '国际 / ${chain.join(' / ')}';
   }

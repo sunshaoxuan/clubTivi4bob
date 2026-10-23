@@ -1,4 +1,19 @@
+import 'catalog_category_path.dart';
+
 class ChannelCategoryClassifier {
+  static String publishedCategory(String? group) {
+    if (!CatalogCategoryPath.valid(group)) return '其他';
+    final parts = group!.split(' / ');
+    if (parts.first == '国际') return '国际';
+    if (parts.first == '中国' &&
+        parts.length > 1 &&
+        categories.contains(parts[1])) {
+      return parts[1];
+    }
+    if (group == '其他 / 待识别') return '其他';
+    return group;
+  }
+
   static const internationalCountryNames = <String, String>{
     'ar': '阿根廷', 'at': '奥地利', 'au': '澳大利亚', 'be': '比利时',
     'br': '巴西', 'ca': '加拿大', 'ch': '瑞士', 'cl': '智利',
@@ -92,6 +107,11 @@ class ChannelCategoryClassifier {
   }
 
   static String internationalGenreFor(String? groupTitle) {
+    if (CatalogCategoryPath.valid(groupTitle) &&
+        groupTitle!.startsWith('国际 / ')) {
+      final parts = groupTitle.split(' / ');
+      if (parts.length > 2) return parts.skip(2).join(' / ');
+    }
     final group = (groupTitle ?? '').toLowerCase();
     if (_containsAny(group, const ['news', '新闻', '資訊', '资讯'])) return '新闻';
     if (_containsAny(group, const ['sport', '体育', '體育'])) return '体育';
@@ -620,6 +640,9 @@ class ChannelCategoryClassifier {
     String? tvgId,
     String? streamUrl,
   }) {
+    if (CatalogCategoryPath.valid(groupTitle) && groupTitle!.contains(' / ')) {
+      return publishedCategory(groupTitle);
+    }
     final text = '$name ${groupTitle ?? ''} ${tvgId ?? ''}'.toLowerCase();
     final identity = '$name ${tvgId ?? ''}'.toLowerCase();
     final group = (groupTitle ?? '').toLowerCase();
@@ -861,16 +884,10 @@ class ChannelCategoryClassifier {
     required String streamUrl,
   }) {
     if (_isProtectedCatalogContent(groupTitle)) return false;
-    if (isPlatformLivestream(
-      name: name,
-      groupTitle: groupTitle,
-      streamUrl: streamUrl,
-    )) {
-      return true;
-    }
     if (_isExplicitlyExcludedCatalogContent(name, groupTitle)) return true;
     final uri = Uri.tryParse(streamUrl);
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) return true;
+    if (uri.host == '107.173.156.246') return true;
     if (uri.scheme != 'http' && uri.scheme != 'https') return false;
     final rootPageWithFragment =
         uri.fragment.isNotEmpty &&
@@ -878,6 +895,10 @@ class ChannelCategoryClassifier {
         uri.query.isEmpty;
     if (rootPageWithFragment) return true;
     final path = uri.path.toLowerCase();
+    if ((uri.host.startsWith('material.yang-1989.') ||
+            uri.host.startsWith('epg.yang-1989.')) &&
+        RegExp(r'/v/(?:\d+|ban|limit)\.mp4$').hasMatch(path))
+      return true;
     return path.endsWith('.html') || path.endsWith('.htm');
   }
 
@@ -893,9 +914,6 @@ class ChannelCategoryClassifier {
     if (group == '直播中国' ||
         normalizedName == '直播中国' ||
         normalizedName == '熊猫直播') {
-      return true;
-    }
-    if (normalizedName.contains('游戏风云') || normalizedName.contains('电竞')) {
       return true;
     }
     if (group == 'shop' ||

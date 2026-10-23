@@ -73,15 +73,16 @@ def _candidate_url(url):
 
 
 def _group(name, attributes, extras):
+    from channel_taxonomy import valid_path
     group = attributes.get("group-title", "").strip()
     if not group:
         group = next((line.partition(":")[2].strip() for line in extras if line.startswith("#EXTGRP:")), "")
+    if valid_path(group):
+        return group
     if re.match(r"^CCTV[\s_-]*\d", name, re.I) or "央视" in group:
         return "中国 / 央视"
     if "卫视" in group:
         return "中国 / 卫视"
-    if group.split(" / ")[0] in ("中国", "国际", "其他", "广播", "数字"):
-        return group
     return "其他" + (" / " + group if group else "")
 
 
@@ -328,6 +329,9 @@ def source_playlist(source_id: str):
 
 
 if __name__ == "__main__":
+    from channel_reference import refresh as refresh_reference
+    reference_result = refresh_reference(DATA)
     result = refresh()
+    result['channelReference'] = reference_result
     print(json.dumps(result, ensure_ascii=False))
     raise SystemExit(int(any(item["status"] == "failed" for item in result["sources"])))

@@ -7,6 +7,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Verify log failure isolation without launching the app
+        shell: pwsh
+        run: |
+          & tools/windows/test_update_progress_logging.ps1
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools/windows/test_update_progress_logging.ps1
+          if($LASTEXITCODE -ne 0){throw 'Windows PowerShell logging regression failed'}
       - name: Render all independent update stages
         shell: pwsh
         run: '& tools/windows/test_update_progress_ui.ps1'

@@ -57,6 +57,12 @@ for 20 seconds and offers an Open BobTV button. Failure leaves the window open
 with a readable error and a restart option. Closing this status window does not
 cancel the update worker. Reopening BobTV observes a live task without duplicating it.
 
+Progress-window diagnostic logging is best effort. An unavailable log destination,
+an exclusive file lock, or a stream write error must not prevent the window's
+status timer from starting or interrupt completion and failure feedback. The
+headless regression check is `tools/windows/test_update_progress_logging.ps1`;
+it executes the production event handlers without launching BobTV or a window.
+
 The native launcher supplies valid standard handles to the hidden PowerShell
 worker and captures launch errors in `launcher.log`. Per-run status files bind
 feedback to the version, run ID and process ID; missing acknowledgement and an

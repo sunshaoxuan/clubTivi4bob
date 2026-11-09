@@ -1,0 +1,113 @@
+{
+  "migrationId": "20261109-us-epg-v1",
+  "sourceId": "epgtalk-us-lite-v1",
+  "dataLicense": "EPGTalk community use terms",
+  "evidenceUrl": "https://epgtalk.com/api.html",
+  "reviewedAt": "2026-11-09",
+  "scope": "Community application guide, titles and explicit start/stop times only. Exact existing US East, national HD and West/Pacific identities. No episode numbers, descriptions, images or inferred gaps.",
+  "mappings": [
+    {
+      "channelId": "channel-350a5c51f8b7aa6f6202769e",
+      "epgId": "AE.us@East",
+      "originalId": "I265.51529.schedulesdirect.org",
+      "sourceName": "A&E East HD",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "feedVariant": "East"
+    },
+    {
+      "channelId": "channel-5b9ea5cadca292dd68d541e0",
+      "epgId": "AMC.us@EastHD",
+      "originalId": "I254.59337.schedulesdirect.org",
+      "sourceName": "AMC East HD",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "feedVariant": "East"
+    },
+    {
+      "channelId": "channel-764929c261261a024fd67e2c",
+      "epgId": "FoodNetwork.us@East",
+      "originalId": "I231.50747.schedulesdirect.org",
+      "sourceName": "Food Network East HD",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "feedVariant": "East"
+    },
+    {
+      "channelId": "channel-50974ca499d93c8a432a83c7",
+      "epgId": "Nickelodeon.us@East",
+      "originalId": "I299.59432.schedulesdirect.org",
+      "sourceName": "Nickelodeon East HD",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "feedVariant": "East"
+    },
+    {
+      "channelId": "channel-9ad6bda953c9fbfb52a0ab81",
+      "epgId": "StarzKidsFamily.us@East",
+      "originalId": "I527.57581.schedulesdirect.org",
+      "sourceName": "Starz Kids & Family East",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "feedVariant": "East"
+    },
+    {
+      "channelId": "channel-b2a2d22c2b98ed56cdc7e77f",
+      "epgId": "Bravo.us@East",
+      "originalId": "I237.58625.schedulesdirect.org",
+      "sourceName": "Bravo HD",
+      "evidenceUrl": "https://www.bravotv.com/schedule",
+      "corroboration": "Official ET schedule at 08:00,09:00,10:00 on 2026-11-09 agrees with XMLTV 13:00,14:00,15:00 UTC and episode names.",
+      "feedVariant": "East"
+    },
+    {
+      "channelId": "channel-24283de9cc25ed95c061974e",
+      "epgId": "ESPN.us@HD",
+      "originalId": "I206.32645.schedulesdirect.org",
+      "sourceName": "ESPN HD",
+      "feedVariant": "nationalHD",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "corroboration": "Explicit US HD identity; complete source HD/SD programme times and titles match. ESPN 42/42, ESPN2 38/38, ESPNU 24/24. Official networks: https://espnpressroom.com/about/ ; HD simulcast: https://espnpressroom.com/feature/on-this-day-in-espn-history-espn-hd-debuts/"
+    },
+    {
+      "channelId": "channel-3af74fb6edbdaa3b59dd8816",
+      "epgId": "ESPN2.us@HD",
+      "originalId": "I209.45507.schedulesdirect.org",
+      "sourceName": "ESPN2 HD",
+      "feedVariant": "nationalHD",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "corroboration": "Explicit US HD identity; complete source HD/SD programme times and titles match. ESPN 42/42, ESPN2 38/38, ESPNU 24/24. Official networks: https://espnpressroom.com/about/ ; HD simulcast: https://espnpressroom.com/feature/on-this-day-in-espn-history-espn-hd-debuts/"
+    },
+    {
+      "channelId": "channel-3b9a3456bced489587565b4e",
+      "epgId": "ESPNU.us@HD",
+      "originalId": "I208.60696.schedulesdirect.org",
+      "sourceName": "ESPNU HD",
+      "feedVariant": "nationalHD",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "corroboration": "Explicit US HD identity; complete source HD/SD programme times and titles match. ESPN 42/42, ESPN2 38/38, ESPNU 24/24. Official networks: https://espnpressroom.com/about/ ; HD simulcast: https://espnpressroom.com/feature/on-this-day-in-espn-history-espn-hd-debuts/"
+    },
+    {
+      "channelId": "channel-aa183754e2ee69492811e998",
+      "epgId": "Cinemax.us@West",
+      "originalId": "I516.12508.schedulesdirect.org",
+      "sourceName": "Cinemax (Pacific)",
+      "feedVariant": "Pacific",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "corroboration": "Source explicitly identifies Pacific. Cross-check of overlapping East sequence confirms three-hour delayed version. Use original Pacific timestamps without transformation."
+    },
+    {
+      "channelId": "channel-c040b05dbf6235c6a9229e4a",
+      "epgId": "Starz.us@West",
+      "originalId": "I526.12741.schedulesdirect.org",
+      "sourceName": "Starz (Pacific)",
+      "feedVariant": "Pacific",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "corroboration": "Source explicitly identifies Pacific. Cross-check of overlapping East sequence confirms three-hour delayed version. Use original Pacific timestamps without transformation."
+    },
+    {
+      "channelId": "channel-4434df49c586c9b738495645",
+      "epgId": "Univision.us@West",
+      "originalId": "I403.14762.schedulesdirect.org",
+      "sourceName": "Univision West",
+      "feedVariant": "West",
+      "evidenceUrl": "https://epgtalk.com/US_lite.xml.gz",
+      "corroboration": "Source explicitly names Univision West and Univision Network (Pacific). Use this feed directly; do not shift East timestamps."
+    }
+  ]
+}

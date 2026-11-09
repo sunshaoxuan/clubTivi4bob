@@ -1,0 +1,26 @@
+{
+  "startedAtUtc": 1794232334,
+  "files": {
+    "website/epg_sources.json": "a8c80f6aecc442ee8de975aa949fdd3ccb4b243724c51ec8014f22490310a4e9",
+    "website/channel_route_recovery_profiles.json": "c6c5bd60bb6a2fda992bc43abf6ea865d9a4e942d1ffaf1a27d042988c016db5",
+    "tools/apply_us_epg_20261109.py": "eb7c048951004607817450f3cd4168ce0448fb3a5917136cf6e5992965d41969"
+  },
+  "command": [
+    "docker",
+    "exec",
+    "-w",
+    "/work",
+    "bobtv-api-check-20261109",
+    "python",
+    "-m",
+    "pytest",
+    "website/tests",
+    "-q",
+    "-p",
+    "no:cacheprovider",
+    "--basetemp=/tmp/bobtv-us-enrichment-20261109/pytest"
+  ],
+  "exitCode": 0,
+  "finishedAtUtc": 1794232545,
+  "unchanged": true
+}

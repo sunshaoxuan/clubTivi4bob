@@ -1,0 +1,261 @@
+[
+  {
+    "name": "FilmRise Classic TV",
+    "epgId": "FilmRiseClassicTV.us@SD",
+    "url": "https://d2tv4k5moji5m7.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-lu4pzh9l4b57p/master.m3u8",
+    "startedAtUtc": 1794231946,
+    "ipFamily": 4,
+    "mediaSha256": "7f66a4a837f36ccd413e52c0da7a1f44932a440472e9c8ba29bd416e3b7c6881",
+    "mediaBytes": 613444,
+    "state": "fetched",
+    "trace": [
+      {
+        "httpStatus": 206,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 1879,
+        "host": "d2tv4k5moji5m7.cloudfront.net"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 1470,
+        "host": "d2tv4k5moji5m7.cloudfront.net"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "video/MP2T",
+        "bytes": 613444,
+        "host": "live-content.xumo.com"
+      }
+    ],
+    "elapsedSeconds": 0.73,
+    "fetchNode": "ccnode.briconbric.com",
+    "decoded": true,
+    "decodeFrames": 24,
+    "decodeExit": 0,
+    "decodeNode": "Windows local from remote IPv4 sample",
+    "decodeDiagnostics": ""
+  },
+  {
+    "name": "Kartoon Channel",
+    "epgId": "KartoonChannel.us@SD",
+    "url": "https://hlspackager.akamaized.net/live/DB/KARTOON_CHANNEL/HLS/KARTOON_CHANNEL.m3u8",
+    "startedAtUtc": 1794231946,
+    "ipFamily": 4,
+    "mediaSha256": "4bf6b428a1b9d0b7701ebffabcc45d9e19a194758cd566f5dc7dcb67bb249b13",
+    "mediaBytes": 433528,
+    "state": "fetched",
+    "trace": [
+      {
+        "httpStatus": 200,
+        "contentType": "application/x-mpegURL",
+        "bytes": 773,
+        "host": "hlspackager.akamaized.net"
+      },
+      {
+        "httpStatus": 200,
+        "contentType": "application/x-mpegURL",
+        "bytes": 756,
+        "host": "hlspackager.akamaized.net"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "video/MP2T",
+        "bytes": 433528,
+        "host": "hlspackager.akamaized.net"
+      }
+    ],
+    "elapsedSeconds": 8.57,
+    "fetchNode": "ccnode.briconbric.com",
+    "decoded": true,
+    "decodeFrames": 25,
+    "decodeExit": 0,
+    "decodeNode": "Windows local from remote IPv4 sample",
+    "decodeDiagnostics": ""
+  },
+  {
+    "name": "NBC Sports NOW",
+    "epgId": "NBCSportsNOW.us@SD",
+    "url": "https://d4whmvwm0rdvi.cloudfront.net/10007/99993008/hls/master.m3u8?ads.xumo_channelId=99993008",
+    "startedAtUtc": 1794231946,
+    "ipFamily": 4,
+    "mediaSha256": "b8925f9a952d90a65d4a4c6669682111f1e7b076fedad863311b136b0124a485",
+    "mediaBytes": 840172,
+    "state": "fetched",
+    "trace": [
+      {
+        "httpStatus": 200,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 2220,
+        "host": "d4whmvwm0rdvi.cloudfront.net"
+      },
+      {
+        "httpStatus": 200,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 2294,
+        "host": "d4whmvwm0rdvi.cloudfront.net"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "video/MP2T",
+        "bytes": 840172,
+        "host": "lgcp-xumoent-ch1022-tv4ya.fast.nbcuni.com"
+      }
+    ],
+    "elapsedSeconds": 0.35,
+    "fetchNode": "ccnode.briconbric.com",
+    "decoded": true,
+    "decodeFrames": 30,
+    "decodeExit": 0,
+    "decodeNode": "Windows local from remote IPv4 sample",
+    "decodeDiagnostics": ""
+  },
+  {
+    "name": "Toon Goggles",
+    "epgId": "ToonGoggles.us@SD",
+    "url": "https://stream-us-east-1.getpublica.com/playlist.m3u8?network_id=37",
+    "startedAtUtc": 1794231946,
+    "ipFamily": 4,
+    "mediaSha256": "657edd16c5863e04ef3ad1ad04064abad01ea1619c35c7ac05465cab2a6798a0",
+    "mediaBytes": 1892032,
+    "state": "fetched",
+    "trace": [
+      {
+        "httpStatus": 200,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 947,
+        "host": "stream-us-east-1.getpublica.com"
+      },
+      {
+        "httpStatus": 200,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 2119,
+        "host": "stream.ads.ottera.tv"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "video/MP2T",
+        "bytes": 1892032,
+        "host": "tg-ww.otteravision.com"
+      }
+    ],
+    "elapsedSeconds": 0.7,
+    "fetchNode": "ccnode.briconbric.com",
+    "decoded": true,
+    "decodeFrames": 30,
+    "decodeExit": 0,
+    "decodeNode": "Windows local from remote IPv4 sample",
+    "decodeDiagnostics": ""
+  },
+  {
+    "name": "Toon Goggles",
+    "epgId": "ToonGoggles.us@SD",
+    "url": "https://d1eg24xrsfr6kv.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-b4b1bzxkt1uzo-prod/tg/tg/tg.m3u8",
+    "startedAtUtc": 1794231947,
+    "ipFamily": 4,
+    "mediaSha256": "4f5f1815a06fc8823874c765da51f93c621a741a3a6685431c308b6de01caf70",
+    "mediaBytes": 2097152,
+    "state": "fetched",
+    "trace": [
+      {
+        "httpStatus": 206,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 1455,
+        "host": "d1eg24xrsfr6kv.cloudfront.net"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 1070,
+        "host": "d1eg24xrsfr6kv.cloudfront.net"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "video/MP2T",
+        "bytes": 2097152,
+        "host": "d1eg24xrsfr6kv.cloudfront.net"
+      }
+    ],
+    "elapsedSeconds": 0.65,
+    "fetchNode": "ccnode.briconbric.com",
+    "decoded": true,
+    "decodeFrames": 30,
+    "decodeExit": 0,
+    "decodeNode": "Windows local from remote IPv4 sample",
+    "decodeDiagnostics": ""
+  },
+  {
+    "name": "AKC TV",
+    "epgId": "AKCTV.us@SD",
+    "url": "https://install.akctvcontrol.com/speed/broadcast/138/desktop-playlist.m3u8",
+    "startedAtUtc": 1794231947,
+    "ipFamily": 4,
+    "mediaSha256": "ad0722ee990dd3dd587f8d1422d63668bb7da58c754a591c15898db5a8ba2976",
+    "mediaBytes": 1581832,
+    "state": "fetched",
+    "trace": [
+      {
+        "httpStatus": 200,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 1092,
+        "host": "install.akctvcontrol.com"
+      },
+      {
+        "httpStatus": 200,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 2310,
+        "host": "install.akctvcontrol.com"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "video/MP2T",
+        "bytes": 1581832,
+        "host": "akc-138-linear.akctvcontrol.com"
+      }
+    ],
+    "elapsedSeconds": 1.17,
+    "fetchNode": "ccnode.briconbric.com",
+    "decoded": true,
+    "decodeFrames": 30,
+    "decodeExit": 0,
+    "decodeNode": "Windows local from remote IPv4 sample",
+    "decodeDiagnostics": ""
+  },
+  {
+    "name": "American Ninja Warrior",
+    "epgId": "AmericanNinjaWarrior.us@SD",
+    "url": "https://d4whmvwm0rdvi.cloudfront.net/10007/99993042/hls/master.m3u8?ads.afid=405342864&ads.asnw=169843&ads.channelId=99993042&ads.csid=lgchannels_us_nbcuamericanninjawarrior_ssai_cro&ads.sfid=19647852&ads.xumo_channelId=99993042&ads.xumo_contentId=4063&ads.xumo_contentName=NBCUAmericanNinjaWarrior&ads.xumo_providerId=4063&ads.xumo_providerName=NBCUAmericanNinjaWarrior",
+    "startedAtUtc": 1794231947,
+    "ipFamily": 4,
+    "mediaSha256": "45b1d436fe79fc5764a495a17b7a4dc08a8e7fd64e97af66ac85b57ff46a5892",
+    "mediaBytes": 912928,
+    "state": "fetched",
+    "trace": [
+      {
+        "httpStatus": 200,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 2220,
+        "host": "d4whmvwm0rdvi.cloudfront.net"
+      },
+      {
+        "httpStatus": 200,
+        "contentType": "application/vnd.apple.mpegurl",
+        "bytes": 2217,
+        "host": "d4whmvwm0rdvi.cloudfront.net"
+      },
+      {
+        "httpStatus": 206,
+        "contentType": "video/MP2T",
+        "bytes": 912928,
+        "host": "lgcp-xumoent-ch812-gv6gk.fast.nbcuni.com"
+      }
+    ],
+    "elapsedSeconds": 0.81,
+    "fetchNode": "ccnode.briconbric.com",
+    "decoded": true,
+    "decodeFrames": 30,
+    "decodeExit": 0,
+    "decodeNode": "Windows local from remote IPv4 sample",
+    "decodeDiagnostics": ""
+  }
+]

@@ -1,0 +1,97 @@
+{
+  "state": "passed",
+  "first": {
+    "migrationId": "20261109-us-epg-v1",
+    "catalogVersion": "2026-11-09T13:55:35.127253Z",
+    "sourceId": "epgtalk-us-lite-v1",
+    "fetchedAtUtc": 1794232592,
+    "payloadSha256": "88626887cff3ccf040637bc787bf4c6aa414b31809909949673b69b7f4fc180c",
+    "quality": {
+      "standardXmltvDoctypeRemoved": true,
+      "externalDtdResolved": false,
+      "declaredChannels": 738,
+      "usableChannels": 738,
+      "ambiguousChannelIds": [],
+      "inputProgrammes": 37406,
+      "acceptedProgrammes": 37406,
+      "currentChannels": 738,
+      "futureChannels": 738,
+      "currentAndFutureChannels": 738,
+      "coverageStartUtc": 1794196800,
+      "coverageEndUtc": 1794423600,
+      "rejected": {}
+    },
+    "updates": [
+      {
+        "channelId": "channel-350a5c51f8b7aa6f6202769e",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-5b9ea5cadca292dd68d541e0",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-764929c261261a024fd67e2c",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-50974ca499d93c8a432a83c7",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-9ad6bda953c9fbfb52a0ab81",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-b2a2d22c2b98ed56cdc7e77f",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-24283de9cc25ed95c061974e",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-3af74fb6edbdaa3b59dd8816",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-3b9a3456bced489587565b4e",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-aa183754e2ee69492811e998",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-c040b05dbf6235c6a9229e4a",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-4434df49c586c9b738495645",
+        "changed": true,
+        "retainedLastGood": false
+      }
+    ],
+    "publicationRequested": false
+  },
+  "reapplyUnchanged": true,
+  "fixtureFetches": 1,
+  "westIdentityRejected": true,
+  "modifiedMappingEvidenceRejected": true,
+  "expiredCacheRejected": true,
+  "explicitStopsRequired": true,
+  "publishableChannelCount": 14,
+  "publishableProgrammeCount": 923,
+  "productionWritten": false
+}

@@ -1,0 +1,79 @@
+{
+  "source": {
+    "id": "epgtalk-us-lite-v1",
+    "state": "healthy",
+    "last_success": 1794232835,
+    "last_error": null,
+    "next_retry": 1794254435,
+    "refreshSeconds": 21600
+  },
+  "mappings": [
+    {
+      "channel_id": "channel-350a5c51f8b7aa6f6202769e",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-5b9ea5cadca292dd68d541e0",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-764929c261261a024fd67e2c",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-50974ca499d93c8a432a83c7",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-9ad6bda953c9fbfb52a0ab81",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-b2a2d22c2b98ed56cdc7e77f",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-24283de9cc25ed95c061974e",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-3af74fb6edbdaa3b59dd8816",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-3b9a3456bced489587565b4e",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-aa183754e2ee69492811e998",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-c040b05dbf6235c6a9229e4a",
+      "locked": 1,
+      "revoked": 0
+    },
+    {
+      "channel_id": "channel-4434df49c586c9b738495645",
+      "locked": 1,
+      "revoked": 0
+    }
+  ],
+  "timers": [
+    "Mon 2026-11-09 14:04:37 UTC            11s Mon 2026-11-09 14:03:31 UTC           54s ago bobtv-epg-validator.timer          bobtv-epg-validator.service",
+    "Mon 2026-11-09 14:04:52 UTC            26s Mon 2026-11-09 14:03:41 UTC           44s ago bobtv-epg-discovery.timer          bobtv-epg-discovery.service",
+    "Mon 2026-11-09 14:05:06 UTC            39s Mon 2026-11-09 14:03:31 UTC           54s ago bobtv-epg-schedules.timer          bobtv-epg-schedules.service",
+    "Mon 2026-11-09 14:05:20 UTC            54s Mon 2026-11-09 14:04:07 UTC           18s ago bobtv-epg-publisher.timer          bobtv-epg-publisher.service",
+    "-                                        - Mon 2026-11-09 14:04:06 UTC           19s ago bobtv-epg-source-discovery.timer   bobtv-epg-source-discovery.service"
+  ]
+}

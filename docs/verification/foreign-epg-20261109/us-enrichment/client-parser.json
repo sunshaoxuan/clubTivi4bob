@@ -1,0 +1,7 @@
+{
+  "state": "passed",
+  "channels": 14,
+  "version": "epg-c76f1f6b7bcdf003a4f924997a58fc6e2e197b2e728df7188bf2bc3e20d8eae8",
+  "command": "C:/tools/flutter/bin/cache/dart-sdk/bin/dart.exe --packages=.dart_tool/package_config.json .task-tmp/us-enrichment-20261109/verify_client.dart",
+  "scope": "Real public snapshot decoded by existing client model. No physical Mac/Windows/Android playback UI acceptance."
+}

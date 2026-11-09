@@ -1,0 +1,14 @@
+{
+  "files": {
+    "website/epg_sources.json": "1fba17ca02f8843353852171cc8538f1597bd6e96ce03dd62a656e2653d444da",
+    "website/channel_route_recovery_profiles.json": "c6c5bd60bb6a2fda992bc43abf6ea865d9a4e942d1ffaf1a27d042988c016db5",
+    "tools/apply_us_epg_20261109.py": "4db591e892cb0e9bad15360294aab6ddc6d39739519171dbf88be6d377530902",
+    "docs/verification/foreign-epg-20261109/us-epg-review-v1.json": "3291bb45c4fb9f489398c4b62139626f893adb63a812eb68fdf8cc014d61b2db"
+  },
+  "websiteFullSuite": "1411 passed, 1 pre-existing dependency warning",
+  "websiteFullSuiteReuse": "After the full suite, source.scope descriptive text changed. Source behavior parameters and website Python code remain unchanged. The operator migration and review data were extended to 12 feeds and revalidated in isolation.",
+  "migrationValidation": "12 feeds initial apply, unchanged reapply, one fixture fetch, West mismatch rejection, full evidence drift rejection, expired cache rejection, explicit stops",
+  "production": "12 new US EPG identities; 1 AKC route added; 0 new catalog channels",
+  "candidateBoundary": "6 other decoded route candidates retained pending precise official feed association",
+  "cleanupBoundary": "Previous api-probe task key and stopped container deletion were policy-rejected and are excluded from this task cleanup."
+}

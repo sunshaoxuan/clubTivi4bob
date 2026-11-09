@@ -3,6 +3,39 @@
   "scope": "Exact channel identity and media-use approval only. GitHub code licences do not authorize media distribution. Empty publication grants keep candidates in review.",
   "channels": [
     {
+      "channelId": "channel-596828c4990e943c984777f1",
+      "metadataHash": "639a3b83bc3012e6dbdac7356bd4192b948d37383177dbbf6779567e4469994c",
+      "name": "AKC TV",
+      "operator": "American Kennel Club",
+      "countryCode": "US",
+      "channelNumber": "Main Channel (broadcast 138)",
+      "language": "English",
+      "feedVariant": "Official free AKC.TV Main Channel",
+      "broadcastType": "television",
+      "aliases": ["AKC TV", "AKC.TV - Main Channel"],
+      "identityVerified": true,
+      "publicationAllowed": true,
+      "identityEvidenceUrls": [
+        "https://akc.tv/",
+        "https://install.akctvcontrol.com/b-tv-api/get-live-channels/campaign/2061/order_key/display_order/order_direction/asc/custom-feed-title/More%20Live%20Channels/active/1/type/24/feed-type/main-channel"
+      ],
+      "authorizationEvidenceUrls": [
+        "https://akc.tv/",
+        "https://install.akctvcontrol.com/b-tv-api/get-live-channels/campaign/2061/order_key/display_order/order_direction/asc/custom-feed-title/More%20Live%20Channels/active/1/type/24/feed-type/main-channel"
+      ],
+      "approvedDocuments": [
+        "https://akc.tv/",
+        "https://install.akctvcontrol.com/b-tv-api/get-live-channels/campaign/2061/order_key/display_order/order_direction/asc/custom-feed-title/More%20Live%20Channels/active/1/type/24/feed-type/main-channel"
+      ],
+      "mediaHosts": ["install.akctvcontrol.com"],
+      "checkedAt": "2026-11-09",
+      "research": {
+        "decision": "Publish a direct link to the official free main-channel player. Official public API entry 1042 has broadcast_id 138, free=true, monetization=free, cost=0 and an exact matching HLS content.src. No media proxying or independent redistribution licence asserted.",
+        "verifiedUrl": "https://install.akctvcontrol.com/speed/broadcast/138/desktop-playlist.m3u8",
+        "verification": "cndrp and ccnode IPv4 media fetches, 30 decoded video frames from each sample; short playback only."
+      }
+    },
+    {
       "channelId": "channel-3a0709a7a9693981364a5a95",
       "metadataHash": "c2187bb93442fa62c541606935302ad6e3f6d9d32520778630d2dfa6db1b1da4",
       "name": "Astro AEC",

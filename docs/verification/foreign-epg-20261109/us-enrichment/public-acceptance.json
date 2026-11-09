@@ -1,0 +1,256 @@
+[
+  {
+    "node": "https://bobtv.briconbric.com",
+    "checkedAtUtc": 1794232899,
+    "coverage": [
+      {
+        "channelId": "channel-24283de9cc25ed95c061974e",
+        "name": "ESPN (United States)",
+        "programmeCount": 42,
+        "current": "Get Up [NEW]",
+        "next": "First Take [NEW]"
+      },
+      {
+        "channelId": "channel-3b9a3456bced489587565b4e",
+        "name": "ESPNU",
+        "programmeCount": 24,
+        "current": "Unsportsmanlike with Evan, Canty and Michelle [NEW]",
+        "next": "🏈🎓 [NCAAF] College Football"
+      },
+      {
+        "channelId": "channel-4434df49c586c9b738495645",
+        "name": "Univision West",
+        "programmeCount": 52,
+        "current": "Triunfo del amor [NEW]",
+        "next": "¡Despierta América! [NEW]"
+      },
+      {
+        "channelId": "channel-764929c261261a024fd67e2c",
+        "name": "Food Network (United States)",
+        "programmeCount": 45,
+        "current": "Cooking With Choi",
+        "next": "Cooking With Choi"
+      },
+      {
+        "channelId": "channel-b2a2d22c2b98ed56cdc7e77f",
+        "name": "Bravo",
+        "programmeCount": 49,
+        "current": "Still Flipping Out",
+        "next": "Still Flipping Out"
+      },
+      {
+        "channelId": "channel-9ad6bda953c9fbfb52a0ab81",
+        "name": "Starz Kids & Family",
+        "programmeCount": 32,
+        "current": "Sea Level",
+        "next": "Sea Level 2: Magic Arch"
+      },
+      {
+        "channelId": "channel-3af74fb6edbdaa3b59dd8816",
+        "name": "ESPN 2 (United States)",
+        "programmeCount": 38,
+        "current": "SportsCenter [NEW]",
+        "next": "Get Up [NEW]"
+      },
+      {
+        "channelId": "channel-50974ca499d93c8a432a83c7",
+        "name": "Nickelodeon (United States)",
+        "programmeCount": 78,
+        "current": "PAW Patrol",
+        "next": "PAW Patrol"
+      },
+      {
+        "channelId": "channel-350a5c51f8b7aa6f6202769e",
+        "name": "A&E",
+        "programmeCount": 86,
+        "current": "Storage Wars",
+        "next": "Storage Wars"
+      },
+      {
+        "channelId": "channel-5b9ea5cadca292dd68d541e0",
+        "name": "AMC (United States)",
+        "programmeCount": 19,
+        "current": "What About Bob?",
+        "next": "Captain Phillips"
+      },
+      {
+        "channelId": "channel-aa183754e2ee69492811e998",
+        "name": "Cinemax (United States) West",
+        "programmeCount": 28,
+        "current": "Megan Leavey",
+        "next": "Take the Lead"
+      },
+      {
+        "channelId": "channel-c040b05dbf6235c6a9229e4a",
+        "name": "Starz West",
+        "programmeCount": 31,
+        "current": "Failure to Launch",
+        "next": "I Can Only Imagine 2"
+      }
+    ],
+    "epg": {
+      "httpStatus": 200,
+      "snapshotHttpStatus": 200,
+      "manifest": {
+        "channelCount": 14,
+        "compressedBytes": 47287,
+        "coverageEndUtc": 1794844800,
+        "coverageStartUtc": 1794060000,
+        "generatedAt": "2026-11-09T14:01:08Z",
+        "programmeCount": 921,
+        "schemaVersion": 1,
+        "sha256": "f1620353c6327fa4d01adda11fc4b59ac61d2037f036576aaeccc2715a35ea2e",
+        "snapshotUrl": "/api/v1/epg/snapshots/f1620353c6327fa4d01adda11fc4b59ac61d2037f036576aaeccc2715a35ea2e.json.gz",
+        "version": "epg-c76f1f6b7bcdf003a4f924997a58fc6e2e197b2e728df7188bf2bc3e20d8eae8"
+      }
+    },
+    "route": {
+      "channelId": "channel-596828c4990e943c984777f1",
+      "name": "AKC TV",
+      "routeCount": 2,
+      "metadataPreserved": true,
+      "oldRoutesPreserved": true
+    },
+    "channel-catalog": {
+      "httpStatus": 200,
+      "snapshotHttpStatus": 200,
+      "manifest": {
+        "schemaVersion": 1,
+        "version": "2026-11-09T14:01:02.368741Z",
+        "generatedAt": "2026-11-09T14:01:05.685160Z",
+        "channelCount": 9100,
+        "routeCount": 10128,
+        "snapshotUrl": "/api/v1/channel-catalog/snapshots/ad9cd9f23d0778f4372546e4817d4a164c9d7476d9f35bd377dadd6006eb5dc9.json.gz",
+        "compressedBytes": 1017507,
+        "sha256": "ad9cd9f23d0778f4372546e4817d4a164c9d7476d9f35bd377dadd6006eb5dc9"
+      }
+    }
+  },
+  {
+    "node": "https://cndrp.com/bobtv",
+    "checkedAtUtc": 1794232899,
+    "coverage": [
+      {
+        "channelId": "channel-24283de9cc25ed95c061974e",
+        "name": "ESPN (United States)",
+        "programmeCount": 42,
+        "current": "Get Up [NEW]",
+        "next": "First Take [NEW]"
+      },
+      {
+        "channelId": "channel-3b9a3456bced489587565b4e",
+        "name": "ESPNU",
+        "programmeCount": 24,
+        "current": "Unsportsmanlike with Evan, Canty and Michelle [NEW]",
+        "next": "🏈🎓 [NCAAF] College Football"
+      },
+      {
+        "channelId": "channel-4434df49c586c9b738495645",
+        "name": "Univision West",
+        "programmeCount": 52,
+        "current": "Triunfo del amor [NEW]",
+        "next": "¡Despierta América! [NEW]"
+      },
+      {
+        "channelId": "channel-764929c261261a024fd67e2c",
+        "name": "Food Network (United States)",
+        "programmeCount": 45,
+        "current": "Cooking With Choi",
+        "next": "Cooking With Choi"
+      },
+      {
+        "channelId": "channel-b2a2d22c2b98ed56cdc7e77f",
+        "name": "Bravo",
+        "programmeCount": 49,
+        "current": "Still Flipping Out",
+        "next": "Still Flipping Out"
+      },
+      {
+        "channelId": "channel-9ad6bda953c9fbfb52a0ab81",
+        "name": "Starz Kids & Family",
+        "programmeCount": 32,
+        "current": "Sea Level",
+        "next": "Sea Level 2: Magic Arch"
+      },
+      {
+        "channelId": "channel-3af74fb6edbdaa3b59dd8816",
+        "name": "ESPN 2 (United States)",
+        "programmeCount": 38,
+        "current": "SportsCenter [NEW]",
+        "next": "Get Up [NEW]"
+      },
+      {
+        "channelId": "channel-50974ca499d93c8a432a83c7",
+        "name": "Nickelodeon (United States)",
+        "programmeCount": 78,
+        "current": "PAW Patrol",
+        "next": "PAW Patrol"
+      },
+      {
+        "channelId": "channel-350a5c51f8b7aa6f6202769e",
+        "name": "A&E",
+        "programmeCount": 86,
+        "current": "Storage Wars",
+        "next": "Storage Wars"
+      },
+      {
+        "channelId": "channel-5b9ea5cadca292dd68d541e0",
+        "name": "AMC (United States)",
+        "programmeCount": 19,
+        "current": "What About Bob?",
+        "next": "Captain Phillips"
+      },
+      {
+        "channelId": "channel-aa183754e2ee69492811e998",
+        "name": "Cinemax (United States) West",
+        "programmeCount": 28,
+        "current": "Megan Leavey",
+        "next": "Take the Lead"
+      },
+      {
+        "channelId": "channel-c040b05dbf6235c6a9229e4a",
+        "name": "Starz West",
+        "programmeCount": 31,
+        "current": "Failure to Launch",
+        "next": "I Can Only Imagine 2"
+      }
+    ],
+    "epg": {
+      "httpStatus": 200,
+      "snapshotHttpStatus": 200,
+      "manifest": {
+        "channelCount": 14,
+        "compressedBytes": 47287,
+        "coverageEndUtc": 1794844800,
+        "coverageStartUtc": 1794060000,
+        "generatedAt": "2026-11-09T14:01:08Z",
+        "programmeCount": 921,
+        "schemaVersion": 1,
+        "sha256": "f1620353c6327fa4d01adda11fc4b59ac61d2037f036576aaeccc2715a35ea2e",
+        "snapshotUrl": "/api/v1/epg/snapshots/f1620353c6327fa4d01adda11fc4b59ac61d2037f036576aaeccc2715a35ea2e.json.gz",
+        "version": "epg-c76f1f6b7bcdf003a4f924997a58fc6e2e197b2e728df7188bf2bc3e20d8eae8"
+      }
+    },
+    "route": {
+      "channelId": "channel-596828c4990e943c984777f1",
+      "name": "AKC TV",
+      "routeCount": 2,
+      "metadataPreserved": true,
+      "oldRoutesPreserved": true
+    },
+    "channel-catalog": {
+      "httpStatus": 200,
+      "snapshotHttpStatus": 200,
+      "manifest": {
+        "schemaVersion": 1,
+        "version": "2026-11-09T14:01:02.368741Z",
+        "generatedAt": "2026-11-09T14:01:05.685160Z",
+        "channelCount": 9100,
+        "routeCount": 10128,
+        "snapshotUrl": "/api/v1/channel-catalog/snapshots/ad9cd9f23d0778f4372546e4817d4a164c9d7476d9f35bd377dadd6006eb5dc9.json.gz",
+        "compressedBytes": 1017507,
+        "sha256": "ad9cd9f23d0778f4372546e4817d4a164c9d7476d9f35bd377dadd6006eb5dc9"
+      }
+    }
+  }
+]

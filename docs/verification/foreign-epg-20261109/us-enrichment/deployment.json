@@ -1,0 +1,146 @@
+{
+  "backup": "/opt/bobtv/backups/us-enrichment-20261109T140029Z",
+  "startedAtUtc": 1794232829,
+  "files": {
+    "epg_sources.json": {
+      "beforeSha256": "a8eebb4f421bff20a563e4be24a6ec8b1931a92a15b2eb035727e5a84c2104cc",
+      "afterSha256": "dc821a6e189542191883aacfd4fedb1849996cb2bba8134bb20b98b88e504c25"
+    },
+    "channel_route_recovery_profiles.json": {
+      "beforeSha256": "918ad1c70833303532f82c738ff79eb9dcd4f27cfcc5da485064621a4887a471",
+      "afterSha256": "fb3519526c1485eb725c3f616536e91f0e082f4986e556cc32816a46f32350ff"
+    }
+  },
+  "previousEpgManifest": {
+    "schemaVersion": 1,
+    "version": "epg-ffba1530219fb37497914d37f78f14f2d242c464b83269a8d4b910430ed1d64f",
+    "sha256": "1da1216dabd0c391064b2e637cd8e9c01cb7cfa7d5229acfa3f0cff3f59d6a84",
+    "snapshotUrl": "/api/v1/epg/snapshots/1da1216dabd0c391064b2e637cd8e9c01cb7cfa7d5229acfa3f0cff3f59d6a84.json.gz",
+    "compressedBytes": 22180,
+    "channelCount": 2,
+    "programmeCount": 399,
+    "generatedAt": "2026-11-09T13:07:26Z",
+    "coverageStartUtc": 1794056400,
+    "coverageEndUtc": 1794844800
+  },
+  "officialRouteEvidence": {
+    "url": "https://install.akctvcontrol.com/b-tv-api/get-live-channels/campaign/2061/order_key/display_order/order_direction/asc/custom-feed-title/More%20Live%20Channels/active/1/type/24/feed-type/main-channel",
+    "entryId": 1042,
+    "title": "AKC.TV - Main Channel",
+    "free": true,
+    "monetization": "free",
+    "content": {
+      "type": "video/hls",
+      "src": "https://install.akctvcontrol.com/speed/broadcast/138/desktop-playlist.m3u8"
+    }
+  },
+  "epgMigration": {
+    "migrationId": "20261109-us-epg-v1",
+    "catalogVersion": "2026-11-09T14:00:16.748169Z",
+    "sourceId": "epgtalk-us-lite-v1",
+    "fetchedAtUtc": 1794232835,
+    "payloadSha256": "88626887cff3ccf040637bc787bf4c6aa414b31809909949673b69b7f4fc180c",
+    "quality": {
+      "standardXmltvDoctypeRemoved": true,
+      "externalDtdResolved": false,
+      "declaredChannels": 738,
+      "usableChannels": 738,
+      "ambiguousChannelIds": [],
+      "inputProgrammes": 37406,
+      "acceptedProgrammes": 37406,
+      "currentChannels": 738,
+      "futureChannels": 738,
+      "currentAndFutureChannels": 738,
+      "coverageStartUtc": 1794196800,
+      "coverageEndUtc": 1794423600,
+      "rejected": {}
+    },
+    "updates": [
+      {
+        "channelId": "channel-350a5c51f8b7aa6f6202769e",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-5b9ea5cadca292dd68d541e0",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-764929c261261a024fd67e2c",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-50974ca499d93c8a432a83c7",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-9ad6bda953c9fbfb52a0ab81",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-b2a2d22c2b98ed56cdc7e77f",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-24283de9cc25ed95c061974e",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-3af74fb6edbdaa3b59dd8816",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-3b9a3456bced489587565b4e",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-aa183754e2ee69492811e998",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-c040b05dbf6235c6a9229e4a",
+        "changed": true,
+        "retainedLastGood": false
+      },
+      {
+        "channelId": "channel-4434df49c586c9b738495645",
+        "changed": true,
+        "retainedLastGood": false
+      }
+    ],
+    "publicationRequested": false
+  },
+  "routeAdmission": {
+    "published": true,
+    "added": 1,
+    "catalogVersion": "2026-11-09T14:01:02.368741Z"
+  },
+  "epgPublication": {
+    "schemaVersion": 1,
+    "stage": "epg_publication",
+    "checkedAtUtc": 1794232865,
+    "state": "published",
+    "published": true,
+    "error": null,
+    "failures": 0,
+    "nextRetryAt": 0,
+    "version": "epg-c76f1f6b7bcdf003a4f924997a58fc6e2e197b2e728df7188bf2bc3e20d8eae8",
+    "sha256": "f1620353c6327fa4d01adda11fc4b59ac61d2037f036576aaeccc2715a35ea2e",
+    "attemptId": 28291,
+    "activeVersion": "epg-c76f1f6b7bcdf003a4f924997a58fc6e2e197b2e728df7188bf2bc3e20d8eae8",
+    "lastPublishedChannelCount": 14,
+    "activeCoverageExpired": false
+  },
+  "completedAtUtc": 1794232868,
+  "migrationSha256": "4db591e892cb0e9bad15360294aab6ddc6d39739519171dbf88be6d377530902",
+  "reviewSha256": "1937c09fdbb8adc08c35a48a0512f7a120a7c236a68c3bd5e99d7bc51d616175"
+}

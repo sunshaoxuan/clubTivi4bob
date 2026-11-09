@@ -2,6 +2,25 @@
   "schemaVersion": 1,
   "sources": [
     {
+      "id": "epgtalk-us-lite-v1",
+      "url": "https://epgtalk.com/US_lite.xml.gz",
+      "format": "xmltv",
+      "countryCode": "US",
+      "calendarTimezone": "America/New_York",
+      "redirectUrls": [],
+      "refreshSeconds": 21600,
+      "minimumRetrySeconds": 3600,
+      "publicationAllowed": false,
+      "scope": "Reviewed exact US feed mappings only; title and explicit UTC programme bounds from the 48-hour guide",
+      "dataLicense": {
+        "status": "reviewed_community_app_use",
+        "name": "EPGTalk community use terms",
+        "reviewedAt": "2026-11-09",
+        "evidenceUrl": "https://epgtalk.com/api.html",
+        "restriction": "EPGTalk explicitly offers personal/community project and own-app use with caching. Keep source provenance. Episode numbers, descriptions and artwork are excluded. This is not a blanket CC BY-SA licence. Runtime data grant and exact feed mappings remain separate."
+      }
+    },
+    {
       "id": "cctv2-official-diagnostic-v1",
       "url": "https://api.cntv.cn/epg/getEpgInfoByChannelNew",
       "format": "cctv-json",

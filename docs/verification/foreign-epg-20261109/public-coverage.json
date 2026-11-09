@@ -1,0 +1,152 @@
+{
+  "clientDate": "2026-11-09",
+  "transport": "https://cndrp.com/bobtv",
+  "scope": "Public catalog and server EPG only; private user EPG sources excluded",
+  "repositories": {
+    "local": "e53999ff02809e97a69ac3e9ef0e4c9fa5e9610f",
+    "reviewedRemote": "a6e159469050c08102ec05e00e7aade56f36e9a2"
+  },
+  "catalog": {
+    "manifest": {
+      "schemaVersion": 1,
+      "version": "2026-11-09T13:05:18.001531Z",
+      "generatedAt": "2026-11-09T13:05:21.498705Z",
+      "channelCount": 9100,
+      "routeCount": 10127,
+      "snapshotUrl": "/api/v1/channel-catalog/snapshots/37df17b19e43d791faad6a54cb52ea44c7da745b9b230ed1d98e20f4df6d5270.json.gz",
+      "compressedBytes": 1017454,
+      "sha256": "37df17b19e43d791faad6a54cb52ea44c7da745b9b230ed1d98e20f4df6d5270"
+    },
+    "serverDate": "Mon, 09 Nov 2026 13:14:36 GMT",
+    "compressedHashVerified": true,
+    "countryCounts": {
+      "US": 1179,
+      "RU": 880,
+      "unknown": 860,
+      "CN": 843,
+      "IN": 738,
+      "IT": 277,
+      "DO": 188,
+      "CL": 180,
+      "PL": 175,
+      "BR": 153,
+      "DE": 142,
+      "FR": 140
+    },
+    "usChannelCount": 1179,
+    "usWithDeclaredEpgId": 1134,
+    "usRepresentativeChannels": [
+      {
+        "id": "channel-5b9ea5cadca292dd68d541e0",
+        "name": "AMC (United States)",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "AMC.us@EastHD"
+      },
+      {
+        "id": "channel-d49bcd6c260125f0a63967ef",
+        "name": "AMC Latin America",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "AMCLatinAmerica.us@Panregional"
+      },
+      {
+        "id": "channel-3b74b634a554e2eda5a46e3b",
+        "name": "AMC Latin America Brazil",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "AMCLatinAmerica.us@Brazil"
+      },
+      {
+        "id": "channel-1201dbc059239ef8ee6aab9d",
+        "name": "AMC Series Latin America",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "AMCSeriesLatinAmerica.us@Panregional"
+      },
+      {
+        "id": "channel-7e159416e1e629a977aa62c5",
+        "name": "Hallmark Channel",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "HallmarkChannel.us@East"
+      },
+      {
+        "id": "channel-0db6b7b1241c1c5621e24afd",
+        "name": "Hallmark Movies & More",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "HallmarkMoviesMore.us@SD"
+      },
+      {
+        "id": "channel-3c46289cff9ec828716c03a4",
+        "name": "Stories by AMC",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "StoriesbyAMC.us@SD"
+      },
+      {
+        "id": "channel-28301578bf044c14b728d0ec",
+        "name": "TCM Latin America Chile",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "TCMLatinAmerica.us@Chile"
+      },
+      {
+        "id": "channel-45081a4a2b9b4ce9db6a67dd",
+        "name": "TCM Latin America South",
+        "countryCode": "US",
+        "regionCode": null,
+        "epgId": "TCMLatinAmerica.us@South"
+      }
+    ]
+  },
+  "epg": {
+    "manifest": {
+      "channelCount": 2,
+      "compressedBytes": 22180,
+      "coverageEndUtc": 1794844800,
+      "coverageStartUtc": 1794056400,
+      "generatedAt": "2026-11-09T13:07:26Z",
+      "programmeCount": 399,
+      "schemaVersion": 1,
+      "sha256": "1da1216dabd0c391064b2e637cd8e9c01cb7cfa7d5229acfa3f0cff3f59d6a84",
+      "snapshotUrl": "/api/v1/epg/snapshots/1da1216dabd0c391064b2e637cd8e9c01cb7cfa7d5229acfa3f0cff3f59d6a84.json.gz",
+      "version": "epg-ffba1530219fb37497914d37f78f14f2d242c464b83269a8d4b910430ed1d64f"
+    },
+    "serverDate": "Mon, 09 Nov 2026 13:14:39 GMT",
+    "compressedHashVerified": true,
+    "channels": [
+      {
+        "id": "channel-660f616f2daf011b430dc9be",
+        "name": "台北广播电台FM93.1",
+        "countryCode": "TW",
+        "sourceId": "taipei-radio-opendata-v1",
+        "originalChannelId": "taipei-fm93-1"
+      },
+      {
+        "id": "channel-d0e7b4315a733439fc14a5e1",
+        "name": "台北广播电台AM1134",
+        "countryCode": "TW",
+        "sourceId": "taipei-radio-opendata-v1",
+        "originalChannelId": "taipei-am1134"
+      }
+    ],
+    "programmeSourceCounts": {
+      "taipei-radio-opendata-v1": 399
+    },
+    "publishedUsChannelCount": 0,
+    "dataAttributions": [
+      {
+        "attributionUrl": "https://data.gov.tw/dataset/121175",
+        "licenseUrl": "https://data.gov.tw/license",
+        "modificationNotice": "臺北廣播電臺每月中文節目表。依原始月份、星期及明示起止時間展開，標準化為 UTC；去重並剔除衝突，未補造缺漏節目。",
+        "shareAlikeRequired": false,
+        "sourceId": "taipei-radio-opendata-v1",
+        "sourceLabel": "臺北廣播電臺 2026 115年11月臺北廣播電臺中文節目表"
+      }
+    ],
+    "coverageStartIso": "2026-11-07T13:00:00+00:00",
+    "coverageEndIso": "2026-11-16T16:00:00+00:00"
+  }
+}

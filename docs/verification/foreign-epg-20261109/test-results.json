@@ -1,0 +1,17 @@
+{
+  "fullWebsiteExitCode": 0,
+  "fullWebsitePassed": 1411,
+  "fullWebsiteFailed": 0,
+  "warnings": 1,
+  "candidateUnchanged": true,
+  "focusedPassed": 22,
+  "linuxFixtureRecheckPassed": 6,
+  "firstFullRun": {
+    "passed": 1407,
+    "failed": 4,
+    "reason": "Temporary ZIP PermissionError on Windows shared filesystem"
+  },
+  "nativeWindowsAttempt": "collection failed because fcntl is Linux-only; no test executed",
+  "fullLog": "website-tests-linux-tmp.txt",
+  "firstFullLog": "website-tests.txt"
+}

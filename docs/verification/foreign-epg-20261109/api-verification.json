@@ -1,0 +1,101 @@
+{
+  "clientDate": "2026-11-09",
+  "reviewedSource": "a6e159469050c08102ec05e00e7aade56f36e9a2",
+  "validatedUserAgent": "BobTV/1.1.18+113",
+  "outcome": "PASS: production client requests and both public nodes; default urllib signature blocked by edge",
+  "repair": "Audit requests now explicitly identify BobTV; no application or Cloudflare configuration mutation",
+  "defaultLibraryNegative": [
+    {
+      "path": "/api/v1/epg/manifest",
+      "userAgent": "Python-urllib default",
+      "status": 403,
+      "server": "cloudflare",
+      "serverDate": "Mon, 09 Nov 2026 13:17:02 GMT",
+      "body": "error code: 1010\n"
+    },
+    {
+      "path": "/api/v1/channel-catalog/manifest",
+      "userAgent": "Python-urllib default",
+      "status": 403,
+      "server": "cloudflare",
+      "serverDate": "Mon, 09 Nov 2026 13:17:02 GMT",
+      "body": "error code: 1010\n"
+    }
+  ],
+  "checks": [
+    {
+      "node": "origin",
+      "kind": "catalog",
+      "serverDate": "Mon, 09 Nov 2026 13:16:59 GMT",
+      "manifestStatus": 200,
+      "etagStatus": 304,
+      "snapshotStatus": 200,
+      "snapshotHashVerified": true,
+      "snapshotBytesVerified": true,
+      "channelCountVerified": true,
+      "unknownSnapshotStatus": 404,
+      "manifestCacheControl": "no-cache",
+      "snapshotCacheControl": "public, max-age=31536000, immutable",
+      "version": "2026-11-09T13:05:18.001531Z",
+      "snapshotSha256": "37df17b19e43d791faad6a54cb52ea44c7da745b9b230ed1d98e20f4df6d5270",
+      "channels": 9100,
+      "programmes": null
+    },
+    {
+      "node": "origin",
+      "kind": "epg",
+      "serverDate": "Mon, 09 Nov 2026 13:16:59 GMT",
+      "manifestStatus": 200,
+      "etagStatus": 304,
+      "snapshotStatus": 200,
+      "snapshotHashVerified": true,
+      "snapshotBytesVerified": true,
+      "channelCountVerified": true,
+      "unknownSnapshotStatus": 404,
+      "manifestCacheControl": "no-store, max-age=0",
+      "snapshotCacheControl": "public, max-age=31536000, immutable",
+      "version": "epg-ffba1530219fb37497914d37f78f14f2d242c464b83269a8d4b910430ed1d64f",
+      "snapshotSha256": "1da1216dabd0c391064b2e637cd8e9c01cb7cfa7d5229acfa3f0cff3f59d6a84",
+      "channels": 2,
+      "programmes": 399
+    },
+    {
+      "node": "relay",
+      "kind": "catalog",
+      "serverDate": "Mon, 09 Nov 2026 13:17:00 GMT",
+      "manifestStatus": 200,
+      "etagStatus": 304,
+      "snapshotStatus": 200,
+      "snapshotHashVerified": true,
+      "snapshotBytesVerified": true,
+      "channelCountVerified": true,
+      "unknownSnapshotStatus": 404,
+      "manifestCacheControl": "no-cache",
+      "snapshotCacheControl": "public, max-age=31536000, immutable",
+      "version": "2026-11-09T13:05:18.001531Z",
+      "snapshotSha256": "37df17b19e43d791faad6a54cb52ea44c7da745b9b230ed1d98e20f4df6d5270",
+      "channels": 9100,
+      "programmes": null
+    },
+    {
+      "node": "relay",
+      "kind": "epg",
+      "serverDate": "Mon, 09 Nov 2026 13:16:59 GMT",
+      "manifestStatus": 200,
+      "etagStatus": 304,
+      "snapshotStatus": 200,
+      "snapshotHashVerified": true,
+      "snapshotBytesVerified": true,
+      "channelCountVerified": true,
+      "unknownSnapshotStatus": 404,
+      "manifestCacheControl": "no-store, max-age=0",
+      "snapshotCacheControl": "public, max-age=31536000, immutable",
+      "version": "epg-ffba1530219fb37497914d37f78f14f2d242c464b83269a8d4b910430ed1d64f",
+      "snapshotSha256": "1da1216dabd0c391064b2e637cd8e9c01cb7cfa7d5229acfa3f0cff3f59d6a84",
+      "channels": 2,
+      "programmes": 399
+    }
+  ],
+  "nodesConsistent": true,
+  "scope": "Real HTTP API reads from Windows host, not GUI or physical client device acceptance"
+}

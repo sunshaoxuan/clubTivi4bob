@@ -1,0 +1,315 @@
+........................................................................ [  5%]
+........................................................................ [ 10%]
+........................................................................ [ 15%]
+........................................................................ [ 20%]
+........................................................................ [ 25%]
+........................................................................ [ 30%]
+........................................................................ [ 35%]
+........................................................................ [ 40%]
+........................................................................ [ 45%]
+........................................................................ [ 51%]
+........................................................................ [ 56%]
+........................................................................ [ 61%]
+........................................................................ [ 66%]
+........................................................................ [ 71%]
+........................................................................ [ 76%]
+........................................................................ [ 81%]
+........................................................................ [ 86%]
+........................................................................ [ 91%]
+........................................................................ [ 96%]
+....................................FFFF...                              [100%]
+=================================== FAILURES ===================================
+___________________ test_arm64_windows_never_accepts_x64_dll ___________________
+
+tmp_path = PosixPath('/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_never_accep0')
+
+    def test_arm64_windows_never_accepts_x64_dll(tmp_path):
+        path=tmp_path/'arm64.zip'
+        for machine,valid in [(0xaa64,True),(0x8664,False)]:
+            with zipfile.ZipFile(path,'w') as package:
+                package.writestr('BobTV/BobTV.exe',pe(0xaa64));package.writestr('BobTV/data/app.so',elf(183))
+                package.writestr('BobTV/flutter_windows.dll',pe(machine))
+>           if valid: mirror_releases._inspect_update_archive(path,'windows-arm64')
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+website/tests/test_tablet_updates.py:42:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+website/mirror_releases.py:108: in _inspect_update_archive
+    with zipfile.ZipFile(path) as package:
+         ^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <zipfile.ZipFile [closed]>
+file = '/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_never_accep0/arm64.zip'
+mode = 'r', compression = 0, allowZip64 = True, compresslevel = None
+strict_timestamps = True, metadata_encoding = None
+
+    def __init__(self, file, mode="r", compression=ZIP_STORED, allowZip64=True,
+                 compresslevel=None, *, strict_timestamps=True, metadata_encoding=None):
+        """Open the ZIP file with mode read 'r', write 'w', exclusive create 'x',
+        or append 'a'."""
+        if mode not in ('r', 'w', 'x', 'a'):
+            raise ValueError("ZipFile requires mode 'r', 'w', 'x', or 'a'")
+
+        _check_compression(compression)
+
+        self._allowZip64 = allowZip64
+        self._didModify = False
+        self.debug = 0  # Level of printing: 0 through 3
+        self.NameToInfo = {}    # Find file info given name
+        self.filelist = []      # List of ZipInfo instances for archive
+        self.compression = compression  # Method of compression
+        self.compresslevel = compresslevel
+        self.mode = mode
+        self.pwd = None
+        self._comment = b''
+        self._strict_timestamps = strict_timestamps
+        self.metadata_encoding = metadata_encoding
+
+        # Check that we don't try to write with nonconforming codecs
+        if self.metadata_encoding and mode != 'r':
+            raise ValueError(
+                "metadata_encoding is only supported for reading files")
+
+        # Check if we were passed a file-like object
+        if isinstance(file, os.PathLike):
+            file = os.fspath(file)
+        if isinstance(file, str):
+            # No, it's a filename
+            self._filePassed = 0
+            self.filename = file
+            modeDict = {'r' : 'rb', 'w': 'w+b', 'x': 'x+b', 'a' : 'r+b',
+                        'r+b': 'w+b', 'w+b': 'wb', 'x+b': 'xb'}
+            filemode = modeDict[mode]
+            while True:
+                try:
+>                   self.fp = io.open(file, filemode)
+                              ^^^^^^^^^^^^^^^^^^^^^^^
+E                   PermissionError: [Errno 13] Permission denied: '/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_never_accep0/arm64.zip'
+
+/usr/local/lib/python3.12/zipfile/__init__.py:1378: PermissionError
+_____________ test_arm64_windows_rejects_wrong_dart_aot[snapshot0] _____________
+
+tmp_path = PosixPath('/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro0')
+snapshot = bytearray(b'\x7fELF\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00>\x00')
+
+    @pytest.mark.parametrize('snapshot',[elf(62),b'AOT',elf(40)])
+    def test_arm64_windows_rejects_wrong_dart_aot(tmp_path,snapshot):
+        path=tmp_path/'wrong-aot.zip'
+        with zipfile.ZipFile(path,'w') as package:
+            package.writestr('BobTV/BobTV.exe',pe(0xaa64))
+            package.writestr('BobTV/flutter_windows.dll',pe(0xaa64))
+            package.writestr('BobTV/data/app.so',snapshot)
+        with pytest.raises(ValueError,match='Dart AOT'):
+>           mirror_releases._inspect_update_archive(path,'windows-arm64')
+
+website/tests/test_tablet_updates.py:55:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+website/mirror_releases.py:108: in _inspect_update_archive
+    with zipfile.ZipFile(path) as package:
+         ^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <zipfile.ZipFile [closed]>
+file = '/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro0/wrong-aot.zip'
+mode = 'r', compression = 0, allowZip64 = True, compresslevel = None
+strict_timestamps = True, metadata_encoding = None
+
+    def __init__(self, file, mode="r", compression=ZIP_STORED, allowZip64=True,
+                 compresslevel=None, *, strict_timestamps=True, metadata_encoding=None):
+        """Open the ZIP file with mode read 'r', write 'w', exclusive create 'x',
+        or append 'a'."""
+        if mode not in ('r', 'w', 'x', 'a'):
+            raise ValueError("ZipFile requires mode 'r', 'w', 'x', or 'a'")
+
+        _check_compression(compression)
+
+        self._allowZip64 = allowZip64
+        self._didModify = False
+        self.debug = 0  # Level of printing: 0 through 3
+        self.NameToInfo = {}    # Find file info given name
+        self.filelist = []      # List of ZipInfo instances for archive
+        self.compression = compression  # Method of compression
+        self.compresslevel = compresslevel
+        self.mode = mode
+        self.pwd = None
+        self._comment = b''
+        self._strict_timestamps = strict_timestamps
+        self.metadata_encoding = metadata_encoding
+
+        # Check that we don't try to write with nonconforming codecs
+        if self.metadata_encoding and mode != 'r':
+            raise ValueError(
+                "metadata_encoding is only supported for reading files")
+
+        # Check if we were passed a file-like object
+        if isinstance(file, os.PathLike):
+            file = os.fspath(file)
+        if isinstance(file, str):
+            # No, it's a filename
+            self._filePassed = 0
+            self.filename = file
+            modeDict = {'r' : 'rb', 'w': 'w+b', 'x': 'x+b', 'a' : 'r+b',
+                        'r+b': 'w+b', 'w+b': 'wb', 'x+b': 'xb'}
+            filemode = modeDict[mode]
+            while True:
+                try:
+>                   self.fp = io.open(file, filemode)
+                              ^^^^^^^^^^^^^^^^^^^^^^^
+E                   PermissionError: [Errno 13] Permission denied: '/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro0/wrong-aot.zip'
+
+/usr/local/lib/python3.12/zipfile/__init__.py:1378: PermissionError
+________________ test_arm64_windows_rejects_wrong_dart_aot[AOT] ________________
+
+tmp_path = PosixPath('/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro1')
+snapshot = b'AOT'
+
+    @pytest.mark.parametrize('snapshot',[elf(62),b'AOT',elf(40)])
+    def test_arm64_windows_rejects_wrong_dart_aot(tmp_path,snapshot):
+        path=tmp_path/'wrong-aot.zip'
+        with zipfile.ZipFile(path,'w') as package:
+            package.writestr('BobTV/BobTV.exe',pe(0xaa64))
+            package.writestr('BobTV/flutter_windows.dll',pe(0xaa64))
+            package.writestr('BobTV/data/app.so',snapshot)
+        with pytest.raises(ValueError,match='Dart AOT'):
+>           mirror_releases._inspect_update_archive(path,'windows-arm64')
+
+website/tests/test_tablet_updates.py:55:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+website/mirror_releases.py:108: in _inspect_update_archive
+    with zipfile.ZipFile(path) as package:
+         ^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <zipfile.ZipFile [closed]>
+file = '/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro1/wrong-aot.zip'
+mode = 'r', compression = 0, allowZip64 = True, compresslevel = None
+strict_timestamps = True, metadata_encoding = None
+
+    def __init__(self, file, mode="r", compression=ZIP_STORED, allowZip64=True,
+                 compresslevel=None, *, strict_timestamps=True, metadata_encoding=None):
+        """Open the ZIP file with mode read 'r', write 'w', exclusive create 'x',
+        or append 'a'."""
+        if mode not in ('r', 'w', 'x', 'a'):
+            raise ValueError("ZipFile requires mode 'r', 'w', 'x', or 'a'")
+
+        _check_compression(compression)
+
+        self._allowZip64 = allowZip64
+        self._didModify = False
+        self.debug = 0  # Level of printing: 0 through 3
+        self.NameToInfo = {}    # Find file info given name
+        self.filelist = []      # List of ZipInfo instances for archive
+        self.compression = compression  # Method of compression
+        self.compresslevel = compresslevel
+        self.mode = mode
+        self.pwd = None
+        self._comment = b''
+        self._strict_timestamps = strict_timestamps
+        self.metadata_encoding = metadata_encoding
+
+        # Check that we don't try to write with nonconforming codecs
+        if self.metadata_encoding and mode != 'r':
+            raise ValueError(
+                "metadata_encoding is only supported for reading files")
+
+        # Check if we were passed a file-like object
+        if isinstance(file, os.PathLike):
+            file = os.fspath(file)
+        if isinstance(file, str):
+            # No, it's a filename
+            self._filePassed = 0
+            self.filename = file
+            modeDict = {'r' : 'rb', 'w': 'w+b', 'x': 'x+b', 'a' : 'r+b',
+                        'r+b': 'w+b', 'w+b': 'wb', 'x+b': 'xb'}
+            filemode = modeDict[mode]
+            while True:
+                try:
+>                   self.fp = io.open(file, filemode)
+                              ^^^^^^^^^^^^^^^^^^^^^^^
+E                   PermissionError: [Errno 13] Permission denied: '/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro1/wrong-aot.zip'
+
+/usr/local/lib/python3.12/zipfile/__init__.py:1378: PermissionError
+_____________ test_arm64_windows_rejects_wrong_dart_aot[snapshot2] _____________
+
+tmp_path = PosixPath('/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro2')
+snapshot = bytearray(b'\x7fELF\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00(\x00')
+
+    @pytest.mark.parametrize('snapshot',[elf(62),b'AOT',elf(40)])
+    def test_arm64_windows_rejects_wrong_dart_aot(tmp_path,snapshot):
+        path=tmp_path/'wrong-aot.zip'
+        with zipfile.ZipFile(path,'w') as package:
+            package.writestr('BobTV/BobTV.exe',pe(0xaa64))
+            package.writestr('BobTV/flutter_windows.dll',pe(0xaa64))
+            package.writestr('BobTV/data/app.so',snapshot)
+        with pytest.raises(ValueError,match='Dart AOT'):
+>           mirror_releases._inspect_update_archive(path,'windows-arm64')
+
+website/tests/test_tablet_updates.py:55:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+website/mirror_releases.py:108: in _inspect_update_archive
+    with zipfile.ZipFile(path) as package:
+         ^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <zipfile.ZipFile [closed]>
+file = '/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro2/wrong-aot.zip'
+mode = 'r', compression = 0, allowZip64 = True, compresslevel = None
+strict_timestamps = True, metadata_encoding = None
+
+    def __init__(self, file, mode="r", compression=ZIP_STORED, allowZip64=True,
+                 compresslevel=None, *, strict_timestamps=True, metadata_encoding=None):
+        """Open the ZIP file with mode read 'r', write 'w', exclusive create 'x',
+        or append 'a'."""
+        if mode not in ('r', 'w', 'x', 'a'):
+            raise ValueError("ZipFile requires mode 'r', 'w', 'x', or 'a'")
+
+        _check_compression(compression)
+
+        self._allowZip64 = allowZip64
+        self._didModify = False
+        self.debug = 0  # Level of printing: 0 through 3
+        self.NameToInfo = {}    # Find file info given name
+        self.filelist = []      # List of ZipInfo instances for archive
+        self.compression = compression  # Method of compression
+        self.compresslevel = compresslevel
+        self.mode = mode
+        self.pwd = None
+        self._comment = b''
+        self._strict_timestamps = strict_timestamps
+        self.metadata_encoding = metadata_encoding
+
+        # Check that we don't try to write with nonconforming codecs
+        if self.metadata_encoding and mode != 'r':
+            raise ValueError(
+                "metadata_encoding is only supported for reading files")
+
+        # Check if we were passed a file-like object
+        if isinstance(file, os.PathLike):
+            file = os.fspath(file)
+        if isinstance(file, str):
+            # No, it's a filename
+            self._filePassed = 0
+            self.filename = file
+            modeDict = {'r' : 'rb', 'w': 'w+b', 'x': 'x+b', 'a' : 'r+b',
+                        'r+b': 'w+b', 'w+b': 'wb', 'x+b': 'xb'}
+            filemode = modeDict[mode]
+            while True:
+                try:
+>                   self.fp = io.open(file, filemode)
+                              ^^^^^^^^^^^^^^^^^^^^^^^
+E                   PermissionError: [Errno 13] Permission denied: '/work/.task-tmp/api-probe-20261109/pytest-full/test_arm64_windows_rejects_wro2/wrong-aot.zip'
+
+/usr/local/lib/python3.12/zipfile/__init__.py:1378: PermissionError
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1
+  /usr/local/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED website/tests/test_tablet_updates.py::test_arm64_windows_never_accepts_x64_dll
+FAILED website/tests/test_tablet_updates.py::test_arm64_windows_rejects_wrong_dart_aot[snapshot0]
+FAILED website/tests/test_tablet_updates.py::test_arm64_windows_rejects_wrong_dart_aot[AOT]
+FAILED website/tests/test_tablet_updates.py::test_arm64_windows_rejects_wrong_dart_aot[snapshot2]
+4 failed, 1407 passed, 1 warning in 569.94s (0:09:29)

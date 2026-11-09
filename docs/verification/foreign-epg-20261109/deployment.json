@@ -1,0 +1,14 @@
+{
+  "host": "ccnode.briconbric.com",
+  "file": "/opt/bobtv/site/network_probe_agent.py",
+  "backup": "/opt/bobtv/backups/probe-user-agent-20261109-oahgq2np",
+  "oldSha256": "48a77e7a47812ef977f6ee262d2d222f7461aa927e1dc536306469b256cf41b8",
+  "newSha256": "17f5f396cb83106a8619288cc37782ff6b54d04d32e8a106de971bc685918897",
+  "compile": "PASS",
+  "isolatedGetPostSmoke": "PASS",
+  "servicesRestarted": [],
+  "probeEnabled": false,
+  "probeConfigExists": false,
+  "modePreserved": true,
+  "ownerPreserved": true
+}

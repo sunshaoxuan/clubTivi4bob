@@ -25,7 +25,8 @@ def run(settings):
     if parsed.scheme != 'https' or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError('Probe API requires HTTPS')
     node, token = settings['nodeId'], settings['token']
-    headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
+    headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
+        'User-Agent': 'BobTV-Network-Probe/1.0'}
     opener = urllib.request.build_opener(_NoRedirect())
     path = base + '/api/v1/channel-catalog/'
     request = urllib.request.Request(path + 'probe-targets?' + urlencode({'nodeId': node}), headers=headers)

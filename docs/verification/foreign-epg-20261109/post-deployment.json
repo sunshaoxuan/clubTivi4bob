@@ -1,0 +1,38 @@
+[
+  {
+    "node": "origin",
+    "kind": "epg",
+    "status": 200,
+    "serverDate": "Mon, 09 Nov 2026 13:35:04 GMT",
+    "version": "epg-ffba1530219fb37497914d37f78f14f2d242c464b83269a8d4b910430ed1d64f",
+    "sha256": "1da1216dabd0c391064b2e637cd8e9c01cb7cfa7d5229acfa3f0cff3f59d6a84",
+    "channelCount": 2
+  },
+  {
+    "node": "origin",
+    "kind": "channel-catalog",
+    "status": 200,
+    "serverDate": "Mon, 09 Nov 2026 13:35:04 GMT",
+    "version": "2026-11-09T13:29:34.981168Z",
+    "sha256": "cdd14c1a0a0fd24975d2783199b2952d4cbfc24282bd80fd6307267267f29dc8",
+    "channelCount": 9100
+  },
+  {
+    "node": "relay",
+    "kind": "epg",
+    "status": 200,
+    "serverDate": "Mon, 09 Nov 2026 13:35:07 GMT",
+    "version": "epg-ffba1530219fb37497914d37f78f14f2d242c464b83269a8d4b910430ed1d64f",
+    "sha256": "1da1216dabd0c391064b2e637cd8e9c01cb7cfa7d5229acfa3f0cff3f59d6a84",
+    "channelCount": 2
+  },
+  {
+    "node": "relay",
+    "kind": "channel-catalog",
+    "status": 200,
+    "serverDate": "Mon, 09 Nov 2026 13:35:05 GMT",
+    "version": "2026-11-09T13:29:34.981168Z",
+    "sha256": "cdd14c1a0a0fd24975d2783199b2952d4cbfc24282bd80fd6307267267f29dc8",
+    "channelCount": 9100
+  }
+]

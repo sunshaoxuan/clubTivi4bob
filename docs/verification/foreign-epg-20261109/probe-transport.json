@@ -1,0 +1,16 @@
+[
+  {
+    "path": "/api/v1/epg/manifest",
+    "status": 200,
+    "expected": 200,
+    "serverDate": "Mon, 09 Nov 2026 13:22:45 GMT",
+    "authorizationSent": false
+  },
+  {
+    "path": "/api/v1/channel-catalog/probe-targets?nodeId=unauthenticated-audit",
+    "status": 401,
+    "expected": 401,
+    "serverDate": "Mon, 09 Nov 2026 13:22:45 GMT",
+    "authorizationSent": false
+  }
+]

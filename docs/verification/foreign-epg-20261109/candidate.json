@@ -1,0 +1,23 @@
+{
+  "baseCommit": "a6e159469050c08102ec05e00e7aade56f36e9a2",
+  "files": {
+    "website/network_probe_agent.py": "17f5f396cb83106a8619288cc37782ff6b54d04d32e8a106de971bc685918897",
+    "website/tests/test_network_probe_agent.py": "51209984c8052c13e38914c39dcfe03eedb4e34a072994f29c70bc9ca8aed99d",
+    "website/requirements.txt": "aeae529fd4daa87646057051ef0f651b800b843093f51d5039babcdc19f83c1c"
+  },
+  "command": "python -m pytest website/tests -q -p no:cacheprovider --basetemp=/work/.task-tmp/api-probe-20261109/pytest-full",
+  "environment": "Docker python:3.12-slim Linux with requirements.txt, httpx, pytest",
+  "changes": "Explicit probe User-Agent on authenticated target and result calls",
+  "firstRun": {
+    "passed": 1407,
+    "failed": 4,
+    "failure": "Temporary ZIP PermissionError on Windows bind mount",
+    "log": "website-tests.txt"
+  },
+  "finalCommand": "python -m pytest website/tests -q -p no:cacheprovider --basetemp=/tmp/bobtv-api-probe-20261109/full",
+  "minimalEnvironmentRecheck": {
+    "file": "website/tests/test_tablet_updates.py",
+    "passed": 6,
+    "failed": 0
+  }
+}

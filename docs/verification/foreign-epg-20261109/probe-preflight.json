@@ -1,0 +1,14 @@
+[
+  {
+    "host": "ccnode.briconbric.com",
+    "exitCode": 0,
+    "output": "{\"files\": [{\"path\": \"/opt/bobtv/site/network_probe_agent.py\", \"sha256\": \"48a77e7a47812ef977f6ee262d2d222f7461aa927e1dc536306469b256cf41b8\", \"explicitUserAgent\": false}], \"configExists\": false, \"probeUnits\": []}\n",
+    "error": ""
+  },
+  {
+    "host": "cndrp.com",
+    "exitCode": 0,
+    "output": "{\"files\": [], \"configExists\": false, \"probeUnits\": []}\n",
+    "error": ""
+  }
+]

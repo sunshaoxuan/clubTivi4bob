@@ -126,6 +126,12 @@ results. Authenticated API requests forbid redirects. Transport checks are
 labelled `probe` and do not claim decoded/sustained audio and video. A future
 controlled decoder probe may submit distinct `playback` evidence.
 
+Both probe API requests identify the agent as `BobTV-Network-Probe/1.0`.
+The explicit User-Agent avoids the Cloudflare 1010 response observed with
+Python urllib's default signature. Keep the bearer token and redirect refusal
+on both target retrieval and result submission. A missing or invalid token
+still fails authentication; the User-Agent is only an application identifier.
+
 Successful approved-node evidence can validate a previously pending domestic
 route even when the central overseas verifier cannot reach it. Failed evidence
 changes only that node's regional score. Retired routes are never revived.

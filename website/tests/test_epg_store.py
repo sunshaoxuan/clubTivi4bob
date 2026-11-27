@@ -86,6 +86,25 @@ def test_code_license_or_missing_permission_cannot_grant_publication(conn, tmp_p
     assert conn.execute('SELECT count(*) FROM epg_programmes').fetchone()[0] == 0
 
 
+def test_public_history_leaves_time_for_late_client_import(conn):
+    grant(conn)
+    ingest(conn)
+    current = conn.execute('SELECT * FROM epg_programmes WHERE channel_id=? ORDER BY starts',
+                           (CHANNEL['id'],)).fetchone()
+    with conn:
+        for age, title in ((47 * 3600 - 1, 'Recent history'),
+                           (47 * 3600 + 1, 'Old history')):
+            stop = NOW - age
+            conn.execute('INSERT INTO epg_programmes VALUES(?,?,?,?,?,?,?)',
+                         (CHANNEL['id'], SOURCE['id'], 'fixture', stop - 60, stop,
+                          title, current['provenance']))
+    programmes = store.build_payload(conn, NOW)['programmes']
+    assert {p['title'] for p in programmes} == {
+        'Recent history', 'Fixture version one', 'Next fixture'}
+    assert conn.execute('SELECT count(*) FROM epg_programmes WHERE title=?',
+                        ('Old history',)).fetchone()[0] == 1
+
+
 def test_current_gap_retains_real_future_rows_without_fabricating_current(conn, tmp_path):
     grant(conn)
     ingest(conn)

@@ -1,0 +1,178 @@
+"""Persistent observation of naturally executed research batches, in a separate DB."""
+import collections
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import uuid
+
+GROUPS = ('mainland_official', 'mainland_other', 'non_mainland', 'country_unknown')
+
+
+def group(payload):
+    from epg_official_directory import CNTV, GUANGDONG, station_label
+    country = payload.get('countryCode')
+    if country == 'CN':
+        return ('mainland_official' if station_label(payload.get('name', '')) in
+                (CNTV.keys() | GUANGDONG.keys()) else 'mainland_other')
+    return 'non_mainland' if country else 'country_unknown'
+
+
+def connect(directory):
+    db = sqlite3.connect(Path(directory) / 'rotation-observation.sqlite3', timeout=1)
+    db.row_factory = sqlite3.Row
+    db.executescript('''
+      CREATE TABLE IF NOT EXISTS rotations(
+        id TEXT PRIMARY KEY,catalog_version TEXT NOT NULL,started INTEGER NOT NULL,
+        finished INTEGER,baseline TEXT,latest TEXT,scope TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS members(
+        rotation_id TEXT NOT NULL,channel_id TEXT NOT NULL,identity_hash TEXT NOT NULL,
+        region_group TEXT NOT NULL,outcome TEXT,reason TEXT,retry INTEGER,
+        attempts INTEGER NOT NULL DEFAULT 0,last_at INTEGER,
+        PRIMARY KEY(rotation_id,channel_id));
+      CREATE TABLE IF NOT EXISTS batches(
+        rotation_id TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL,
+        receipt TEXT NOT NULL, PRIMARY KEY(rotation_id,started));
+    ''')
+    return db
+
+
+def start(source, directory, manifest, now):
+    from epg_research_rounds import capture
+    with connect(directory) as db:
+        active = db.execute('SELECT id FROM rotations ORDER BY started DESC LIMIT 1').fetchone()
+        if active:
+            return active['id']
+        rows = source.execute('SELECT channel_id,identity_hash,payload,next_retry,lease_until,last_error,state '
+                              'FROM epg_channel_research_jobs WHERE active=1').fetchall()
+        if not rows:
+            return None
+        baseline = capture(source, directory, now)
+        rotation = uuid.uuid4().hex
+        queued = len(rows)
+        db.execute('INSERT INTO rotations VALUES(?,?,?,NULL,?,?,?)',
+                   (rotation, manifest['version'], now, json.dumps(baseline),
+                    json.dumps(baseline), json.dumps({'eligibleActiveResearchIds': queued,
+                    'catalogChannels': manifest.get('channelCount'),
+                    'scope': 'frozen active research inventory; includes observed deferrals'})))
+        for row in rows:
+            payload = json.loads(row['payload'])
+            db.execute('INSERT INTO members(rotation_id,channel_id,identity_hash,region_group) VALUES(?,?,?,?)',
+                       (rotation, row['channel_id'], row['identity_hash'], group(payload)))
+        return rotation
+
+
+def finish(source, directory, rotation, result, now):
+    if rotation is None:
+        return
+    from epg_research_rounds import capture
+    latest = capture(source, directory, now)
+    with connect(directory) as db:
+        prior = db.execute('SELECT * FROM rotations WHERE id=?', (rotation,)).fetchone()
+        if prior is None or prior['finished'] is not None:
+            return
+        if db.execute('SELECT 1 FROM batches WHERE rotation_id=? AND started=?',
+                      (rotation, result['checkedAtUtc'])).fetchone():
+            return
+        processed = {x['channelId']: x for x in result.get('processedChannels', [])}
+        rows = {r['channel_id']: r for r in source.execute(
+            'SELECT channel_id,identity_hash,next_retry,lease_until,last_error,state,active '
+            'FROM epg_channel_research_jobs')}
+        # Deferrals come only from persisted future retries/leases or an observed
+        # global admission checkpoint. Due, unvisited IDs remain unaccounted.
+        retry = result.get('admissionRetryAtUtc') or result.get('nextRetryAtUtc') or 0
+        global_pause = result.get('state') in (
+            'waiting_shared_admission', 'waiting_manual_action', 'waiting_upstream')
+        changes = []
+        for member in db.execute('SELECT * FROM members WHERE rotation_id=?', (rotation,)).fetchall():
+            cid = member['channel_id']
+            row = rows.get(cid)
+            item = processed.get(cid)
+            outcome = reason = None
+            until = None
+            if row is None or row['identity_hash'] != member['identity_hash']:
+                outcome, reason = 'changed', 'catalog_identity_changed'
+            elif not row['active']:
+                outcome, reason = 'retired', 'research_job_inactive'
+            elif global_pause and retry > now:
+                outcome, reason, until = 'deferred', result.get('safeError') or result['state'], retry
+            elif row['next_retry'] > now:
+                outcome, reason, until = 'deferred', row['last_error'] or row['state'], row['next_retry']
+            elif row['lease_until'] > now:
+                outcome, reason, until = 'deferred', 'active_lease', row['lease_until']
+            elif item and item.get('auditRecorded'):
+                outcome, reason = 'attempted_pending', item['state']
+            if outcome and (item is not None or
+                            (outcome, reason, until) !=
+                            (member['outcome'], member['reason'], member['retry'])):
+                db.execute('UPDATE members SET outcome=?,reason=?,retry=?,last_at=? '
+                           'WHERE rotation_id=? AND channel_id=?',
+                           (outcome, reason, until, now, rotation, cid))
+                changes.append({'channelId': cid, 'identityHash': member['identity_hash'],
+                                'outcome': outcome, 'reason': reason, 'nextRetryAtUtc': until,
+                                'attempted': item is not None})
+            if item:
+                db.execute('UPDATE members SET attempts=attempts+1 WHERE rotation_id=? AND channel_id=?',
+                           (rotation, cid))
+        safe = {'catalogVersion': result.get('catalogVersion'), 'observations': changes,
+                'attemptedIds': sorted(processed), 'publishedIds': latest.get('publishedIds'),
+                'publishedSnapshotVerified': latest['coverage']['publishedSnapshotVerifiedLocally']}
+        db.execute('INSERT INTO batches VALUES(?,?,?,?)',
+                   (rotation, result['checkedAtUtc'], now, json.dumps(safe)))
+        db.execute('UPDATE rotations SET latest=? WHERE id=?', (json.dumps(latest), rotation))
+        pending = db.execute("SELECT count(*) FROM members WHERE rotation_id=? "
+                             "AND (outcome IS NULL OR outcome='attempted_pending')", (rotation,)).fetchone()[0]
+        if not pending:
+            db.execute('UPDATE rotations SET finished=? WHERE id=?', (now, rotation))
+
+
+def read(path, rotation=None):
+    # API access is strictly read-only and never runs schema migration.
+    if not path.is_file():
+        return {'state': 'not_started'}
+    db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=1)
+    db.row_factory = sqlite3.Row
+    try:
+        row = (db.execute('SELECT * FROM rotations WHERE id=?', (rotation,)).fetchone() if rotation
+               else db.execute('SELECT * FROM rotations ORDER BY started DESC LIMIT 1').fetchone())
+        if row is None:
+            return {'state': 'not_found'}
+        members = db.execute('SELECT * FROM members WHERE rotation_id=? ORDER BY channel_id',
+                             (row['id'],)).fetchall()
+        baseline, latest = json.loads(row['baseline']), json.loads(row['latest'])
+        initial, public = baseline.get('publishedIds'), latest.get('publishedIds')
+        groups = {}
+        for name in GROUPS:
+            selected = [dict(m) for m in members if m['region_group'] == name]
+            ids = {m['channel_id'] for m in selected}
+            groups[name] = {
+                'eligible': len(ids), 'uniqueAttempted': sum(m['attempts'] > 0 for m in selected),
+                'attemptEvents': sum(m['attempts'] for m in selected),
+                'unaccounted': sum(m['outcome'] in (None, 'attempted_pending') for m in selected),
+                'deferred': sum(m['outcome'] == 'deferred' for m in selected),
+                'reasons': dict(collections.Counter(m['reason'] for m in selected if m['reason'])),
+                'verifiedPublicCount': len(ids & set(public)) if public is not None else None}
+        result = {'rotationId': row['id'], 'catalogVersion': row['catalog_version'],
+                  'startedAtUtc': row['started'], 'state': 'open' if row['finished'] is None else 'accounted',
+                  'scope': json.loads(row['scope']), 'groups': groups,
+                  'batchCount': db.execute('SELECT count(*) FROM batches WHERE rotation_id=?',
+                                           (row['id'],)).fetchone()[0],
+                  'inventorySha256': hashlib.sha256(json.dumps(
+                    sorted((m['channel_id'], m['identity_hash'], m['region_group']) for m in members),
+                    separators=(',', ':')).encode()).hexdigest(),
+                  'snapshotSha256': latest.get('snapshotSha256'),
+                  'snapshotVersion': latest.get('snapshotVersion'),
+                  'verifiedPublishedIds': public,
+                  'baselinePublicCount': len(initial) if initial is not None else None,
+                  'latestPublicCount': len(public) if public is not None else None,
+                  'addedPublishedChannelIds': sorted(set(public) - set(initial))
+                    if initial is not None and public is not None else None,
+                  'removedPublishedChannelIds': sorted(set(initial) - set(public))
+                    if initial is not None and public is not None else None,
+                  'members': [{k: m[k] for k in ('channel_id','identity_hash','region_group','outcome',
+                                               'reason','retry','attempts','last_at')} for m in members]}
+        if row['finished'] is not None:
+            result.update(finishedAtUtc=row['finished'], elapsedSeconds=row['finished'] - row['started'])
+        return result
+    finally:
+        db.close()

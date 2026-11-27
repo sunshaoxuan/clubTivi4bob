@@ -18,6 +18,7 @@ def capture(conn, directory, now):
     if not coverage['publishedSnapshotVerifiedLocally']:
         return result
     manifest = store.active_manifest(conn)
+    result.update(snapshotVersion=manifest['version'], snapshotSha256=manifest['sha256'])
     raw = (Path(directory)/'public/snapshots'/(manifest['sha256']+'.json.gz')).read_bytes()
     if hashlib.sha256(raw).hexdigest() != manifest['sha256']:
         return result

@@ -1,0 +1,92 @@
+import hashlib
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+import epg_rotation_observation as observation
+import epg_research_rounds as rounds
+import epg_catalog
+import internal_epg_auth
+
+
+def source():
+    db = sqlite3.connect(':memory:')
+    db.row_factory = sqlite3.Row
+    db.execute('CREATE TABLE epg_channel_research_jobs(channel_id TEXT,identity_hash TEXT,'
+               'payload TEXT,next_retry INTEGER,lease_until INTEGER,last_error TEXT,state TEXT,active INTEGER)')
+    for cid, retry in [('due', 0), ('later', 200)]:
+        db.execute('INSERT INTO epg_channel_research_jobs VALUES(?,?,?,?,?,?,?,?)',
+                   (cid, 'hash-' + cid, json.dumps({'name': 'Fixture', 'countryCode': 'CN'}),
+                    retry, 0, None, 'pending_identity', 1))
+    return db
+
+
+def snapshot(ids):
+    return {'publishedIds': ids, 'coverage': {'publishedSnapshotVerifiedLocally': True,
+                                            'publishedCurrentAndFutureChannels': len(ids)}}
+
+
+def test_natural_batches_stay_open_until_due_ids_accounted(tmp_path, monkeypatch):
+    db = source()
+    monkeypatch.setattr(rounds, 'capture', lambda *_: snapshot(['existing']))
+    before = list(db.iterdump())
+    rotation = observation.start(db, tmp_path, {'version': 'v', 'channelCount': 9}, 100)
+    observation.finish(db, tmp_path, rotation, {'checkedAtUtc': 100, 'catalogVersion': 'v',
+                                               'processedChannels': []}, 110)
+    result = observation.read(tmp_path / 'rotation-observation.sqlite3')
+    assert result['state'] == 'open'
+    assert result['groups']['mainland_other']['deferred'] == 1
+    assert result['groups']['mainland_other']['unaccounted'] == 1
+    assert 'elapsedSeconds' not in result
+    assert observation.start(db, tmp_path, {'version': 'changed'}, 120) == rotation
+    with db:
+        db.execute("UPDATE epg_channel_research_jobs SET next_retry=300,last_error='identity_missing' WHERE channel_id='due'")
+    monkeypatch.setattr(rounds, 'capture', lambda *_: snapshot(['existing', 'added']))
+    batch = {'checkedAtUtc': 120, 'catalogVersion': 'v',
+             'processedChannels': [{'channelId': 'due','state': 'identity_pending_backoff',
+                                    'auditRecorded': True, 'nextRetryAtUtc': 300}]}
+    observation.finish(db, tmp_path, rotation, batch, 130)
+    observation.finish(db, tmp_path, rotation, batch, 130)
+    result = observation.read(tmp_path / 'rotation-observation.sqlite3')
+    assert result['state'] == 'accounted' and result['elapsedSeconds'] == 30
+    assert result['groups']['mainland_other']['uniqueAttempted'] == 1
+    assert result['addedPublishedChannelIds'] == ['added']
+    assert result['batchCount'] == 2
+    # Only the explicit simulated worker mutation changed its DB.
+    assert list(db.iterdump()) != before
+
+
+def test_global_admission_deferral_is_explicit_and_does_not_count_as_attempt(tmp_path, monkeypatch):
+    db = source()
+    before = list(db.iterdump())
+    monkeypatch.setattr(rounds, 'capture', lambda *_: snapshot([]))
+    rotation = observation.start(db, tmp_path, {'version': 'v'}, 100)
+    observation.finish(db, tmp_path, rotation, {'checkedAtUtc': 100,
+        'state': 'waiting_shared_admission', 'safeError': 'shared_rate_limit',
+        'admissionRetryAtUtc': 300, 'processedChannels': []}, 110)
+    result = observation.read(tmp_path / 'rotation-observation.sqlite3')
+    assert result['state'] == 'accounted'
+    assert result['groups']['mainland_other']['uniqueAttempted'] == 0
+    assert result['groups']['mainland_other']['reasons'] == {'shared_rate_limit': 2}
+    assert list(db.iterdump()) == before
+
+
+def test_existing_signed_read_auth_and_anonymous_denial(tmp_path, monkeypatch):
+    key = tmp_path / 'read.key'
+    key.write_bytes(b'x' * 32)
+    monkeypatch.setenv('BOBTV_INTERNAL_EPG_KEY', str(key))
+    monkeypatch.setattr(epg_catalog, 'DATABASE', tmp_path / 'epg.sqlite3')
+    app = FastAPI()
+    app.include_router(epg_catalog.router)
+    client = TestClient(app)
+    url = 'https://bobtv.briconbric.com/api/v1/epg/observation'
+    headers = internal_epg_auth.headers_for(url)
+    assert client.get('/api/v1/epg/observation', headers=headers).json() == {'state': 'not_started'}
+    assert not (tmp_path / 'rotation-observation.sqlite3').exists()
+    assert client.get('/api/v1/epg/observation').status_code == 401
+    assert not internal_epg_auth.authorized('POST', '/api/v1/epg/observation', headers)

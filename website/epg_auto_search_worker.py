@@ -760,6 +760,12 @@ def main():
         conn.execute('PRAGMA busy_timeout='+str(SQLITE_BUSY_WAIT_MS))
         try:
             manifest, channels, paths = load_targets(args.data_dir)
+            observation = None
+            try:
+                from epg_rotation_observation import start as observation_start
+                observation = observation_start(conn, directory, manifest, int(time.time()))
+            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                pass
             directory_checker = None
             directory_due = None
             if args.exact_route_identity:
@@ -776,6 +782,12 @@ def main():
                 max_channels=args.max_channels, reload_targets=lambda: load_targets(args.data_dir), source_directory=directory,
                 route_directory_checker=directory_checker, route_directory_due=directory_due,
                 official_directory=True, regional_rotation=True)
+            try:
+                from epg_rotation_observation import finish as observation_finish
+                observation_finish(conn, directory, observation, result, int(time.time()))
+                result['observationRotationId'] = observation
+            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+                result['observationErrorType'] = type(exc).__name__
             result['executionHealth'] = execution_receipt(conn, int(time.time()), result=result)
             print(json.dumps(result, ensure_ascii=False))
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:

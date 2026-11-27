@@ -107,3 +107,23 @@ def snapshot(digest: str):
         raise HTTPException(404)
     return FileResponse(path, media_type='application/gzip',
         headers={'Cache-Control': 'public, max-age=31536000, immutable'})
+
+
+@router.get('/observation')
+def observation(request: Request, rotation: str = None):
+    from internal_epg_auth import authorized
+    if not authorized(request.method, request.url.path, request.headers):
+        from accounts import current
+        user = current(request, admin=True)
+        if not user['verified']:
+            from fastapi import HTTPException
+            raise HTTPException(403, 'verified_account_required')
+    if rotation is not None and not re.fullmatch(r'[a-f0-9]{32}', rotation):
+        raise HTTPException(400, 'invalid_rotation_id')
+    from epg_rotation_observation import read
+    try:
+        value = read(DATABASE.parent / 'rotation-observation.sqlite3', rotation)
+    except (OSError, sqlite3.Error, ValueError, KeyError):
+        return JSONResponse({'error': 'epg_observation_unavailable'}, status_code=503,
+                            headers={'Cache-Control': 'private, no-store'})
+    return JSONResponse(value, headers={'Cache-Control': 'private, no-store'})

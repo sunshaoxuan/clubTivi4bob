@@ -90,3 +90,22 @@ def test_existing_signed_read_auth_and_anonymous_denial(tmp_path, monkeypatch):
     assert not (tmp_path / 'rotation-observation.sqlite3').exists()
     assert client.get('/api/v1/epg/observation').status_code == 401
     assert not internal_epg_auth.authorized('POST', '/api/v1/epg/observation', headers)
+
+
+def test_full_catalogue_freezes_unadmitted_ids_without_claiming_they_were_visited(tmp_path, monkeypatch):
+    import types
+    db = source()
+    monkeypatch.setattr(rounds, 'capture', lambda *_: snapshot([]))
+    helper = types.ModuleType('epg_auto_search_worker')
+    helper.target_hash = lambda c, p: 'hash-' + c['id']
+    monkeypatch.setitem(sys.modules, 'epg_auto_search_worker', helper)
+    channels = [{'id': cid, 'name': 'Fixture', 'countryCode': 'CN'}
+                for cid in ('due', 'later', 'unadmitted')]
+    rotation = observation.start(db, tmp_path, {'version': 'v', 'channelCount': 3}, 100,
+                                 channels=channels, paths={c['id']: [] for c in channels})
+    observation.finish(db, tmp_path, rotation, {'checkedAtUtc': 100, 'processedChannels': []}, 110)
+    result = observation.read(tmp_path / 'rotation-observation.sqlite3')
+    assert result['scope']['frozenCatalogIds'] == 3
+    assert result['groups']['mainland_other']['unaccounted'] == 2
+    assert result['groups']['mainland_other']['uniqueAttempted'] == 0
+    assert 'finishedAtUtc' not in result

@@ -37,28 +37,33 @@ def connect(directory):
     return db
 
 
-def start(source, directory, manifest, now):
+def start(source, directory, manifest, now, *, channels=None, paths=None):
     from epg_research_rounds import capture
     with connect(directory) as db:
-        active = db.execute('SELECT id FROM rotations ORDER BY started DESC LIMIT 1').fetchone()
-        if active:
+        active = db.execute('SELECT id,scope FROM rotations ORDER BY started DESC LIMIT 1').fetchone()
+        if active and (channels is None or json.loads(active['scope']).get('frozenCatalogIds')):
             return active['id']
         rows = source.execute('SELECT channel_id,identity_hash,payload,next_retry,lease_until,last_error,state '
                               'FROM epg_channel_research_jobs WHERE active=1').fetchall()
-        if not rows:
+        if not rows and not channels:
             return None
         baseline = capture(source, directory, now)
         rotation = uuid.uuid4().hex
         queued = len(rows)
+        if channels is not None:
+            from epg_auto_search_worker import target_hash
+            frozen = [(c['id'], target_hash(c, paths[c['id']]), group(c)) for c in channels]
+        else:
+            frozen = [(r['channel_id'], r['identity_hash'], group(json.loads(r['payload']))) for r in rows]
         db.execute('INSERT INTO rotations VALUES(?,?,?,NULL,?,?,?)',
                    (rotation, manifest['version'], now, json.dumps(baseline),
                     json.dumps(baseline), json.dumps({'eligibleActiveResearchIds': queued,
                     'catalogChannels': manifest.get('channelCount'),
-                    'scope': 'frozen active research inventory; includes observed deferrals'})))
-        for row in rows:
-            payload = json.loads(row['payload'])
+                    'frozenCatalogIds': len(frozen) if channels is not None else None,
+                    'scope': 'frozen catalogue inventory' if channels is not None else 'frozen active research inventory'})))
+        for cid, identity, region in frozen:
             db.execute('INSERT INTO members(rotation_id,channel_id,identity_hash,region_group) VALUES(?,?,?,?)',
-                       (rotation, row['channel_id'], row['identity_hash'], group(payload)))
+                       (rotation, cid, identity, region))
         return rotation
 
 
@@ -90,12 +95,16 @@ def finish(source, directory, rotation, result, now):
             item = processed.get(cid)
             outcome = reason = None
             until = None
-            if row is None or row['identity_hash'] != member['identity_hash']:
+            if row is not None and row['identity_hash'] != member['identity_hash']:
                 outcome, reason = 'changed', 'catalog_identity_changed'
-            elif not row['active']:
-                outcome, reason = 'retired', 'research_job_inactive'
+            elif cid in (latest.get('publishedIds') or []):
+                outcome, reason = 'verified_public', 'verified_snapshot'
             elif global_pause and retry > now:
                 outcome, reason, until = 'deferred', result.get('safeError') or result['state'], retry
+            elif row is None:
+                continue
+            elif not row['active']:
+                outcome, reason = 'retired', 'research_job_inactive'
             elif row['next_retry'] > now:
                 outcome, reason, until = 'deferred', row['last_error'] or row['state'], row['next_retry']
             elif row['lease_until'] > now:

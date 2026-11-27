@@ -763,7 +763,7 @@ def main():
             observation = None
             try:
                 from epg_rotation_observation import start as observation_start
-                observation = observation_start(conn, directory, manifest, int(time.time()))
+                observation = observation_start(conn, directory, manifest, int(time.time()), channels=channels, paths=paths)
             except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
                 pass
             directory_checker = None

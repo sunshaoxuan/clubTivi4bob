@@ -516,7 +516,8 @@ class ClientAudioSubtitles {
         .toList();
     phase = switch (status?['phase']) {
       'searching' => SubtitlePhase.searching,
-      'unavailable' => SubtitlePhase.unavailable,
+      'unavailable' when !_referenceResourcesAvailable =>
+        SubtitlePhase.unavailable,
       'programme_unavailable' => SubtitlePhase.programmeUnavailable,
       'service_unavailable' => SubtitlePhase.serviceUnavailable,
       _ => SubtitlePhase.synchronizing,
@@ -783,9 +784,7 @@ class ClientAudioSubtitles {
           !_variants.awaitingRefresh &&
           duration >= (reacquiring ? 6 : 12) &&
           end - _lastAnalysisEnd >=
-              (_transportLocked || phase == SubtitlePhase.unavailable
-                  ? 30
-                  : (reacquiring ? 2 : 6))) {
+              (_transportLocked ? 30 : (reacquiring ? 2 : 6))) {
         if (Platform.isAndroid || Platform.isIOS) {
           final buffered = double.tryParse(
             await native.getProperty('demuxer-cache-duration'),

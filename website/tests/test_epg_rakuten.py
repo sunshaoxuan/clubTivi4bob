@@ -129,6 +129,32 @@ def test_spanish_market_uses_its_classification_service_and_local_calendar():
     assert receipt['channelsFetched']==1 and receipt['marketCode']=='es'
 
 
+def test_reviewed_playout_route_requires_exact_url_and_service(monkeypatch, tmp_path):
+    import hashlib
+    import catalog_inventory
+    import epg_discovery
+
+    root = tmp_path / 'channel-catalog'
+    root.mkdir()
+    (root / 'manifest.json').write_text(json.dumps({'sha256': 'reviewed-playout-fixture'}))
+    monkeypatch.setattr(catalog_inventory, 'DATA', tmp_path)
+    url = 'https://playout.example.org/playlist.m3u8'
+    routes = [{'url': url}]
+    monkeypatch.setattr(epg_discovery, 'load_catalog', lambda _: ({}, [
+        {'id': 'fixture', 'routes': routes}]))
+    monkeypatch.setattr(r, 'REVIEWED_PLAYOUT_ROUTES', {
+        ('uk', 2590, 'mytime-movie-network'): {hashlib.sha256(url.encode()).hexdigest()},
+    })
+    context = {'marketCode': 'uk', 'serviceId': 2590, 'channelSlug': 'mytime-movie-network'}
+    proof = {'providerMarketCode': 'uk', 'providerServiceId': 2590}
+    r.verify_current_catalogue_route('fixture', context, proof)
+    with pytest.raises(EpgError, match='route_edition_requires_review'):
+        r.verify_current_catalogue_route('fixture', {**context, 'channelSlug': 'other'}, proof)
+    routes.append({'url': url + '?other-edition=1'})
+    with pytest.raises(EpgError, match='route_edition_requires_review'):
+        r.verify_current_catalogue_route('fixture', context, proof)
+
+
 def test_episode_identity_is_retained_without_fabricating_a_movie():
     value=payload();event=value['data'][0]['live_programs'][0]
     event.update(movie_id=None,episode_id='fixture-show-1-6',season_id='fixture-show-1',subtitle='S1:E6 Fixture')

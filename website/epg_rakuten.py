@@ -238,6 +238,13 @@ def parse_schedule(payload, source, now):
 
 
 _ROUTE_CACHE = {}
+# Third-party playout routes can omit Rakuten's numeric ID. Each entry is
+# reviewed against the market-specific schedule and the live programme.
+REVIEWED_PLAYOUT_ROUTES = {
+    ('uk', 2590, 'mytime-movie-network'): frozenset({
+        '4c04859a2f0b5e1718a318f6ff93711676c8512ec2939d3969471a35aa26b51d',
+    }),
+}
 
 def verify_current_catalogue_route(channel_id, context, evidence):
     """Recheck live route editions without changing the client identity hash."""
@@ -259,8 +266,13 @@ def verify_current_catalogue_route(channel_id, context, evidence):
         routes = channel.get('routes', [])
         if not routes:
             raise ValueError()
+        reviewed = REVIEWED_PLAYOUT_ROUTES.get(
+            (context['marketCode'], context['serviceId'], context.get('channelSlug')), ())
         for route in routes:
-            uri = urlsplit(route['url'].split('|', 1)[0])
+            url = route['url']
+            if hashlib.sha256(url.encode()).hexdigest() in reviewed:
+                continue
+            uri = urlsplit(url.split('|', 1)[0])
             match = re.search(r'/production-(?:LiveChannel-(\d+)|hls-aes128-rtv-(\d+)-playout)/', uri.path)
             if (uri.scheme != 'https' or not uri.hostname
                     or not match or int(match[1] or match[2]) != context['serviceId']):

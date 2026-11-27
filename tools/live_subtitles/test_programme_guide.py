@@ -28,6 +28,23 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(film_search_title('赤壁2：决战天下'), '赤壁2：决战天下')
         self.assertEqual(film_search_title('Kill Bill: Volume 2'), 'Kill Bill: Volume 2')
 
+    def test_reviewed_tv_movie_from_shared_epg_seeds_subtitle_search(self):
+        self.rows()
+        self.epg['programmes'][0].update(title='Ex Next Door', provenance={})
+        movie = json.dumps({'d': [{'id': 'tt8863428', 'l': 'The Ex Next Door',
+                                  'qid': 'tvMovie', 'y': 2019}]}).encode()
+        guide = ProgrammeGuide()
+        with patch('programme_guide.snapshot', side_effect=self.snap), \
+                patch('programme_guide.public_read', return_value=movie) as lookup:
+            _, (_, programme) = guide.resolve(self.source)
+            _, (_, cached) = guide.resolve(self.source)
+        self.assertEqual(lookup.call_count, 2)
+        self.assertEqual(programme, cached)
+        self.assertEqual(programme['title'], 'The Ex Next Door')
+        self.assertEqual(programme['imdbId'], 'tt8863428')
+        self.assertTrue(programme['searchable'])
+        self.assertFalse(programme['clockIsSubtitleOffset'])
+
     def test_unicode_sequel_numbers_reach_exact_localized_movie_identity(self):
         def claim(value):return {'mainsnak':{'datavalue':{'value':value}}}
         movie={'labels':{'zh':{'value':'卧底肥妈2'},'en':{'value':"Big Momma's House 2"}},

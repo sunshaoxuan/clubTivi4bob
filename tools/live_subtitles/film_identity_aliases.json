@@ -11,6 +11,18 @@
         "https://www.1905.com/mdb/film/2247739/",
         "https://www.imdb.com/title/tt15341102/"
       ]
+    },
+    {
+      "titles": ["Ex Next Door", "The Ex Next Door"],
+      "imdbId": "tt8863428",
+      "imdbTitle": "The Ex Next Door",
+      "imdbType": "tvMovie",
+      "year": 2019,
+      "releaseTitles": ["Ex Next Door", "Your Husband Is Mine"],
+      "sources": [
+        "https://www.studiotf1america.com/programming/ex-next-door/",
+        "https://www.imdb.com/title/tt8863428/"
+      ]
     }
   ]
 }

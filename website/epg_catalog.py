@@ -113,11 +113,7 @@ def snapshot(digest: str):
 def observation(request: Request, rotation: str = None):
     from internal_epg_auth import authorized
     if not authorized(request.method, request.url.path, request.headers):
-        from accounts import current
-        user = current(request, admin=True)
-        if not user['verified']:
-            from fastapi import HTTPException
-            raise HTTPException(403, 'verified_account_required')
+        raise HTTPException(401, 'epg_read_proof_required')
     if rotation is not None and not re.fullmatch(r'[a-f0-9]{32}', rotation):
         raise HTTPException(400, 'invalid_rotation_id')
     from epg_rotation_observation import read

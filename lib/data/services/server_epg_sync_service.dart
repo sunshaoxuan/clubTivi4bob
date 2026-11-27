@@ -113,7 +113,6 @@ class ServerEpgSyncService {
   }
 
   Future<bool> _check(bool forced) async {
-    if (UserSourcePolicy.enabled) return false;
     final now = _now().toUtc();
     if (_retryAt?.isAfter(now) == true ||
         !forced && _nextCheckAt?.isAfter(now) == true) {
@@ -121,6 +120,11 @@ class ServerEpgSyncService {
     }
     ServerEpgManifest? installed;
     try {
+      final binding = ServerEpgBinding(database);
+      if (UserSourcePolicy.enabled &&
+          !await binding.hasInstalledCatalogRoutes()) {
+        return false;
+      }
       installed = await _installed();
       _attributions = List.unmodifiable(
         (await database
@@ -141,7 +145,7 @@ class ServerEpgSyncService {
         throw StateError('Reserved EPG source identity collision');
       }
       if (source != null && !source.enabled) {
-        await ServerEpgBinding(database).reconcile();
+        await binding.reconcile();
         _nextCheckAt = _now().toUtc().add(pollInterval);
         if (!_disposed) {
           state.value = _status('disabled', installed);
@@ -250,7 +254,7 @@ class ServerEpgSyncService {
                 [credit.sourceId, jsonEncode(credit.json)],
               );
             }
-            await ServerEpgBinding(database).reconcile();
+            await binding.reconcile();
           });
           installed = manifest;
           _attributions = snapshot.attributions;
@@ -258,7 +262,7 @@ class ServerEpgSyncService {
         }
       }
       if (!changed && manifest != null) {
-        await ServerEpgBinding(database).reconcile();
+        await binding.reconcile();
       }
       _failures = 0;
       _connectivityRetry = false;

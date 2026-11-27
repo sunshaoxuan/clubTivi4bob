@@ -23,6 +23,20 @@
         "https://www.studiotf1america.com/programming/ex-next-door/",
         "https://www.imdb.com/title/tt8863428/"
       ]
+    },
+    {
+      "titles": [
+        "What Would Jesus Do? The Journey Continues",
+        "WWJD What Would Jesus Do? The Journey Continues"
+      ],
+      "imdbId": "tt4123718",
+      "imdbTitle": "WWJD What Would Jesus Do? The Journey Continues",
+      "year": 2015,
+      "releaseTitles": ["What Would Jesus Do? The Journey Continues"],
+      "sources": [
+        "https://pbclibrary.bibliocommons.com/v2/record/S212C555860",
+        "https://www.imdb.com/title/tt4123718/"
+      ]
     }
   ]
 }

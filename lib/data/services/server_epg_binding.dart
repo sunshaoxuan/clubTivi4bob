@@ -11,6 +11,16 @@ class ServerEpgBinding {
   ServerEpgBinding(this.database);
   final db.AppDatabase database;
 
+  Future<bool> hasInstalledCatalogRoutes() async =>
+      (await database
+          .customSelect(
+            'SELECT 1 FROM catalog_epg_routes r JOIN channels c '
+            'ON c.id=r.local_channel_id WHERE c.provider_id=? LIMIT 1',
+            variables: [Variable(publicCatalogProviderId)],
+          )
+          .getSingleOrNull()) !=
+      null;
+
   Future<String?> catalogIdentityVersion() async =>
       (await database
               .customSelect(

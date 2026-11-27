@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clubtivi/core/user_source_policy.dart';
 import 'package:clubtivi/data/datasources/local/database.dart' as db;
 import 'package:clubtivi/data/models/server_epg_snapshot.dart';
 import 'package:clubtivi/data/models/catalog_epg_identity.dart';
 import 'package:clubtivi/data/services/bobtv_api_client.dart';
+import 'package:clubtivi/data/services/server_epg_binding.dart';
 import 'package:clubtivi/data/services/server_epg_sync_service.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
@@ -144,6 +146,52 @@ void main() {
               .customSelect('SELECT manifest FROM server_epg_receipt')
               .getSingleOrNull())
           ?.read<String>('manifest');
+
+  test(
+    'user-source-only mode refreshes the guide only for an installed shared route',
+    () async {
+      expect(await service.check(), isFalse);
+      expect(api.checks, 0);
+
+      await database.upsertProvider(
+        db.ProvidersCompanion.insert(
+          id: publicCatalogProviderId,
+          name: 'Shared catalogue fixture',
+          type: 'm3u',
+        ),
+      );
+      await ServerEpgBinding(database).replaceCatalogIdentities('fixture', [
+        {
+          'routeId': 'fixture-route',
+          'catalogChannelId': 'catalog-exact',
+          'catalogIdentityHash': catalogEpgIdentityHash({
+            'id': 'catalog-exact',
+            'name': 'Test channel',
+            'countryCode': 'XX',
+          }),
+          'name': 'Test channel',
+          'group': 'Test group',
+          'countryCode': 'XX',
+        },
+      ]);
+      expect(await service.check(), isFalse);
+      expect(api.checks, 0);
+
+      await database.upsertChannels([
+        db.ChannelsCompanion.insert(
+          id: '$publicCatalogProviderId:fixture-route',
+          providerId: publicCatalogProviderId,
+          name: 'Test channel',
+          streamUrl: 'https://example.org/fixture.m3u8',
+          groupTitle: const Value('Test group'),
+        ),
+      ]);
+      expect(await service.check(), isTrue);
+      expect(api.checks, 1);
+      expect(await database.getAllMappings(), hasLength(1));
+    },
+    skip: !UserSourcePolicy.enabled,
+  );
 
   test(
     'episode provenance survives import and changes subtitle identity',

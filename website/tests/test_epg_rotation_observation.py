@@ -162,3 +162,43 @@ def test_api_read_uses_one_snapshot_when_writer_commits_between_queries(tmp_path
     assert committed
     assert result['state'] == 'open'
     assert result['groups']['mainland_other']['uniqueAttempted'] == 0
+
+
+def test_snapshot_failure_keeps_real_attempts_and_deferrals_and_unknown_coverage(tmp_path, monkeypatch):
+    db = source()
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: snapshot(['existing']))
+    rotation = observation.start(db, tmp_path, {'version': 'v'}, 100)
+    with db:
+        db.execute("UPDATE epg_channel_research_jobs SET next_retry=300 WHERE channel_id='due'")
+    def unavailable(*args):
+        raise ValueError('snapshot validation failed')
+    monkeypatch.setattr(observation, 'cached_capture', unavailable)
+    observation.finish(db, tmp_path, rotation, {'checkedAtUtc': 100,
+        'processedChannels': [{'channelId': 'due', 'state': 'waiting_validation',
+                              'auditRecorded': True, 'nextRetryAtUtc': 300}]}, 110)
+    result = observation.read(tmp_path / 'rotation-observation.sqlite3')
+    assert result['batchCount'] == 1
+    assert result['groups']['mainland_other']['uniqueAttempted'] == 1
+    assert result['groups']['mainland_other']['deferred'] == 2
+    assert result['latestPublicCount'] is None
+    assert result['addedPublishedChannelIds'] is None
+    assert result['verificationErrorType'] == 'ValueError'
+    assert result['latestVerifiedAtUtc'] is None
+    assert result['state'] == 'open'
+    assert 'finishedAtUtc' not in result
+
+
+def test_source_execution_is_read_only_and_omits_unrelated_data(tmp_path):
+    path = tmp_path / 'source.sqlite3'
+    db = sqlite3.connect(path)
+    db.execute('CREATE TABLE epg_checkpoints(name TEXT PRIMARY KEY,value TEXT)')
+    db.execute('INSERT INTO epg_checkpoints VALUES(?,?)',
+               ('channel_auto_search_last_execution', json.dumps({
+                   'state': 'progressed', 'observationErrorType': 'OperationalError',
+                   'unrelatedPrivateField': 'must-not-be-exposed'})))
+    db.commit()
+    before = path.read_bytes()
+    assert observation.source_execution(path) == {
+        'state': 'progressed', 'observationErrorType': 'OperationalError'}
+    assert path.read_bytes() == before
+    db.close()

@@ -118,7 +118,12 @@ def start(source, directory, manifest, now, *, channels=None, paths=None):
 def finish(source, directory, rotation, result, now):
     if rotation is None:
         return
-    latest = cached_capture(source, directory, now)
+    try:
+        latest = cached_capture(source, directory, now)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+        latest = {'checkedAtUtc': now, 'publishedIds': None,
+                  'verificationErrorType': type(error).__name__,
+                  'coverage': {'publishedSnapshotVerifiedLocally': False}}
     with connect(directory) as db:
         prior = db.execute('SELECT * FROM rotations WHERE id=?', (rotation,)).fetchone()
         if prior is None or prior['finished'] is not None:
@@ -171,6 +176,7 @@ def finish(source, directory, rotation, result, now):
                 db.execute('UPDATE members SET attempts=attempts+1 WHERE rotation_id=? AND channel_id=?',
                            (rotation, cid))
         safe = {'catalogVersion': result.get('catalogVersion'), 'state': result.get('state'),
+                'workerFinishedAtUtc': result.get('finishedAtUtc'),
                 'admissionRetryAtUtc': result.get('admissionRetryAtUtc'),
                 'safeError': result.get('safeError'), 'observations': changes,
                 'attemptedIds': sorted(processed), 'publishedIds': latest.get('publishedIds'),
@@ -180,7 +186,7 @@ def finish(source, directory, rotation, result, now):
         db.execute('UPDATE rotations SET latest=? WHERE id=?', (json.dumps(latest), rotation))
         pending = db.execute("SELECT count(*) FROM members WHERE rotation_id=? "
                              "AND (outcome IS NULL OR outcome='attempted_pending')", (rotation,)).fetchone()[0]
-        if not pending:
+        if not pending and latest.get('publishedIds') is not None:
             db.execute('UPDATE rotations SET finished=? WHERE id=?', (now, rotation))
 
 
@@ -220,7 +226,9 @@ def read(path, rotation=None):
                     sorted((m['channel_id'], m['identity_hash'], m['region_group']) for m in members),
                     separators=(',', ':')).encode()).hexdigest(),
                   'baselineVerifiedAtUtc': baseline.get('checkedAtUtc'),
-                  'latestVerifiedAtUtc': latest.get('checkedAtUtc'),
+                  'latestVerifiedAtUtc': latest.get('checkedAtUtc') if public is not None else None,
+                  'latestVerificationAttemptAtUtc': latest.get('checkedAtUtc'),
+                  'verificationErrorType': latest.get('verificationErrorType'),
                   'snapshotSha256': latest.get('snapshotSha256'),
                   'snapshotVersion': latest.get('snapshotVersion'),
                   'verifiedPublishedIds': public,
@@ -238,6 +246,7 @@ def read(path, rotation=None):
             receipt = json.loads(batch['receipt'])
             result['latestBatches'].append({
                 'startedAtUtc': batch['started'], 'finishedAtUtc': batch['finished'],
+                'workerFinishedAtUtc': receipt.get('workerFinishedAtUtc'),
                 'catalogVersion': receipt.get('catalogVersion'), 'state': receipt.get('state'),
                 'admissionRetryAtUtc': receipt.get('admissionRetryAtUtc'),
                 'safeError': receipt.get('safeError'),
@@ -247,5 +256,23 @@ def read(path, rotation=None):
         if row['finished'] is not None:
             result.update(finishedAtUtc=row['finished'], elapsedSeconds=row['finished'] - row['started'])
         return result
+    finally:
+        db.close()
+
+
+def source_execution(path):
+    if not path.is_file():
+        return None
+    db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=1)
+    try:
+        row = db.execute("SELECT value FROM epg_checkpoints "
+                         "WHERE name='channel_auto_search_last_execution'").fetchone()
+        if row is None:
+            return None
+        value = json.loads(row[0])
+        allowed = ('checkedAtUtc', 'finishedAtUtc', 'state', 'safeError', 'errorPhase',
+                   'errorFamily', 'sqliteCode', 'claimedChannels',
+                   'observationRotationId', 'observationErrorType')
+        return {key: value[key] for key in allowed if key in value}
     finally:
         db.close()

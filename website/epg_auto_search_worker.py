@@ -96,6 +96,9 @@ def execution_receipt(conn, now, result=None, error=None):
     else:
         receipt['claimedChannels'] = result.get('claimedChannels', 0)
         receipt['finishedAtUtc'] = result.get('finishedAtUtc', now)
+        for key in ('observationRotationId', 'observationErrorType'):
+            if result.get(key):
+                receipt[key] = result[key]
     # A failed SQL statement may leave a transaction open. Roll it back before
     # the independent receipt; earlier per-channel commits remain untouched.
     if error is not None:

@@ -33,7 +33,7 @@ def snapshot(ids):
 
 def test_natural_batches_stay_open_until_due_ids_accounted(tmp_path, monkeypatch):
     db = source()
-    monkeypatch.setattr(rounds, 'capture', lambda *_: snapshot(['existing']))
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: snapshot(['existing']))
     before = list(db.iterdump())
     rotation = observation.start(db, tmp_path, {'version': 'v', 'channelCount': 9}, 100)
     observation.finish(db, tmp_path, rotation, {'checkedAtUtc': 100, 'catalogVersion': 'v',
@@ -46,7 +46,7 @@ def test_natural_batches_stay_open_until_due_ids_accounted(tmp_path, monkeypatch
     assert observation.start(db, tmp_path, {'version': 'changed'}, 120) == rotation
     with db:
         db.execute("UPDATE epg_channel_research_jobs SET next_retry=300,last_error='identity_missing' WHERE channel_id='due'")
-    monkeypatch.setattr(rounds, 'capture', lambda *_: snapshot(['existing', 'added']))
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: snapshot(['existing', 'added']))
     batch = {'checkedAtUtc': 120, 'catalogVersion': 'v',
              'processedChannels': [{'channelId': 'due','state': 'identity_pending_backoff',
                                     'auditRecorded': True, 'nextRetryAtUtc': 300}]}
@@ -64,7 +64,7 @@ def test_natural_batches_stay_open_until_due_ids_accounted(tmp_path, monkeypatch
 def test_global_admission_deferral_is_explicit_and_does_not_count_as_attempt(tmp_path, monkeypatch):
     db = source()
     before = list(db.iterdump())
-    monkeypatch.setattr(rounds, 'capture', lambda *_: snapshot([]))
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: snapshot([]))
     rotation = observation.start(db, tmp_path, {'version': 'v'}, 100)
     observation.finish(db, tmp_path, rotation, {'checkedAtUtc': 100,
         'state': 'waiting_shared_admission', 'safeError': 'shared_rate_limit',
@@ -95,7 +95,7 @@ def test_existing_signed_read_auth_and_anonymous_denial(tmp_path, monkeypatch):
 def test_full_catalogue_freezes_unadmitted_ids_without_claiming_they_were_visited(tmp_path, monkeypatch):
     import types
     db = source()
-    monkeypatch.setattr(rounds, 'capture', lambda *_: snapshot([]))
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: snapshot([]))
     helper = types.ModuleType('epg_auto_search_worker')
     helper.target_hash = lambda c, p: 'hash-' + c['id']
     monkeypatch.setitem(sys.modules, 'epg_auto_search_worker', helper)
@@ -109,3 +109,14 @@ def test_full_catalogue_freezes_unadmitted_ids_without_claiming_they_were_visite
     assert result['groups']['mainland_other']['unaccounted'] == 2
     assert result['groups']['mainland_other']['uniqueAttempted'] == 0
     assert 'finishedAtUtc' not in result
+
+
+def test_cached_snapshot_reads_original_verified_receipt_without_revalidating(tmp_path):
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE epg_checkpoints(name TEXT PRIMARY KEY,value TEXT)')
+    receipt = {'checkedAtUtc': 100, **snapshot(['verified'])}
+    db.execute('INSERT INTO epg_checkpoints VALUES(?,?)',
+               ('epg_round_publication_baseline', json.dumps(receipt)))
+    before = list(db.iterdump())
+    assert observation.cached_capture(db, tmp_path, 200) == receipt
+    assert list(db.iterdump()) == before

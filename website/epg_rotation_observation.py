@@ -37,8 +37,19 @@ def connect(directory):
     return db
 
 
+
+def cached_capture(source, directory, now):
+    # Reuse the verified receipt the original worker already commits. Repeating
+    # build_payload/coverage checks here can consume its bounded CPU window.
+    row = source.execute("SELECT value FROM epg_checkpoints "
+                         "WHERE name='epg_round_publication_baseline'").fetchone()
+    if row:
+        return json.loads(row[0])
+    return {'checkedAtUtc': now, 'publishedIds': None,
+            'coverage': {'publishedSnapshotVerifiedLocally': False}}
+
+
 def start(source, directory, manifest, now, *, channels=None, paths=None):
-    from epg_research_rounds import capture
     with connect(directory) as db:
         active = db.execute('SELECT id,scope FROM rotations ORDER BY started DESC LIMIT 1').fetchone()
         if active and (channels is None or json.loads(active['scope']).get('frozenCatalogIds')):
@@ -47,7 +58,7 @@ def start(source, directory, manifest, now, *, channels=None, paths=None):
                               'FROM epg_channel_research_jobs WHERE active=1').fetchall()
         if not rows and not channels:
             return None
-        baseline = capture(source, directory, now)
+        baseline = cached_capture(source, directory, now)
         rotation = uuid.uuid4().hex
         queued = len(rows)
         if channels is not None:
@@ -70,8 +81,7 @@ def start(source, directory, manifest, now, *, channels=None, paths=None):
 def finish(source, directory, rotation, result, now):
     if rotation is None:
         return
-    from epg_research_rounds import capture
-    latest = capture(source, directory, now)
+    latest = cached_capture(source, directory, now)
     with connect(directory) as db:
         prior = db.execute('SELECT * FROM rotations WHERE id=?', (rotation,)).fetchone()
         if prior is None or prior['finished'] is not None:
@@ -169,6 +179,8 @@ def read(path, rotation=None):
                   'inventorySha256': hashlib.sha256(json.dumps(
                     sorted((m['channel_id'], m['identity_hash'], m['region_group']) for m in members),
                     separators=(',', ':')).encode()).hexdigest(),
+                  'baselineVerifiedAtUtc': baseline.get('checkedAtUtc'),
+                  'latestVerifiedAtUtc': latest.get('checkedAtUtc'),
                   'snapshotSha256': latest.get('snapshotSha256'),
                   'snapshotVersion': latest.get('snapshotVersion'),
                   'verifiedPublishedIds': public,

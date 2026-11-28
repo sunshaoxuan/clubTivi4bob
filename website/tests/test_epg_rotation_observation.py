@@ -113,12 +113,23 @@ def test_full_catalogue_freezes_unadmitted_ids_without_claiming_they_were_visite
     assert 'finishedAtUtc' not in result
 
 
-def test_cached_snapshot_reads_original_verified_receipt_without_revalidating(tmp_path):
+def test_published_snapshot_capture_does_not_rebuild_private_payload(tmp_path, monkeypatch):
+    import gzip
+    import epg_store as store
+    import epg_coverage as coverage
     db = sqlite3.connect(':memory:')
-    db.execute('CREATE TABLE epg_checkpoints(name TEXT PRIMARY KEY,value TEXT)')
-    receipt = {'checkedAtUtc': 100, **snapshot(['verified'])}
-    db.execute('INSERT INTO epg_checkpoints VALUES(?,?)',
-               ('epg_round_publication_baseline', json.dumps(receipt)))
-    before = list(db.iterdump())
-    assert observation.cached_capture(db, tmp_path, 200) == receipt
-    assert list(db.iterdump()) == before
+    payload = {'channels': [], 'programmes': []}
+    raw = gzip.compress(json.dumps(payload).encode())
+    digest = hashlib.sha256(raw).hexdigest()
+    snapshots = tmp_path / 'public/snapshots'
+    snapshots.mkdir(parents=True)
+    (snapshots / (digest + '.json.gz')).write_bytes(raw)
+    monkeypatch.setattr(store, 'active_manifest', lambda _: {'sha256': digest, 'version': 'verified'})
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Private programme rebuilding must never run')
+    monkeypatch.setattr(store, 'build_payload', forbidden)
+    def published(conn, path, mappings, now, result):
+        result.update(publishedSnapshotVerifiedLocally=True, publishedCurrentAndFutureChannels=0)
+    monkeypatch.setattr(coverage, '_published', published)
+    result = observation.cached_capture(db, tmp_path, 200)
+    assert result['snapshotSha256'] == digest and result['publishedIds'] == []

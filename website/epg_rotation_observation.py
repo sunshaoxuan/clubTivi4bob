@@ -39,14 +39,51 @@ def connect(directory):
 
 
 def cached_capture(source, directory, now):
-    # Reuse the verified receipt the original worker already commits. Repeating
-    # build_payload/coverage checks here can consume its bounded CPU window.
-    row = source.execute("SELECT value FROM epg_checkpoints "
-                         "WHERE name='epg_round_publication_baseline'").fetchone()
-    if row:
-        return json.loads(row[0])
-    return {'checkedAtUtc': now, 'publishedIds': None,
-            'coverage': {'publishedSnapshotVerifiedLocally': False}}
+    # Validate the already published file. Do not rebuild the private candidate
+    # programme payload, which can consume the bounded worker CPU window.
+    from epg_ingest import decode
+    import epg_store as store
+    from epg_coverage import _published
+    result = {'checkedAtUtc': now, 'publishedIds': None,
+              'coverage': {'publishedSnapshotVerifiedLocally': False,
+                           'publishedCurrentAndFutureChannels': 0}}
+    source.execute('SAVEPOINT rotation_snapshot_read')
+    try:
+        manifest = store.active_manifest(source)
+        if manifest is None:
+            return result
+        path = Path(directory) / 'public/snapshots' / (manifest['sha256'] + '.json.gz')
+        if path.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError('Snapshot exceeds public limit')
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != manifest['sha256']:
+            raise ValueError('Snapshot checksum mismatch')
+        payload = json.loads(decode(raw))
+        mappings = {}
+        approved = {}
+        for item in payload['channels']:
+            parent = (item.get('routeBinding') or {}).get('catalogChannelId', item['id'])
+            try:
+                mapping = store._approved(source, parent)
+                if store.reviewed_data_use(source, mapping['source_id']):
+                    mappings[parent] = mapping
+                    if store.published_channel(mapping) == item:
+                        approved[item['id']] = parent
+            except (ValueError, KeyError, TypeError):
+                continue
+        coverage = result['coverage']
+        _published(source, Path(directory) / 'public', mappings, now, coverage)
+        current = {p['channelId'] for p in payload['programmes']
+                   if p['startUtc'] <= now < p['stopUtc']}
+        future = {p['channelId'] for p in payload['programmes'] if p['startUtc'] > now}
+        ids = sorted({approved[cid] for cid in current & future & approved.keys()})
+        if coverage['publishedSnapshotVerifiedLocally'] and len(ids) == coverage['publishedCurrentAndFutureChannels']:
+            result.update(publishedIds=ids, snapshotVersion=manifest['version'],
+                          snapshotSha256=manifest['sha256'])
+        return result
+    finally:
+        source.execute('ROLLBACK TO rotation_snapshot_read')
+        source.execute('RELEASE rotation_snapshot_read')
 
 
 def start(source, directory, manifest, now, *, channels=None, paths=None):

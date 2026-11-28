@@ -191,6 +191,7 @@ def read(path, rotation=None):
     db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=1)
     db.row_factory = sqlite3.Row
     try:
+        db.execute('BEGIN')
         row = (db.execute('SELECT * FROM rotations WHERE id=?', (rotation,)).fetchone() if rotation
                else db.execute('SELECT * FROM rotations ORDER BY started DESC LIMIT 1').fetchone())
         if row is None:

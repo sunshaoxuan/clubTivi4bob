@@ -133,3 +133,32 @@ def test_published_snapshot_capture_does_not_rebuild_private_payload(tmp_path, m
     monkeypatch.setattr(coverage, '_published', published)
     result = observation.cached_capture(db, tmp_path, 200)
     assert result['snapshotSha256'] == digest and result['publishedIds'] == []
+
+
+def test_api_read_uses_one_snapshot_when_writer_commits_between_queries(tmp_path, monkeypatch):
+    source_db = source()
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: snapshot([]))
+    rotation = observation.start(source_db, tmp_path, {'version': 'v'}, 100)
+    path = tmp_path / 'rotation-observation.sqlite3'
+    actual_connect = sqlite3.connect
+    writer = actual_connect(path)
+    writer.execute('PRAGMA journal_mode=WAL')
+    with writer:
+        writer.execute('UPDATE rotations SET started=started')
+    committed = []
+    def connect(*args, **kwargs):
+        reader = actual_connect(*args, **kwargs)
+        def trace(statement):
+            if statement.startswith('SELECT * FROM members') and not committed:
+                with writer:
+                    writer.execute('UPDATE rotations SET finished=999 WHERE id=?', (rotation,))
+                    writer.execute('UPDATE members SET attempts=7 WHERE rotation_id=?', (rotation,))
+                committed.append(True)
+        reader.set_trace_callback(trace)
+        return reader
+    monkeypatch.setattr(observation.sqlite3, 'connect', connect)
+    result = observation.read(path)
+    writer.close()
+    assert committed
+    assert result['state'] == 'open'
+    assert result['groups']['mainland_other']['uniqueAttempted'] == 0

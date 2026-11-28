@@ -57,6 +57,8 @@ def test_natural_batches_stay_open_until_due_ids_accounted(tmp_path, monkeypatch
     assert result['groups']['mainland_other']['uniqueAttempted'] == 1
     assert result['addedPublishedChannelIds'] == ['added']
     assert result['batchCount'] == 2
+    assert len(result['latestBatches']) == 2
+    assert result['latestBatches'][0]['attemptedIds'] == ['due']
     # Only the explicit simulated worker mutation changed its DB.
     assert list(db.iterdump()) != before
 

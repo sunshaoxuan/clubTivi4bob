@@ -133,7 +133,9 @@ def finish(source, directory, rotation, result, now):
             if item:
                 db.execute('UPDATE members SET attempts=attempts+1 WHERE rotation_id=? AND channel_id=?',
                            (rotation, cid))
-        safe = {'catalogVersion': result.get('catalogVersion'), 'observations': changes,
+        safe = {'catalogVersion': result.get('catalogVersion'), 'state': result.get('state'),
+                'admissionRetryAtUtc': result.get('admissionRetryAtUtc'),
+                'safeError': result.get('safeError'), 'observations': changes,
                 'attemptedIds': sorted(processed), 'publishedIds': latest.get('publishedIds'),
                 'publishedSnapshotVerified': latest['coverage']['publishedSnapshotVerifiedLocally']}
         db.execute('INSERT INTO batches VALUES(?,?,?,?)',
@@ -192,6 +194,18 @@ def read(path, rotation=None):
                     if initial is not None and public is not None else None,
                   'members': [{k: m[k] for k in ('channel_id','identity_hash','region_group','outcome',
                                                'reason','retry','attempts','last_at')} for m in members]}
+        result['latestBatches'] = []
+        for batch in db.execute('SELECT started,finished,receipt FROM batches WHERE rotation_id=? '
+                                'ORDER BY started DESC LIMIT 20', (row['id'],)):
+            receipt = json.loads(batch['receipt'])
+            result['latestBatches'].append({
+                'startedAtUtc': batch['started'], 'finishedAtUtc': batch['finished'],
+                'catalogVersion': receipt.get('catalogVersion'), 'state': receipt.get('state'),
+                'admissionRetryAtUtc': receipt.get('admissionRetryAtUtc'),
+                'safeError': receipt.get('safeError'),
+                'attemptedIds': receipt.get('attemptedIds', []),
+                'recordedObservationCount': len(receipt.get('observations', [])),
+                'publishedSnapshotVerified': receipt.get('publishedSnapshotVerified')})
         if row['finished'] is not None:
             result.update(finishedAtUtc=row['finished'], elapsedSeconds=row['finished'] - row['started'])
         return result

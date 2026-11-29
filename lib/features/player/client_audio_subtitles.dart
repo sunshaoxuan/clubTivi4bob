@@ -17,6 +17,7 @@ import 'subtitle_policy.dart';
 import 'subtitle_preferences.dart';
 import 'subtitle_programme_context.dart';
 import 'subtitle_status.dart';
+import 'subtitle_request_failure.dart';
 import 'subtitle_variants.dart';
 import 'offline_asr_policy.dart';
 
@@ -111,7 +112,7 @@ class ClientAudioSubtitles {
     try {
       await _start(source, programme);
       _startupFailures = 0;
-    } catch (_) {
+    } catch (error) {
       _timer?.cancel();
       _poll?.cancel();
       final worker = _worker;
@@ -128,7 +129,7 @@ class ClientAudioSubtitles {
       _directory = null;
       _session = null;
       if (_disposed) return;
-      failed();
+      failed(error);
       final seconds = math.min(60, 5 * (1 << math.min(_startupFailures++, 4)));
       AppDiagnostics.instance.log('client_subtitle_start_retry', {
         'delaySeconds': seconds,
@@ -327,7 +328,14 @@ class ClientAudioSubtitles {
         'status': response.statusCode,
         'operation': path.contains('observations') ? 'observations' : 'session',
       });
-      throw HttpException('Subtitle response ${response.statusCode}');
+      String? code;
+      try {
+        final body = jsonDecode(response.body);
+        if (body is Map && const {
+          'unsupported_or_stale_programme', 'current_programme_required',
+        }.contains(body['error'])) code = body['error'] as String;
+      } catch (_) {}
+      throw SubtitleRequestFailure(response.statusCode, code);
     }
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
@@ -534,8 +542,10 @@ class ClientAudioSubtitles {
     if (variants.refresh) unawaited(_refresh());
   }
 
-  void failed() {
-    phase = SubtitlePhase.serviceUnavailable;
+  void failed([Object? error]) {
+    phase = error is SubtitleRequestFailure
+        ? error.phase
+        : SubtitlePhase.serviceUnavailable;
     onChanged();
   }
 

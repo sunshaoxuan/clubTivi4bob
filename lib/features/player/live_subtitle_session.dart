@@ -181,7 +181,7 @@ class LiveSubtitleSession {
       _localAudio = local;
       unawaited(
         local.start(source, context).catchError((Object error) {
-          local.failed();
+          local.failed(error);
           AppDiagnostics.instance.log('client_subtitle_start_error', {
             'errorType': error.runtimeType.toString(),
           });

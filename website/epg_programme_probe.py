@@ -21,7 +21,18 @@ def _time(value):
 def inspect_programme_content(raw, content_type, now):
     result = {'contentInspectionVersion': 2, 'method': 'GET',
         'programmeIdentityApproved': False, 'published': False}
-    from epg_ingest import decode, EpgError
+    from epg_ingest import decode, _decode_payload, EpgError
+    # HTML permits a normal DOCTYPE. Do not apply XML's DTD rejection
+    # to a page or misreport it as a character-encoding failure. HTML is
+    # navigation evidence only; it cannot become a validated programme feed.
+    if content_type in {'text/html', 'application/xhtml+xml'}:
+        try:
+            _decode_payload(raw)
+        except EpgError:
+            return {**result, 'result': 'response_read_invalid_encoding', 'validIntervalRecords': 0}
+        return {**result, 'result': 'page_read_client_contract_required',
+                'validIntervalRecords': 0,
+                'nextAction': 'inspect_official_page_scripts_public_api_and_pagination'}
     try:
         raw = decode(raw)
     except EpgError:

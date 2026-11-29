@@ -80,8 +80,10 @@ def test_search_then_persisted_review_then_source_search_without_redoing_identit
     assert rows(conn)['fixture-2']['next_retry'] == NOW + 1 and rows(conn)['fixture-2']['attempts'] == attempts
     third = run(conn, [channel()], max_channels=1, transport=transport, clock=lambda: NOW + 2)
     assert third['processedChannels'][0]['stage'] == 'xmltv'
-    assert third['sourceValidationHandoffs'] == 1
-    assert conn.execute('SELECT count(*) FROM epg_research_source_candidates').fetchone()[0] == 1
+    # This fixture reuses an identity/profile page, not a programme feed.
+    # Source discovery runs, but the profile must not become a validator task.
+    assert third['sourceValidationHandoffs'] == 0
+    assert conn.execute('SELECT count(*) FROM epg_research_source_candidates').fetchone()[0] == 0
     assert not conn.execute('SELECT * FROM epg_mapping_approvals').fetchall()
 
 

@@ -391,3 +391,22 @@ def test_actual_sqlite_exclusive_lock_defers_and_next_run_recovers(tmp_path, mon
     assert recovered['selectedChannels'] == 0 and recovered['error'] is None
     assert recovered['coverage']['currentAndFutureChannels'] == 1
     assert titles(tmp_path) == ['first 0', 'Next 0']
+
+
+def test_cache_refresh_cannot_starve_later_channel_with_batch_one(tmp_path):
+    setup(tmp_path, count=2)
+    assert worker.run(tmp_path, now=NOW, batch_size=1)['changedChannels'] == 1
+    # Both channels get a new shared cache before the second ordinary batch.
+    # Stable ID order must not select c0 repeatedly while c1 never runs.
+    epg.probe_batch(tmp_path, [SOURCE], NOW + 900,
+        lambda _: (body('second', count=2), {}))
+    assert worker.run(tmp_path, now=NOW + 900, batch_size=1)['changedChannels'] == 1
+    with epg.database(tmp_path) as conn:
+        assert conn.execute("SELECT count(*) FROM epg_programmes WHERE channel_id='c1'").fetchone()[0] == 2
+        assert conn.execute("SELECT state FROM epg_ingestion_jobs WHERE channel_id='c1'").fetchone()[0] == 'complete'
+    # A further cache revision must also let the older c0 job resume.
+    epg.probe_batch(tmp_path, [SOURCE], NOW + 1800,
+        lambda _: (body('third', count=2), {}))
+    assert worker.run(tmp_path, now=NOW + 1800, batch_size=1)['changedChannels'] == 1
+    with epg.database(tmp_path) as conn:
+        assert conn.execute("SELECT title FROM epg_programmes WHERE channel_id='c0' ORDER BY starts LIMIT 1").fetchone()[0] == 'third 0'

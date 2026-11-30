@@ -8,7 +8,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import '../../data/resource_package/resource_package.dart';
-import '../../core/user_source_policy.dart';
 import '../../core/i18n/app_language.dart';
 
 /// Shows the Add Provider dialog.
@@ -22,10 +21,22 @@ Future<bool?> showAddProviderDialog(BuildContext context) {
   );
 }
 
+/// Package-only entry used by the application keyboard shortcut.
+Future<bool?> showResourcePackageImport(NavigatorState navigator) {
+  return navigator.push<bool>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => const _AddProviderPage(resourceOnly: true),
+    ),
+  );
+}
+
 enum _ProviderType { resource, single, m3u, xtream }
 
 class _AddProviderPage extends ConsumerStatefulWidget {
-  const _AddProviderPage();
+  const _AddProviderPage({this.resourceOnly = false});
+
+  final bool resourceOnly;
 
   @override
   ConsumerState<_AddProviderPage> createState() => _AddProviderPageState();
@@ -33,9 +44,7 @@ class _AddProviderPage extends ConsumerStatefulWidget {
 
 class _AddProviderPageState extends ConsumerState<_AddProviderPage> {
   final _formKey = GlobalKey<FormState>();
-  _ProviderType _type = UserSourcePolicy.enabled
-      ? _ProviderType.resource
-      : _ProviderType.m3u;
+  _ProviderType _type = _ProviderType.m3u;
   final _category = TextEditingController();
 
   // M3U fields
@@ -49,6 +58,12 @@ class _AddProviderPageState extends ConsumerState<_AddProviderPage> {
   final _xtreamPass = TextEditingController();
 
   bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.resourceOnly) _type = _ProviderType.resource;
+  }
 
   @override
   void dispose() {
@@ -284,7 +299,7 @@ class _AddProviderPageState extends ConsumerState<_AddProviderPage> {
               icon: const Icon(Icons.close),
               onPressed: () => Navigator.of(context).pop(),
             ),
-            title: Text(AppMessages.text(context, "添加电视源")),
+            title: Text(AppMessages.text(context, widget.resourceOnly ? "导入资源包" : "添加电视源")),
           ),
           body: Form(
             key: _formKey,
@@ -292,7 +307,7 @@ class _AddProviderPageState extends ConsumerState<_AddProviderPage> {
               padding: const EdgeInsets.all(20),
               children: [
                 // Provider type dropdown — D-pad navigable as a form field
-                DropdownButtonFormField<_ProviderType>(
+                if (!widget.resourceOnly) DropdownButtonFormField<_ProviderType>(
                   key: const ValueKey('source-type'),
                   initialValue: _type,
                   autofocus: true,
@@ -302,10 +317,6 @@ class _AddProviderPageState extends ConsumerState<_AddProviderPage> {
                   ),
                   dropdownColor: const Color(0xFF1A1A2E),
                   items: [
-                    DropdownMenuItem(
-                      value: _ProviderType.resource,
-                      child: Text(AppMessages.text(context, 'BobTV 资源包')),
-                    ),
                     DropdownMenuItem(
                       value: _ProviderType.single,
                       child: Text(AppMessages.text(context, '单条播放线路')),
@@ -328,6 +339,7 @@ class _AddProviderPageState extends ConsumerState<_AddProviderPage> {
                   TextFormField(
                     controller: _m3uUrl,
                     key: const ValueKey('resource-package-url'),
+                    autofocus: widget.resourceOnly,
                     decoration: InputDecoration(
                       labelText: AppMessages.text(context, '资源包 URL'),
                     ),
@@ -484,7 +496,7 @@ class _AddProviderPageState extends ConsumerState<_AddProviderPage> {
                 ),
               )
             : Text(
-                AppMessages.text(context, "添加电视源"),
+                AppMessages.text(context, widget.resourceOnly ? "导入资源包" : "添加电视源"),
                 style: TextStyle(fontSize: 16),
               ),
       ),

@@ -13,6 +13,7 @@ import 'router.dart';
 import 'theme.dart';
 import 'windows_fullscreen_controls.dart';
 import 'android_app_controls.dart';
+import 'resource_package_import_shortcut.dart';
 
 class ClubTiviApp extends StatefulWidget {
   const ClubTiviApp({super.key, this.preferences});
@@ -117,7 +118,10 @@ class _ClubTiviAppState extends State<ClubTiviApp> with WidgetsBindingObserver {
           PlatformInfo.detectFromContext(context);
           return AndroidAppControls(
             child: WindowsFullscreenControls(
-              child: child ?? const SizedBox.shrink(),
+              child: ResourcePackageImportShortcut(
+                navigatorKey: rootNavigatorKey,
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           );
         },

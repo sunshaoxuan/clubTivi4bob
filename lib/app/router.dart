@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/platform_info.dart';
@@ -13,6 +14,8 @@ import '../features/shows/show_detail_screen.dart';
 import '../features/splash/splash_screen.dart';
 import '../platform/tv/tv_shell.dart';
 import '../data/models/show.dart';
+
+final rootNavigatorKey = GlobalKey<NavigatorState>();
 
 GoRouter createRouter() {
   // Routes that live inside the TV sidebar shell
@@ -84,6 +87,7 @@ GoRouter createRouter() {
 
   if (PlatformInfo.isTV) {
     return GoRouter(
+      navigatorKey: rootNavigatorKey,
       initialLocation: '/splash',
       routes: [
         ShellRoute(
@@ -97,6 +101,7 @@ GoRouter createRouter() {
 
   // Non-TV: flat routes (original behavior)
   return GoRouter(
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/splash',
     routes: [
       ...sidebarRoutes,

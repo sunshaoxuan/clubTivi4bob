@@ -4,7 +4,7 @@
 
 ## 使用方式
 
-资源包采用 BobTV 自定义数据结构。用户通过资源包 URL 或文件导入，BobTV 校验后显示摘要，用户确认后应用完整快照。各平台初次安装时均为空，用户可自行添加资源包、M3U、Xtream 或单条线路。M3U 和 Xtream 来源的节目单由客户端直接读取，并按同一来源声明的频道 ID 匹配。
+资源包采用 BobTV 自定义数据结构。用户通过资源包 URL 或文件导入，BobTV 校验后显示摘要，用户确认后应用完整快照。资源包导入通过应用内热键打开：Windows 与 Android 平板使用 `Ctrl+Shift+I`，Mac 使用 `⌘+Shift+I`。Android 平板需连接可发送组合键的键盘。未注册或未登录用户可导入可直接读取的远程资源包与本地文件。常规页面不显示资源包导入按钮、菜单项或热键提示，普通添加来源页保留 M3U、Xtream 与单条线路。iOS 与 App Store 版本暂不启用该入口。M3U 和 Xtream 来源的节目单由客户端直接读取，并按同一来源声明的频道 ID 匹配。
 
 `.bobtv` 文件内容为 UTF-8 JSON，HTTP 可返回 `Content-Type: application/json`，可使用 `Content-Encoding: gzip`。文件导入目前只接受未压缩 JSON。协议标识和版本决定解析方式，改扩展名无效。该结构供 BobTV 实现解析，格式本身不提供加密或发布者身份认证。
 
@@ -14,7 +14,7 @@
 dart run tools/validate_resource_package.dart my-catalog.json output.bobtv
 ```
 
-校验工具与应用复用同一解析器，成功后输出数量和规范化文件的 SHA-256。摘要可用于比对文件，不证明发布者身份。服务器可用普通静态文件服务提供 `.bobtv`，无需 BobTV 专用域名。URL 导入默认每 15 分钟在应用运行期间检查一次，并支持电视源管理中的手动刷新。iOS 挂起期间没有固定刷新保证。
+校验工具与应用复用同一解析器，成功后输出数量和规范化文件的 SHA-256。摘要可用于比对文件，不证明发布者身份。服务器可用普通静态文件服务提供 `.bobtv`，无需 BobTV 专用域名。URL 导入默认每 15 分钟在应用运行期间检查一次，并支持电视源管理中的手动刷新。App Store 构建需传入 `--dart-define=BOBTV_APP_STORE=true`；iOS 无条件禁用热键导入。
 
 ## 字段规范
 

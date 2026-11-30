@@ -164,6 +164,23 @@
     {
       "version": "1.4.9+12",
       "displayVersion": "1.4.9",
+      "status": "abandoned",
+      "date": "2026-12-01",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Seven-platform release with independent EPG sync and resource package import improvements",
+      "reason": "Release preflight caught a mismatched shared application version."
+    },
+    {
+      "version": "1.4.9+13",
+      "displayVersion": "1.4.9",
       "status": "allocated",
       "date": "2026-12-01",
       "platforms": [

@@ -1,4 +1,3 @@
-import '../../core/user_source_policy.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -6,8 +5,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/user_source_policy.dart';
 import '../datasources/local/database.dart' as db;
 import '../models/server_epg_snapshot.dart';
+import '../resource_package/resource_package.dart';
 import 'bobtv_api_client.dart';
 import 'epg_refresh_service.dart';
 import 'server_epg_binding.dart';
@@ -41,6 +42,8 @@ class ServerEpgSyncService {
     DateTime Function()? now,
     this.pollInterval = const Duration(minutes: 5),
     Future<ServerEpgSnapshot> Function(Map<String, Object>)? decode,
+    this.loadRouteCatalog,
+    this.requirePlayableChannels = true,
   }) : api = api ?? BobTvApiClient(),
        _ownsApi = api == null,
        _now = now ?? DateTime.now,
@@ -52,6 +55,10 @@ class ServerEpgSyncService {
   final DateTime Function() _now;
   final Duration pollInterval;
   final Future<ServerEpgSnapshot> Function(Map<String, Object>) _decode;
+  final Future<ResourcePackage> Function()? loadRouteCatalog;
+  final bool requirePlayableChannels;
+  ResourcePackage? _routeCatalog;
+  DateTime? _nextRouteCatalogCheck;
   final state = ValueNotifier(const ServerEpgSyncStatus());
   Timer? _timer;
   Future<bool>? _running;
@@ -113,7 +120,11 @@ class ServerEpgSyncService {
   }
 
   Future<bool> _check(bool forced) async {
-    if (UserSourcePolicy.enabled) return false;
+    if (requirePlayableChannels &&
+        UserSourcePolicy.enabled &&
+        !await database.hasPlayableChannels()) {
+      return false;
+    }
     final now = _now().toUtc();
     if (_retryAt?.isAfter(now) == true ||
         !forced && _nextCheckAt?.isAfter(now) == true) {
@@ -142,6 +153,9 @@ class ServerEpgSyncService {
       }
       if (source != null && !source.enabled) {
         await ServerEpgBinding(database).reconcile();
+        await ServerEpgBinding(
+          database,
+        ).reconcileUserRoutes(null, enabled: false);
         _nextCheckAt = _now().toUtc().add(pollInterval);
         if (!_disposed) {
           state.value = _status('disabled', installed);
@@ -260,6 +274,11 @@ class ServerEpgSyncService {
       if (!changed && manifest != null) {
         await ServerEpgBinding(database).reconcile();
       }
+      if (installed != null &&
+          loadRouteCatalog != null &&
+          await database.hasPlayableChannels()) {
+        await _bindUserRoutes(now);
+      }
       _failures = 0;
       _connectivityRetry = false;
       _retryAt = null;
@@ -296,6 +315,27 @@ class ServerEpgSyncService {
           : 'epg_sync_failed';
       if (!_disposed) state.value = _status('failed', installed, error: code);
       return false;
+    }
+  }
+
+  Future<void> _bindUserRoutes(DateTime now) async {
+    final load = loadRouteCatalog;
+    if (load == null) return;
+    if (_nextRouteCatalogCheck?.isAfter(now) != true) {
+      try {
+        final catalog = await load();
+        if (catalog.id != 'bobtv-full-catalog-v1' || catalog.channels.isEmpty) {
+          throw const FormatException('Invalid BobTV route catalog');
+        }
+        _routeCatalog = catalog;
+        _nextRouteCatalogCheck = now.add(const Duration(minutes: 30));
+      } catch (_) {
+        // Route reference failures must not invalidate a valid guide.
+        _nextRouteCatalogCheck = now.add(pollInterval);
+      }
+    }
+    if (!_disposed && _routeCatalog != null) {
+      await ServerEpgBinding(database).reconcileUserRoutes(_routeCatalog!);
     }
   }
 

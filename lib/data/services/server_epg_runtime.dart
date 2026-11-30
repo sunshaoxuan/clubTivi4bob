@@ -8,6 +8,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../core/app_diagnostics.dart';
 import '../../features/providers/provider_manager.dart';
+import '../resource_package/resource_package_client.dart';
 import 'server_epg_sync_service.dart';
 import 'server_epg_programme_lookup.dart';
 import '../../features/player/subtitle_programme_context.dart';
@@ -98,7 +99,12 @@ final serverEpgRuntimeProvider = Provider<ServerEpgRuntime>((ref) {
       SubtitleProgrammeContext.lookup = null;
     }
   });
-  final runtime = ServerEpgRuntime(ServerEpgSyncService(database: database));
+  final runtime = ServerEpgRuntime(
+    ServerEpgSyncService(
+      database: database,
+      loadRouteCatalog: ResourcePackageClient().fetchBobTvRouteCatalog,
+    ),
+  );
   runtime.start();
   ref.onDispose(runtime.dispose);
   return runtime;

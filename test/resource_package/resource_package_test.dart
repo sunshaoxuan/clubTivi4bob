@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 import 'package:clubtivi/data/services/server_epg_sync_service.dart';
+import 'package:clubtivi/data/models/server_epg_snapshot.dart';
 import 'package:clubtivi/data/services/epg_refresh_service.dart';
 import 'package:clubtivi/data/services/website_channel_catalog_service.dart';
 import 'package:clubtivi/data/services/bobtv_api_client.dart';
@@ -44,6 +45,17 @@ Map<String, dynamic> fixture() => {
 };
 ResourcePackage parse(Map<String, dynamic> value) =>
     ResourcePackage.parse(jsonEncode(value));
+
+class _EmptyEpgApi extends BobTvApiClient {
+  int calls = 0;
+
+  @override
+  Future<ServerEpgManifest?> fetchEpgManifest() async {
+    calls++;
+    return null;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -216,7 +228,7 @@ void main() {
     },
   );
   test(
-    'source-only iOS keeps the public catalogue and default EPG disabled',
+    'source-only iOS waits for a channel before checking the server guide',
     () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -229,9 +241,12 @@ void main() {
       addTearDown(catalog.shutdown);
       expect(await catalog.importBundled(), 0);
       expect(await catalog.sync(), 0);
-      final serverEpg = ServerEpgSyncService(database: database);
+      final api = _EmptyEpgApi();
+      addTearDown(api.close);
+      final serverEpg = ServerEpgSyncService(database: database, api: api);
       addTearDown(serverEpg.shutdown);
       expect(await serverEpg.check(), false);
+      expect(api.calls, 0);
       final epg = EpgRefreshService(database);
       addTearDown(epg.shutdown);
       await epg.addDefaultSources();
@@ -240,7 +255,11 @@ void main() {
       expect(await database.getAllChannels(), isEmpty);
       expect(await database.getAllEpgSources(), isEmpty);
       await database.upsertProvider(
-        db.ProvidersCompanion.insert(id: 'personal', name: 'Personal', type: 'manual'),
+        db.ProvidersCompanion.insert(
+          id: 'personal',
+          name: 'Personal',
+          type: 'manual',
+        ),
       );
       await database.upsertChannels([
         db.ChannelsCompanion.insert(
@@ -252,6 +271,7 @@ void main() {
       ]);
       await epg.addDefaultSources();
       expect(await serverEpg.check(), false);
+      expect(api.calls, 1);
       expect(await database.getAllEpgSources(), isEmpty);
     },
   );

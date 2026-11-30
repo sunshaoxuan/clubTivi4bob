@@ -5,12 +5,24 @@ import 'dart:io';
 import '../../core/server_egress.dart';
 import 'resource_package.dart';
 
-/// Fetches only a URL explicitly entered by the user. No central relay, cookies,
-/// authorization headers, remote executable content, or implicit discovery.
 class ResourcePackageClient {
-  Future<ResourcePackage> fetch(String address) async {
+  /// User source URLs are fetched directly without account credentials.
+  Future<ResourcePackage> fetch(String address) => _fetch(address);
+
+  /// A fixed BobTV resource supplies the reference route identities for EPG.
+  Future<ResourcePackage> fetchBobTvRouteCatalog() => _fetch(
+    '${ServerEgress.origin}/assets/resources/BobTV-All-Channels.bobtv',
+    firstParty: true,
+  );
+
+  Future<ResourcePackage> _fetch(
+    String address, {
+    bool firstParty = false,
+  }) async {
     var uri = ResourcePackage.url(address, 'package URL');
-    final client = ServerEgress.createUserSourceClient();
+    final client = firstParty
+        ? ServerEgress.createClient()
+        : ServerEgress.createUserSourceClient();
     client.autoUncompress = false;
     client.connectionTimeout = const Duration(seconds: 10);
     try {
@@ -23,7 +35,7 @@ class ResourcePackageClient {
           final response = await request.close();
           if ({301, 302, 303, 307, 308}.contains(response.statusCode)) {
             final location = response.headers.value(HttpHeaders.locationHeader);
-            if (location == null || redirects == 3) {
+            if (firstParty || location == null || redirects == 3) {
               throw const FormatException('Invalid resource redirect');
             }
             final next = ResourcePackage.url(

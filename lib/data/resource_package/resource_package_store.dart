@@ -108,6 +108,16 @@ class ResourcePackageStore {
               '${ResourcePackage.localId(providerId, 'channel', c.id)}:${ResourcePackage.localId(providerId, 'route', route.key).substring(5)}';
           active.add(id);
           final saved = existing[id];
+          if (saved != null && saved.streamUrl != route.value.toString()) {
+            await (database.delete(database.epgMappings)..where(
+                  (t) =>
+                      t.channelId.equals(id) &
+                      t.providerId.equals(providerId) &
+                      t.source.equals('server_route') &
+                      t.locked.equals(false),
+                ))
+                .go();
+          }
           // User sources retain their declared categories. Central catalog
           // exclusions and blocked-route votes do not apply to private sources.
           await database

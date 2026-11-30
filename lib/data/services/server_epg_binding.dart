@@ -4,12 +4,121 @@ import 'package:drift/drift.dart';
 import '../datasources/local/database.dart' as db;
 import '../models/catalog_epg_identity.dart';
 import '../models/server_epg_snapshot.dart';
+import '../resource_package/resource_package.dart';
 import 'local_epg_binding.dart';
 
 /// Only exact, reviewed public catalog identities may select the managed guide.
 class ServerEpgBinding {
   ServerEpgBinding(this.database);
   final db.AppDatabase database;
+
+  /// The reference catalog is fetched from BobTV, never from the user's source.
+  /// Only the exact URL may select a guide, with route-scoped guides additionally
+  /// requiring the published route ID and digest.
+  Future<void> reconcileUserRoutes(
+    ResourcePackage? catalog, {
+    bool enabled = true,
+  }) => database.transaction(() async {
+    final mappings =
+        await (database.select(database.epgMappings)..where(
+              (row) =>
+                  row.epgSourceId.equals(serverEpgSourceId) &
+                  row.source.equals('server_route') &
+                  row.locked.equals(false),
+            ))
+            .get();
+    final previous = {
+      for (final mapping in mappings) mapping.channelId: mapping,
+    };
+    final valid = <String>{};
+    final updates = <db.EpgMappingsCompanion>[];
+    if (enabled && catalog != null) {
+      final guides = <String, List<({String id, Map metadata})>>{};
+      final identities = await database
+          .customSelect(
+            '''
+        SELECT e.id, i.metadata FROM server_epg_identities i
+        JOIN epg_channels e ON e.channel_id=i.channel_id AND e.source_id=?
+      ''',
+            variables: [Variable(serverEpgSourceId)],
+          )
+          .get();
+      for (final row in identities) {
+        final metadata = jsonDecode(row.read<String>('metadata')) as Map;
+        final scope = serverEpgRouteBinding(metadata);
+        final channelId =
+            (scope?['catalogChannelId'] ?? metadata['id']) as String;
+        (guides[channelId] ??= []).add((
+          id: row.read<String>('id'),
+          metadata: metadata,
+        ));
+      }
+      final byUrl = <String, Set<String>>{};
+      for (final channel in catalog.channels) {
+        final candidates = guides[channel.id];
+        if (candidates == null) continue;
+        for (final route in channel.routes.entries) {
+          final url = route.value.toString();
+          final scoped = <String>{};
+          final general = <String>{};
+          for (final guide in candidates) {
+            final scope = serverEpgRouteBinding(guide.metadata);
+            if (guide.metadata['name'] != channel.name) continue;
+            if (scope == null) {
+              general.add(guide.id);
+            } else if (serverEpgMatchesRoute(
+              guide.metadata,
+              channel.id,
+              scope['catalogIdentityHash'] as String,
+              '$publicCatalogProviderId:${route.key}',
+              url,
+            )) {
+              scoped.add(guide.id);
+            }
+          }
+          (byUrl[url] ??= {}).addAll(scoped.isEmpty ? general : scoped);
+        }
+      }
+      final channels = await database
+          .customSelect(
+            '''
+        SELECT c.id,c.provider_id,c.stream_url
+        FROM channels c JOIN providers p ON p.id=c.provider_id AND p.enabled=1
+        LEFT JOIN epg_mappings m ON m.channel_id=c.id AND m.provider_id=c.provider_id
+        WHERE c.provider_id<>? AND (m.channel_id IS NULL OR
+          (m.locked=0 AND m.source='server_route' AND m.epg_source_id=?))
+      ''',
+            variables: [
+              Variable(publicCatalogProviderId),
+              Variable(serverEpgSourceId),
+            ],
+          )
+          .get();
+      for (final channel in channels) {
+        final matches = byUrl[channel.read<String>('stream_url')];
+        if (matches == null || matches.length != 1) continue;
+        final id = channel.read<String>('id');
+        valid.add(id);
+        if (previous[id]?.epgChannelId == matches.single) continue;
+        updates.add(
+          db.EpgMappingsCompanion.insert(
+            channelId: id,
+            providerId: channel.read<String>('provider_id'),
+            epgChannelId: matches.single,
+            epgSourceId: serverEpgSourceId,
+            confidence: const Value(1),
+            source: const Value('server_route'),
+          ),
+        );
+      }
+    }
+    for (final mapping in mappings) {
+      if (!valid.contains(mapping.channelId)) {
+        await database.deleteMapping(mapping.channelId, mapping.providerId);
+      }
+    }
+    await database.upsertMappings(updates);
+  });
 
   Future<String?> catalogIdentityVersion() async =>
       (await database

@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:clubtivi/data/datasources/local/database.dart' as db;
 import 'package:clubtivi/data/models/server_epg_snapshot.dart';
 import 'package:clubtivi/data/models/catalog_epg_identity.dart';
+import 'package:clubtivi/data/resource_package/resource_package.dart';
+import 'package:clubtivi/data/resource_package/resource_package_store.dart';
 import 'package:clubtivi/data/services/bobtv_api_client.dart';
 import 'package:clubtivi/data/services/server_epg_sync_service.dart';
 import 'package:crypto/crypto.dart';
@@ -121,6 +123,7 @@ void main() {
     clock = _at;
     decodes = 0;
     service = ServerEpgSyncService(
+      requirePlayableChannels: false,
       database: database,
       api: api,
       now: () => clock,
@@ -144,6 +147,75 @@ void main() {
               .customSelect('SELECT manifest FROM server_epg_receipt')
               .getSingleOrNull())
           ?.read<String>('manifest');
+
+  test(
+    'user package receives cached server guide only for the verified route',
+    () async {
+      ResourcePackage package(String id, List<Map<String, String>> routes) =>
+          ResourcePackage.parse(
+            jsonEncode({
+              'format': 'bobtv-resource',
+              'schemaVersion': 1,
+              'id': id,
+              'name': id,
+              'revision': '1',
+              'categories': [
+                {'id': 'tv', 'name': 'TV'},
+              ],
+              'channels': [
+                {
+                  'id': 'catalog-exact',
+                  'name': 'Test channel',
+                  'categoryId': 'tv',
+                  'routes': routes,
+                },
+              ],
+            }),
+          );
+      const verified = {
+        'id': 'verified',
+        'url': 'https://example.org/verified.m3u8',
+      };
+      const unverified = {
+        'id': 'other',
+        'url': 'https://example.org/other.m3u8',
+      };
+      await ResourcePackageStore(database).apply(
+        providerId: 'user-package',
+        package: package('user-package', [verified, unverified]),
+        address: '',
+        create: true,
+      );
+      service.dispose();
+      service = ServerEpgSyncService(
+        requirePlayableChannels: false,
+        database: database,
+        api: api,
+        now: () => clock,
+        decode: decodeServerEpg,
+        loadRouteCatalog: () async =>
+            package('bobtv-full-catalog-v1', [verified]),
+      );
+      expect(await service.check(), isTrue);
+      final channels = await database.getChannelsForProvider('user-package');
+      final mappings = await database.select(database.epgMappings).get();
+      expect(
+        mappings.single.channelId,
+        channels
+            .singleWhere((channel) => channel.streamUrl == verified['url'])
+            .id,
+      );
+      expect(mappings.single.epgSourceId, serverEpgSourceId);
+      expect(await titles(), containsAll(['first 0', 'first 1']));
+      api.error = const SocketException('offline');
+      expect(await service.check(forceVersionCheck: true), isFalse);
+      expect(
+        (await database.select(database.epgMappings).get()).single.epgChannelId,
+        mappings.single.epgChannelId,
+      );
+      expect(await titles(), containsAll(['first 0', 'first 1']));
+    },
+  );
 
   test(
     'episode provenance survives import and changes subtitle identity',
@@ -261,6 +333,7 @@ void main() {
       expect(rows, hasLength(1));
       service.dispose();
       service = ServerEpgSyncService(
+        requirePlayableChannels: false,
         database: database,
         api: api,
         now: () => clock,
@@ -479,6 +552,7 @@ void main() {
     () async {
       service.dispose();
       service = ServerEpgSyncService(
+        requirePlayableChannels: false,
         database: database,
         api: api,
         now: () => _at,
@@ -665,6 +739,7 @@ void main() {
     () async {
       service.dispose();
       service = ServerEpgSyncService(
+        requirePlayableChannels: false,
         database: database,
         api: api,
         now: () => DateTime.now().toUtc(),

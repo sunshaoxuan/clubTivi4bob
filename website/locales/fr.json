@@ -202,6 +202,11 @@
     "history_title": "Modifications récentes",
     "history": [
       [
+        "2026-12-01",
+        "v1.4.9 · Synchronisation du guide et importation de packs",
+        "BobTV synchronise de nouveau le guide des chaînes compatibles et conserve les données en cache encore valides. Un raccourci dans l’application ouvre l’importation des packs."
+      ],
+      [
         "2026-11-26",
         "v1.4.8 · Sources personnelles et guide automatique",
         "Une nouvelle installation démarre avec un lecteur vide. Ajoutez une source M3U ou Xtream pour afficher le programme en cours et le suivant selon l’identifiant de la chaîne."

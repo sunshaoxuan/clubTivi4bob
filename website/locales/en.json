@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-01",
+        "v1.4.9 · Programme guide and resource imports",
+        "BobTV again syncs the guide for matching channels and keeps valid cached listings. An in-app shortcut opens resource package import."
+      ],
+      [
         "2026-11-26",
         "v1.4.8 · Bring your own sources and programme guide",
         "New installations start with an empty player. Add an M3U or Xtream source and BobTV reads its guide and matches channel IDs to show what is on now and next."

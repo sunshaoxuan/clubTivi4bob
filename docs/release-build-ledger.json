@@ -181,7 +181,7 @@
     {
       "version": "1.4.9+13",
       "displayVersion": "1.4.9",
-      "status": "allocated",
+      "status": "published",
       "date": "2026-12-01",
       "platforms": [
         "windows-x64",
@@ -192,7 +192,9 @@
         "android-arm64",
         "android-x64"
       ],
-      "scope": "Seven-platform release with independent EPG sync and resource package import improvements"
+      "scope": "Seven-platform release with independent EPG sync and resource package import improvements",
+      "sourceCommit": "d35b0d11cf8e581ed9c3fb971d49350f24afc45e",
+      "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.9"
     }
   ]
 }

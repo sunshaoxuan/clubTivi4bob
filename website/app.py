@@ -26,6 +26,7 @@ from egress_gateway import router as egress_router
 from resource_nodes import router as resource_node_router, trusted_client
 from device_favorites import router as device_favorites_router
 from epg_catalog import router as epg_router
+from epg_playback_demand import router as epg_demand_router
 from diagnostics_api import router as diagnostics_router
 from network_routes import request_profile
 from site_pages import MIRROR_ROOT, PAGES, render_page
@@ -53,6 +54,7 @@ app.include_router(egress_router)
 app.include_router(resource_node_router)
 app.include_router(device_favorites_router)
 app.include_router(epg_router)
+app.include_router(epg_demand_router)
 app.include_router(diagnostics_router)
 
 

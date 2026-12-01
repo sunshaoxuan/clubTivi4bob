@@ -18,6 +18,16 @@ RECORDED_SEARCH_OUTCOMES = frozenset({'not_found', 'waiting_rights', 'waiting_ac
 def encoded(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':'))
 
+def target_payload(channel, category_path):
+    payload = {key: channel.get(key) for key in ('id','name','epgId','countryCode','regionCode')}
+    payload['categoryPath'] = category_path
+    payload['routeSha256'] = sorted({hashlib.sha256(r['url'].encode()).hexdigest() for r in channel.get('routes', [])})
+    return payload
+
+
+def target_hash(channel, category_path):
+    return hashlib.sha256(encoded(target_payload(channel, category_path)).encode()).hexdigest()
+
 
 def migrate(conn):
     conn.executescript('''
@@ -62,9 +72,7 @@ def enqueue(conn, channel, catalog_version, category_path, now, *, protected=Fal
     if any(not isinstance(r, dict) or not isinstance(r.get('url'), str)
            or not 1 <= len(r['url']) <= 4096 for r in routes):
         raise EpgError('invalid_research_route')
-    payload = {key: channel.get(key) for key in ('id','name','epgId','countryCode','regionCode')}
-    payload['categoryPath'] = category_path
-    payload['routeSha256'] = sorted({hashlib.sha256(r['url'].encode()).hexdigest() for r in routes})
+    payload = target_payload(channel, category_path)
     body = encoded(payload)
     digest = hashlib.sha256(body.encode()).hexdigest()
     rank = (0 if channel.get('countryCode') in {'CN','HK','MO','TW'} else 10) + int(not any(r.get('lastPlayableAt') for r in routes))

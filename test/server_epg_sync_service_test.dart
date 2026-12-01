@@ -67,6 +67,13 @@ Map<String, dynamic> _payload(String label) => {
 };
 
 class _Api extends BobTvApiClient {
+  final discoveries = <(String, String)>[];
+
+  @override
+  Future<void> requestEpgDiscovery(String channelId, String routeId) async {
+    discoveries.add((channelId, routeId));
+  }
+
   Map<String, dynamic>? payload = _payload('first');
   int checks = 0, downloads = 0;
   Object? error;
@@ -197,6 +204,14 @@ void main() {
             package('bobtv-full-catalog-v1', [verified]),
       );
       expect(await service.check(), isTrue);
+      final route = verified['url']!;
+      await service.requestGuideForRoute(unverified['url']!);
+      expect(api.discoveries, isEmpty);
+      await Future.wait([
+        service.requestGuideForRoute(route),
+        service.requestGuideForRoute(route),
+      ]);
+      expect(api.discoveries, [('catalog-exact', 'verified')]);
       final channels = await database.getChannelsForProvider('user-package');
       final mappings = await database.select(database.epgMappings).get();
       expect(

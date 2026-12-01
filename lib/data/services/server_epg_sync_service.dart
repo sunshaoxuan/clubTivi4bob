@@ -59,6 +59,8 @@ class ServerEpgSyncService {
   final bool requirePlayableChannels;
   ResourcePackage? _routeCatalog;
   DateTime? _nextRouteCatalogCheck;
+  Future<void>? _loadingRouteCatalog;
+  final Map<String, DateTime> _requestedGuides = {};
   final state = ValueNotifier(const ServerEpgSyncStatus());
   Timer? _timer;
   Future<bool>? _running;
@@ -318,7 +320,54 @@ class ServerEpgSyncService {
     }
   }
 
-  Future<void> _bindUserRoutes(DateTime now) async {
+  Future<void> requestGuideForRoute(
+    String url, {
+    String? epgChannelId,
+    DateTime? programmeAt,
+  }) async {
+    if (_disposed) return;
+    final now = _now().toUtc();
+    if (epgChannelId != null) {
+      final at = programmeAt ?? now;
+      final programmes = await database.getUpcomingProgrammes(
+        epgChannelId: epgChannelId,
+        at: at,
+        limit: 2,
+      );
+      if (programmes.length == 2 &&
+          !programmes.first.start.isAfter(at) &&
+          programmes.first.stop.isAfter(at) &&
+          programmes.last.start.isAfter(at)) {
+        return;
+      }
+    }
+    await _refreshRouteCatalog(now);
+    final catalog = _routeCatalog;
+    if (_disposed || catalog == null) return;
+    ({String channel, String route})? match;
+    for (final channel in catalog.channels) {
+      for (final route in channel.routes.entries) {
+        if (route.value.toString() != url) continue;
+        if (match != null) return;
+        match = (channel: channel.id, route: route.key);
+      }
+    }
+    if (match == null) return;
+    _requestedGuides.removeWhere((_, until) => !until.isAfter(now));
+    if (_requestedGuides.containsKey(match.channel)) return;
+    _requestedGuides[match.channel] = now.add(const Duration(minutes: 15));
+    try {
+      await api.requestEpgDiscovery(match.channel, match.route);
+      _requestedGuides[match.channel] = now.add(const Duration(hours: 24));
+    } catch (_) {
+      // An unavailable discovery queue must never delay playback.
+    }
+  }
+
+  Future<void> _refreshRouteCatalog(DateTime now) => _loadingRouteCatalog ??=
+      _loadRouteCatalog(now).whenComplete(() => _loadingRouteCatalog = null);
+
+  Future<void> _loadRouteCatalog(DateTime now) async {
     final load = loadRouteCatalog;
     if (load == null) return;
     if (_nextRouteCatalogCheck?.isAfter(now) != true) {
@@ -334,6 +383,10 @@ class ServerEpgSyncService {
         _nextRouteCatalogCheck = now.add(pollInterval);
       }
     }
+  }
+
+  Future<void> _bindUserRoutes(DateTime now) async {
+    await _refreshRouteCatalog(now);
     if (!_disposed && _routeCatalog != null) {
       await ServerEpgBinding(database).reconcileUserRoutes(_routeCatalog!);
     }

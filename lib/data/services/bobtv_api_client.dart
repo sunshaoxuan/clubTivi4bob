@@ -614,6 +614,21 @@ class BobTvApiClient {
     return ServerEpgManifest.parse(jsonDecode(utf8.decode(response.body)));
   }
 
+  Future<void> requestEpgDiscovery(String channelId, String routeId) async {
+    final response = await _request(
+      'POST',
+      '/api/v1/epg-demand',
+      contentType: 'application/json',
+      body: utf8.encode(
+        jsonEncode({'channelId': channelId, 'routeId': routeId}),
+      ),
+      maxBytes: 1024,
+    );
+    if (response.status != 202) {
+      throw BobTvApiException('epg_demand_status', statusCode: response.status);
+    }
+  }
+
   Future<List<int>> downloadEpgSnapshot(ServerEpgManifest manifest) async {
     final response = await _request(
       'GET',

@@ -55,6 +55,7 @@ import '../../data/services/playlist_epg_sources.dart';
 import '../../data/services/stream_alternatives_service.dart';
 import '../../data/services/category_load_cache.dart';
 import '../../app/server_epg_runtime_host.dart';
+import '../../data/services/server_epg_runtime.dart';
 import '../../data/services/manual_route_cycle.dart';
 import '../../data/services/channel_name_normalizer.dart';
 import '../../data/services/channel_presentation_identity.dart';
@@ -2353,10 +2354,23 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       });
       return;
     }
-    _finishChannelSelection(channel);
+    _finishChannelSelection(channel, guideRoute: requestedUrl);
   }
 
-  void _finishChannelSelection(db.Channel channel) {
+  void _finishChannelSelection(db.Channel channel, {String? guideRoute}) {
+    if (ref.exists(serverEpgRuntimeProvider)) {
+      unawaited(
+        ref.read(serverEpgRuntimeProvider).service
+            .requestGuideForRoute(
+              guideRoute ?? channel.streamUrl,
+              epgChannelId: _getEpgId(channel),
+              programmeAt: DateTime.now().subtract(
+                Duration(hours: _epgTimeshifts[channel.id] ?? 0),
+              ),
+            )
+            .catchError((Object _) {}),
+      );
+    }
     final currentIndex = ChannelListIdentity.indexOf(
       _filteredChannels,
       channel.id,

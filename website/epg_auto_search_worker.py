@@ -17,6 +17,7 @@ import epg_auto_search as search
 import epg_channel_research as queue
 import epg_evidence_review as review
 import epg_locked_recovery as recovery
+import epg_playback_demand as playback_demand
 from epg_channel_research_worker import load_targets
 from epg_locked_recovery import research_protected_ids as protected_ids
 from epg_ingest import database, EpgError
@@ -145,9 +146,7 @@ def control(conn, now, error, retry_at=None, manual=False):
 
 
 def target_hash(channel, path):
-    payload = {k: channel.get(k) for k in ('id', 'name', 'epgId', 'countryCode', 'regionCode')}
-    payload.update(categoryPath=path, routeSha256=sorted({hashlib.sha256(r['url'].encode()).hexdigest() for r in channel.get('routes', [])}))
-    return hashlib.sha256(queue.encoded(payload).encode()).hexdigest()
+    return queue.target_hash(channel, path)
 
 
 def sync_known(conn, manifest, channels, paths, now):
@@ -522,6 +521,7 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
             'safeError': pause.get('safeError'), 'admissionRetryAtUtc': pause.get('retryAtUtc'),
             'nextRetryAtUtc': pause.get('retryAtUtc')})
     handled = set()
+    playback_slot_used = False
     for _ in range(max_channels - metadata_requests - result['routeDirectoryEvidence']['attachedChannels']):
         # Reserve enough wall time for a 45s API request and two bounded checks.
         if monotonic() - started > max_seconds - 60:
@@ -540,6 +540,13 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
             task = None
         due_recovery = any(r[0] in recovering and r[0] not in handled for r in conn.execute(
             'SELECT channel_id FROM epg_channel_research_jobs WHERE active=1 AND next_retry<=? AND lease_until<=?', (now, now)))
+        requested = None
+        if followup is None and not due_recovery and not playback_slot_used:
+            requested = playback_demand.select(source_directory, conn, manifest, by_id, paths,
+                                               protected_ids(conn, now), handled, now)
+            if requested is not None:
+                playback_slot_used = True
+                task = None
         if due_recovery and task is not None and task['channel_id'] not in recovering:
             task = None
         if task is not None and task['channel_id'] not in handled:
@@ -591,7 +598,7 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
             if error:
                 break
             continue
-        row = followup if followup is not None else choose(
+        row = followup or requested or choose(
             conn, manifest, channels, paths, protected_ids(conn, now), now, handled,
             regional_rotation=regional_rotation)
         if row is None:
@@ -711,6 +718,8 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
             item = {'channelId': cid, 'name': channel['name'], 'state': 'stale_result_rejected',
                     'safeError': 'auto_search_stale_claim', 'auditRecorded': False}
         result['processedChannels'].append(item)
+        if requested is not None and item.get('searchEvidenceAccepted'):
+            playback_demand.consume(source_directory, requested)
         result.update(state='progressed', nextRetryAtUtc=item.get('nextRetryAtUtc'))
         if global_wait:
             control(conn, int(clock()), error, retry, manual)

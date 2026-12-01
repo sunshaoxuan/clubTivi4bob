@@ -57,6 +57,31 @@ def run(c, channels=None, **kwargs):
 def rows(c):
     return {r['channel_id']: dict(r) for r in c.execute('SELECT * FROM epg_channel_research_jobs')}
 
+def test_playback_request_uses_one_slot_and_preserves_backoff(tmp_path):
+    from contextlib import closing
+    from epg_playback_demand import record
+
+    channels = targets()
+    requested = channels[1]
+    cid = requested['id']
+    with closing(w.database(tmp_path)) as conn:
+        w.migrate(conn)
+        q.enqueue(conn, requested, 'fixture-v1', PATH, NOW)
+        identity = rows(conn)[cid]['identity_hash']
+        with conn:
+            conn.execute('UPDATE epg_channel_research_jobs SET next_retry=? WHERE channel_id=?',
+                         (NOW + 60, cid))
+        record(tmp_path, cid, identity, NOW)
+        record(tmp_path, cid, identity, NOW + 30)
+        before = run(conn, channels, source_directory=tmp_path, max_channels=1)
+        assert [x['channelId'] for x in before['processedChannels']] == [channels[0]['id']]
+        assert rows(conn)[cid]['next_retry'] == NOW + 60
+        after = run(conn, channels, source_directory=tmp_path, clock=lambda: NOW + 60, max_channels=2)
+        assert after['processedChannels'][0]['channelId'] == cid
+        assert not after['newMappings']
+    with closing(sqlite3.connect(tmp_path / 'playback-demand.sqlite3')) as hints:
+        assert hints.execute('SELECT channel_id,requested_at,consumed FROM demand').fetchall() == [(cid, NOW, 1)]
+
 
 def test_server_followup_obeys_retry_and_preserves_normal_rotation(conn):
     channels = targets()

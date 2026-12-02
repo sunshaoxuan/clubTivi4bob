@@ -70,14 +70,24 @@ def snapshot(kind):
         digest = manifest['sha256']
         if not re.fullmatch(r'[a-f0-9]{64}', digest):
             raise ValueError('invalid_local_snapshot_digest')
-        raw = (folder / 'snapshots' / (digest + '.json.gz')).read_bytes()
-        if hashlib.sha256(raw).hexdigest() != digest:
-            raise ValueError('local_snapshot_checksum')
-        with gzip.GzipFile(fileobj=__import__('io').BytesIO(raw)) as file:
-            decoded = file.read(32 * 1024 * 1024 + 1)
-        if len(decoded) > 32 * 1024 * 1024:
-            raise ValueError('local_snapshot_size')
-        return json.loads(decoded)
+        # Serialize loading so concurrent viewers share one checked object.
+        # Cache keys include the root and activated digest, so a new activation
+        # is verified before replacing the last usable in-memory snapshot.
+        cache_key = ('local', str(Path(private_root).resolve()), kind)
+        with _SNAPSHOT_LOCK:
+            cached = _SNAPSHOT_CACHE.get(cache_key)
+            if cached and cached[0] == digest:
+                return cached[1]
+            raw = (folder / 'snapshots' / (digest + '.json.gz')).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise ValueError('local_snapshot_checksum')
+            with gzip.GzipFile(fileobj=__import__('io').BytesIO(raw)) as file:
+                decoded = file.read(32 * 1024 * 1024 + 1)
+            if len(decoded) > 32 * 1024 * 1024:
+                raise ValueError('local_snapshot_size')
+            value = json.loads(decoded)
+            _SNAPSHOT_CACHE[cache_key] = (digest, value)
+            return value
     manifest = json.loads(public_read(NODE + '/api/v1/' + kind + '/manifest'))
     path = manifest['snapshotUrl']
     if not path.startswith('/api/v1/' + kind + '/snapshots/'):

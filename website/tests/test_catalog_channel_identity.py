@@ -129,3 +129,34 @@ def test_real_publication_coalesces_automatic_genres_and_keeps_id_after_move(tmp
     second = snapshot(tmp_path)
     assert second['channels'][0]['id'] == first['channels'][0]['id']
     assert len(second['channels'][0]['routes']) == 2
+
+
+def test_publish_retains_category_aliases_and_validates_production_origins(tmp_path):
+    import json
+    from publish_channel_catalog import publish
+
+    rows = [{'name': 'Astro AOD', 'group': '国际 / 马来西亚 / ' + genre,
+             'url': 'https://media.example.org/' + suffix,
+             'source': 'test-public', 'blocked': False, 'playableAt': None}
+            for genre, suffix in [('剧集', 'aod'), ('电影', 'aod2')]]
+    ingest(rows, 'a' * 64, tmp_path)
+    with database(tmp_path) as connection:
+        connection.execute('UPDATE routes SET manual_category=1')
+    process(tmp_path, verifier=lambda _: True)
+    payload = snapshot(tmp_path)
+    registry = Path(__file__).parents[2] / 'production/catalog/public_sources.json'
+    entry = json.loads(registry.read_text())['sources'][0]
+    source = entry['id']
+    route = payload['channels'][0]['routes'][0]
+    origin = {'sourceId': source, 'access': {
+        'geoStatus': 'unknown', 'allowedCountries': None, 'network': 'public',
+        'availability': 'unknown', 'evidenceUrl': entry['repositoryUrl'],
+    }}
+    route['origins'] = [origin]
+    publish(payload, tmp_path)
+    published = snapshot(tmp_path)['channels'][0]
+    assert len(published['categoryIds']) == 2
+    assert published['routes'][0]['origins'] == [origin]
+    origin['access']['network'] = 'operator-multicast'
+    with pytest.raises(ValueError, match='Multicast is discovery-only'):
+        publish(payload, tmp_path)

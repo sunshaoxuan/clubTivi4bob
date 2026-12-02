@@ -28,3 +28,19 @@ def test_online_backup_is_readable_and_preserves_exact_catalog(tmp_path):
     (catalog/'snapshots'/(digest+'.json.gz')).write_bytes(b'corrupted')
     with pytest.raises(ValueError): backup(tmp_path)
     assert directory.exists() and not list((tmp_path/'backups').glob('.pending-*'))
+
+
+def test_zero_retention_verifies_database_and_removes_recognized_history(tmp_path):
+    with sqlite3.connect(tmp_path/'server_tasks.sqlite3') as conn:
+        conn.execute('CREATE TABLE tasks(id INTEGER)')
+    prior = Path(backup(tmp_path)['backup'])
+    abandoned = prior.parent / '.pending-abcdefgh'
+    abandoned.mkdir()
+    unknown = prior.parent / 'operator-file'
+    unknown.write_text('keep')
+    result = backup(tmp_path, retain=0)
+    assert result['backup'] is None
+    assert result['databases'] == ['server_tasks.sqlite3']
+    assert not prior.exists()
+    assert not abandoned.exists()
+    assert unknown.exists()

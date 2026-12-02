@@ -1,14 +1,14 @@
 """Retrieve existing subtitle files. Never invoke translation/generation actions."""
 import hashlib
-from subtitle_io import pool as download_pool
+from subtitle_io import download_map
+from resource_limits import write_workspace_text, DiscoveryDeferred, write_workspace
 from subtitle_edition import chinese_script, pair_reference, transcript_fingerprint
 import html
-from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
 from urllib.parse import urlencode, urljoin, urlsplit, quote
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 LANGUAGES = ('en', 'zh-CN', 'zh-TW', 'ja', 'fr', 'es', 'ko')
 ORIGIN = 'https://www.subtitlecat.com'
@@ -16,13 +16,29 @@ SUBTITLECAT = 'Subtitle Cat'
 PROVIDER_AUDIT = 'provider-search-audit.json'
 
 
+class SubtitleRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not provider_url(newurl):
+            raise ValueError('unreviewed_subtitle_redirect')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def provider_url(url):
+    try:
+        parts = urlsplit(url)
+        return (parts.scheme == 'https' and parts.hostname == 'www.subtitlecat.com'
+                and parts.username is None and parts.port in (None, 443))
+    except ValueError:
+        return False
+
+
 def read(url):
-    parts = urlsplit(url)
-    if parts.scheme != 'https' or parts.hostname != 'www.subtitlecat.com' or parts.username:
+    if not provider_url(url):
         raise ValueError('unreviewed_subtitle_host')
     url = quote(url, safe=':/?&=%[]')
-    with urlopen(Request(url, headers={'User-Agent': 'Mozilla/5.0 BobTV-Subtitle/1.0'}), timeout=15) as response:
-        if urlsplit(response.geturl()).hostname != 'www.subtitlecat.com':
+    with build_opener(SubtitleRedirect()).open(
+            Request(url, headers={'User-Agent': 'BobTV-Subtitle/1.0'}), timeout=15) as response:
+        if not provider_url(response.geturl()):
             raise ValueError('unreviewed_subtitle_redirect')
         raw = response.read(2 * 1024 * 1024 + 1)
     if len(raw) > 2 * 1024 * 1024:
@@ -30,22 +46,9 @@ def read(url):
     return raw
 
 
-class Links(HTMLParser):
-    def __init__(self):
-        super().__init__(); self.links = []; self.active = None
-
-    def handle_starttag(self, tag, attrs):
-        if tag == 'a':
-            attributes = dict(attrs)
-            self.active = dict(url=attributes.get('href', ''), id=attributes.get('id', ''), text='')
-
-    def handle_data(self, data):
-        if self.active is not None:
-            self.active['text'] += data
-
-    def handle_endtag(self, tag):
-        if tag == 'a' and self.active is not None:
-            self.links.append(self.active); self.active = None
+def page_links(node):
+    return [dict(url=link.attrib.get('href', ''), id=link.attrib.get('id', ''),
+                 text=link.get_all_text()) for link in node.css('a')]
 
 
 def norm(text):
@@ -95,10 +98,10 @@ def resource_path(root, url, language):
 
 def save_resource(root, url, language, label, raw, provider, **facts):
     cues=parse_srt(raw);digest=hashlib.sha256(raw).hexdigest();root=Path(root)
-    (root/(digest+'.srt')).write_bytes(raw)
+    write_workspace(root/(digest+'.srt'), raw)
     record=dict(provider=provider,url=url,language=language,label=label,
                 sha256=digest,bytes=len(raw),cueCount=len(cues),**facts)
-    resource_path(root,url,language).write_text(json.dumps(record,ensure_ascii=False))
+    write_workspace_text(resource_path(root,url,language), json.dumps(record,ensure_ascii=False))
     return record
 
 
@@ -115,45 +118,47 @@ def load_resource(root, url, language):
 
 def _discover_subtitlecat(title, year, root, *, max_candidates=3, requested_language='en'):
     """Title/year selects candidates only. An acoustic lock is mandatory later."""
+    from scrapling.parser import Selector
+
     root = Path(root); root.mkdir(parents=True, exist_ok=True)
     search = ORIGIN + '/index.php?' + urlencode({'search': f'{title} {year}'})
-    search_html = read(search).decode()
-    parser = Links(); parser.feed(search_html)
+    search_page = Selector(read(search))
     english_originals = set()
     failures = []
-    for row in re.findall(r'<tr[^>]*>(.*?)</tr>', search_html, re.S):
-        row_parser = Links(); row_parser.feed(row)
-        if '(translated from English)' in html.unescape(re.sub(r'<[^>]*>', '', row)):
-            english_originals.update(link['url'] for link in row_parser.links)
+    for row in search_page.css('tr'):
+        if '(translated from English)' in row.get_all_text():
+            english_originals.update(link['url'] for link in page_links(row))
     matched_pages = {}
     offered_pages = set()
-    for link in parser.links:
+    for link in page_links(search_page):
         page = urljoin(ORIGIN, link['url'])
-        if not (urlsplit(page).path.startswith('/subs/') and link['url'].endswith('.html')):
+        if not (provider_url(page) and urlsplit(page).path.startswith('/subs/') and link['url'].endswith('.html')):
             continue
         offered_pages.add(page)
         if matches_movie_title(link['text'], title, year):
             matched_pages.setdefault(page, link)
     pages = []
-    with download_pool() as pool:
-        futures = [(page, candidate, pool.submit(read, page)) for page, candidate in matched_pages.items()]
-        for page, candidate, future in futures:
-            try:
-                detail = future.result().decode()
-                links = Links()
-                links.feed(detail)
-            except (OSError, ValueError, UnicodeError) as error:
-                failures.append(_failure(error, url=page))
-                continue
-            links = dict.fromkeys(
-                (link['id'].removeprefix('download_'), urljoin(ORIGIN, link['url']))
-                for link in links.links if link['id'].startswith('download_')
-                and link['text'].strip() == 'Download' and link['url'].endswith('.srt')
-                and link['id'].removeprefix('download_') in LANGUAGES)
-            offered = {language for language, _ in links}
-            priority = (requested_language not in offered,
-                        not ('en' in offered or candidate['url'] in english_originals), -len(offered))
-            pages.append((priority, page, candidate, detail, links))
+    def read_detail(item):
+        page, candidate = item
+        try:
+            return page, candidate, Selector(read(page)), None
+        except (OSError, ValueError, UnicodeError) as error:
+            return page, candidate, None, error
+
+    for page, candidate, detail, error in download_map(read_detail, matched_pages.items()):
+        if error is not None:
+            failures.append(_failure(error, url=page))
+            continue
+        links = dict.fromkeys(
+            (link['id'].removeprefix('download_'), urljoin(ORIGIN, link['url']))
+            for link in page_links(detail) if link['id'].startswith('download_')
+            and provider_url(urljoin(ORIGIN, link['url']))
+            and link['text'].strip() == 'Download' and link['url'].endswith('.srt')
+            and link['id'].removeprefix('download_') in LANGUAGES)
+        offered = {language for language, _ in links}
+        priority = (requested_language not in offered,
+                    not ('en' in offered or candidate['url'] in english_originals), -len(offered))
+        pages.append((priority, page, candidate, detail, links))
 
     resources = {}
     results = []
@@ -188,10 +193,8 @@ def _discover_subtitlecat(title, year, root, *, max_candidates=3, requested_lang
         if not english and translations and candidate['url'] in english_originals:
             # The existing English text is tied to this page. Rebuild its times
             # only when the translation files with the same cue count agree on the grid.
-            marker = '<h3>Original subtitles</h3>'
-            section = detail.split(marker, 1)[1].split('</div>', 1)[0] if marker in detail else ''
-            original = [html.unescape(re.sub(r'<[^>]+>', '', line)).strip()
-                        for line in re.findall(r'<p dir="auto">(.*?)</p>', section, re.S)]
+            original = [item.get_all_text().strip() for item in detail.xpath(
+                '//h3[normalize-space(.)="Original subtitles"]/following-sibling::p[@dir="auto"]')]
             grids = {tuple((cue['start'], cue['end']) for cue in cues): (lang, cues, facts)
                      for lang, cues, facts in translations if len(cues) == len(original)}
             if len(grids) == 1 and all(0 < len(text) <= 8192 for text in original):
@@ -208,8 +211,8 @@ def _discover_subtitlecat(title, year, root, *, max_candidates=3, requested_lang
                                          cues, facts, translations))
 
     parsed = [value for value in resources.values() if value is not None]
-    (root/'subtitlecat-search-audit.json').write_text(json.dumps(dict(
-        offeredRows=len(offered_pages), matchedEditions=len(matched_pages), detailsRead=len(pages),
+    write_workspace_text((root/'subtitlecat-search-audit.json'), json.dumps(dict(
+        htmlParser="scrapling", offeredRows=len(offered_pages), matchedEditions=len(matched_pages), detailsRead=len(pages),
         selectedRows=len(resources), parsedRows=len(parsed),
         downloadedRows=sum(not result[3] for result in parsed),
         cacheHits=sum(result[3] for result in parsed), unidentifiedLanguageRows=unidentified_language_rows,
@@ -244,7 +247,7 @@ def _provider_outcome(rows, audit, failures):
 
 
 def discover(title, year, root, *, max_candidates=3, requested_language='en', imdb_id=None,
-             aliases=(), reviewer=None):
+             aliases=(), reviewer=None, skip_providers=()):
     """Search every applicable source and retain all proven acoustic editions."""
     from subtitle_stremio import discover as stremio_discover, PROVIDER as STREMIO
     from subtitle_subdl import discover as subdl_discover, PROVIDER as SUBDL
@@ -263,6 +266,9 @@ def discover(title, year, root, *, max_candidates=3, requested_language='en', im
         audit_file = root/filename
         audit_file.unlink(missing_ok=True)
         report = dict(provider=provider, acceptedEditions=0, acceptedVariantCounts={})
+        if provider in skip_providers:
+            reports.append(dict(report, outcome='skipped', reason='provider_retry_floor'))
+            continue
         if needs_imdb and not imdb_verified:
             reports.append(dict(report, outcome='skipped', reason='verified_imdb_required'))
             continue
@@ -277,19 +283,21 @@ def discover(title, year, root, *, max_candidates=3, requested_language='en', im
             counters = {key: audit[key] for key in (
                 'offeredRows', 'selectedRows', 'parsedRows', 'downloadedRows', 'cacheHits',
                 'matchedEditions', 'detailsRead', 'identityRows', 'unidentifiedLanguageRows',
-                'downloadedLanguages', 'allMatchingRowsAttempted', 'reason') if key in audit}
+                'downloadedLanguages', 'allMatchingRowsAttempted', 'htmlParser', 'reason') if key in audit}
             failures = audit.get('failures', [])
             reports.append(dict(report, **counters, acceptedEditions=len(rows),
                 acceptedVariantCounts=variant_counts(rows), outcome=_provider_outcome(rows, audit, failures),
                 failureCount=len(failures)))
             errors.extend(dict(provider=provider, **failure) for failure in failures)
             results.extend(rows)
+        except (DiscoveryDeferred, MemoryError):
+            raise
         except Exception as error:
             failure = _failure(error)
             reports.append(dict(report, **failure, outcome='unavailable', failureCount=1))
             errors.append(dict(provider=provider, **failure))
             last_error = error
-    if not results and reviewer is not None and imdb_verified:
+    if not results and reviewer is not None and imdb_verified and STREMIO not in skip_providers:
         try:
             reviewed = stremio_discover(title, year, root, max_candidates=max_candidates,
                 imdb_id=imdb_id, aliases=aliases, reviewer=reviewer)
@@ -299,10 +307,13 @@ def discover(title, year, root, *, max_candidates=3, requested_language='en', im
                 acceptedEditions=len(reviewed)))
         except (OSError, ValueError, TypeError, KeyError) as error:
             errors.append(dict(provider=STREMIO, **_failure(error)))
-    (root/PROVIDER_AUDIT).write_text(json.dumps(dict(requestedLanguage=requested_language,
+    write_workspace_text((root/PROVIDER_AUDIT), json.dumps(dict(requestedLanguage=requested_language,
         providerOutcomes=reports, acceptedVariantCounts=variant_counts(results)), ensure_ascii=False))
-    (root/'provider-errors.json').write_text(json.dumps(errors))
-    (root/'discovery.json').write_text(json.dumps(results, ensure_ascii=False))
+    print(json.dumps(dict(event='subtitle_search', language=requested_language,
+        providers={item['provider']: item['outcome'] for item in reports},
+        variants=variant_counts(results))), flush=True)
+    write_workspace_text((root/'provider-errors.json'), json.dumps(errors))
+    write_workspace_text((root/'discovery.json'), json.dumps(results, ensure_ascii=False))
     if not results and errors:
         raise last_error or RuntimeError('subtitle_provider_incomplete')
     return results

@@ -3,8 +3,8 @@
 All observations are scoped to one viewer clock. The shared film cache contains
 subtitle resources only. A new asset/epoch always needs fresh acoustic evidence.
 """
+from concurrent.futures import CancelledError, TimeoutError
 import hashlib
-import json
 import math
 import re
 from pathlib import Path
@@ -15,7 +15,8 @@ import threading
 import time
 import uuid
 from live_engine import align, fit_clock_rate, clock_rate_confident, short_cue_clock_evidence, short_cue_clock_cluster
-from subtitle_cache import RETRY_TTL
+from subtitle_cache import CachedCues, RETRY_TTL
+from resource_limits import DISCOVERY, DiscoveryDeferred, clock_event, workspace
 from subtitle_ai import CHINESE, TARGETS
 from subtitle_edition import track_fingerprint, translation_fingerprint, rebase_translation
 from subtitle_catalog import discover, LANGUAGES
@@ -32,6 +33,7 @@ def finite(value, low, high):
 
 
 TRANSLATION_SLOTS = threading.BoundedSemaphore(2)
+DISCOVERY_BACKPRESSURE_SECONDS = 5
 
 
 class TextHub:
@@ -63,8 +65,7 @@ class TextHub:
         self.next_guide=time.monotonic()+25
         if auto_maintain:threading.Thread(target=self.maintain,daemon=True).start()
     def event(self,kind,**facts):
-        with (self.root/'client-clock-events.jsonl').open('a') as f:
-            f.write(json.dumps(dict(event=kind,wall=time.time(),**facts))+'\n')
+        clock_event(self.root, kind, facts)
     def retry_search(self, token, data):
         with self.lock:
             session = self.sessions[token]
@@ -83,7 +84,8 @@ class TextHub:
             if refresh:
                 self.manual_searches.add(language)
             self.requested_languages.add(language)
-            if self.discovery_busy:return
+            if self.discovery_busy or time.monotonic() < getattr(self, 'deferred_until', 0):
+                return
             self.discovery_busy=True
         def work():
             while True:
@@ -107,10 +109,14 @@ class TextHub:
                     lookup = identity(programme) if identity is not None else programme
                     resolver=getattr(self.cache,'resolve_programme',None)
                     if lookup and resolver is not None:lookup=resolver(lookup)
-                    candidates = self.cache.get_or_discover(
-                        lookup, self.root/'discovery'/uuid.uuid4().hex, discover, **options
-                    ) if lookup and lookup.get('searchable', True) else []
-                    variants=SubtitleVariants(candidates)
+                    candidates = []
+                    if lookup and lookup.get('searchable', True):
+                        isolated = getattr(self.cache, 'discover_for_service', None)
+                        if isolated:
+                            candidates = isolated(lookup, **options)
+                        else:
+                            with workspace(self.root / 'discovery-workspaces') as download_root:
+                                candidates = self.cache.get_or_discover(lookup, download_root, discover, **options)
                     with self.lock:
                         if generation==self.discovery_generation:
                             candidates=self.preserve_generated(self.candidates,candidates)
@@ -120,13 +126,29 @@ class TextHub:
                             self.variants=SubtitleVariants(candidates)
                             self.discovery_error=False
                     self.event('subtitle_resources_ready',programmeKey=programme['key'],language=language,candidates=len(candidates),manual=refresh)
+                except DiscoveryDeferred as error:
+                    with self.lock:
+                        self.requested_languages.add(language)
+                        if refresh:
+                            self.manual_searches.add(language)
+                        self.searching_language = None
+                        self.discovery_busy = False
+                        self.last_discovery = time.monotonic()
+                        self.deferred_until = self.last_discovery + DISCOVERY_BACKPRESSURE_SECONDS
+                    self.event('subtitle_discovery_deferred', language=language, reason=str(error))
+                    return
                 except Exception as e:
                     with self.lock:
                         if generation==self.discovery_generation:self.discovery_error=not bool(self.candidates)
                     self.event('subtitle_discovery_error',language=language,errorType=type(e).__name__)
-        thread=threading.Thread(target=work,daemon=True)
-        self.discovery_thread=thread
-        thread.start()
+        try:
+            self.discovery_thread = DISCOVERY.submit(work)
+        except DiscoveryDeferred as error:
+            with self.lock:
+                self.discovery_busy = False
+                self.last_discovery = time.monotonic()
+                self.deferred_until = self.last_discovery + DISCOVERY_BACKPRESSURE_SECONDS
+            self.event('subtitle_discovery_deferred', language=language, reason=str(error))
     def ensure_translation(self, session):
         """Schedule outside playback/HTTP work, once the English clock is proven."""
         cache=getattr(self,'cache',None);ai=getattr(cache,'ai',None)
@@ -238,8 +260,11 @@ class TextHub:
     def close(self):
         self.stop_event.set()
         thread=getattr(self,'discovery_thread',None)
-        if thread and thread is not threading.current_thread():
-            thread.join(timeout=45)
+        if thread and not thread.cancel():
+            try:
+                thread.result(timeout=45)
+            except (CancelledError, TimeoutError):
+                pass
 
     def valid_context(self,source,programme):
         return (self.source_validator(source) if getattr(self,'source_validator',None) else source==self.source or reviewed_pilot_source(source) and reviewed_pilot_source(self.source)) and not self.gap and time.time()<self.programme['stopUtc'] and time.time()-self.last_guide_success<=120 and (programme is None or isinstance(programme,dict) and programme.get('key')==self.programme['key'])
@@ -287,10 +312,7 @@ class TextHub:
     def preferred_track(cls, candidate, preferred):
         if not candidate:
             return None
-        languages = [preferred]
-        if preferred in CHINESE:
-            languages.extend(tag for tag in CHINESE if tag != preferred)
-        return next((tag for tag in (*languages,'en') if tag in candidate['tracks']),None)
+        return next((tag for tag in (preferred, 'en') if tag in candidate['tracks']), None)
 
     def clock_window(self, session, candidate, start, end, rate, intercept):
         tracks = self.caption_tracks(candidate, start, end, rate, intercept)
@@ -576,6 +598,7 @@ class TextHub:
             session.pop('clockJump',None)
             session['acceptedClock']=dict(page=candidate['page'],rate=rate,intercept=intercept)
             warm_rate=bool(candidate is session.get('priorReference') and session.get('priorRateVerified',False) and abs(rate-session.get('priorRate',rate))<1e-8)
+            candidate = self.pin_reference(candidate, session.get('lastMatchedReference'))
             session.update(lastMatchedReference=candidate,reference=candidate,intercept=intercept,rate=rate,rateVerified=clock_rate_confident(points,rate,intercept) or warm_rate,unmatchedWindows=0,exhausted=False)
             prior_model=session.get('sourceModel')
             resuming=bool(warm_rate and prior_model and prior_model['epoch']!=epoch and session.get('acousticResumeEpoch')!=epoch)
@@ -639,7 +662,21 @@ class TextHub:
                            points={}, pendingAnchors={}, unmatchedWindows=0, exhausted=False,
                            windows=[window for window in session['windows'] if window['state'] == 'SUSPENDED'])
 
+    @staticmethod
+    def pin_reference(candidate, previous=None):
+        if '_bodyPins' in candidate:
+            return candidate
+        if (previous and '_bodyPins' in previous and
+                previous['page'] == candidate['page'] and previous['tracks'] == candidate['tracks'] and
+                previous.get('provenance') == candidate.get('provenance')):
+            return previous
+        bodies = [cues for cues in candidate['tracks'].values() if isinstance(cues, CachedCues)]
+        if not bodies:
+            return candidate
+        return {**candidate, '_bodyPins': tuple(cues.shared_pin() for cues in bodies)}
+
     def replace_reference(self, session, candidate):
+        candidate = self.pin_reference(candidate, session.get('lastMatchedReference'))
         for window in session['windows']:
             if window.get('state') != 'LOCKED' or 'subtitleClock' not in window:
                 continue
@@ -707,12 +744,16 @@ class TextHub:
             covered={t['language'] for t in self.caption_tracks(reference,window['start'],window['end'],session['rate'],session['intercept'])} if reference and window and session.get('intercept') is not None else set()
             available=sorted(tag for tag in reference['tracks'] if
                 not reference.get('provenance',{}).get(tag,{}).get('partial') or tag in covered) if reference else []
+            retry_after = max(0, math.ceil(getattr(self, 'deferred_until', 0) - time.monotonic()))
             status = dict(phase=phase, translation=translation, candidateCount=len(self.candidates or []),
                           searchingLanguages=sorted(searching) if valid else [],
                           resourceLanguages=sorted({choice['language'] for choice in choices}),
                           availableLanguages=available,
                           cacheHit=bool(self.candidates and all(candidate.get('cacheHit') for candidate in self.candidates)),
                           variantCandidates=choices, selectedVariantId=pinned, activeVariantId=active)
+            if valid and retry_after:
+                status['discoveryDeferred'] = True
+                status['retryAfterSeconds'] = retry_after
             return dict(audioLanguageV1=True,
                         transportClockVerified=bool(session.get('transportAt') and time.time()-session['transportAt']<=15
                                                     and reference and not session.get('ad')),

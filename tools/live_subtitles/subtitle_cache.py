@@ -1,5 +1,7 @@
 """Persistent, movie/edition/language subtitle resources; never cache live offsets."""
+from collections.abc import Sequence
 import contextlib
+from functools import lru_cache
 import fcntl
 import hashlib
 import json
@@ -7,21 +9,31 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unicodedata
+from weakref import WeakValueDictionary
 from urllib.parse import urlsplit
 
+from resource_limits import DiscoveryDeferred, ensure_discovery_headroom, write_workspace
 from subtitle_edition import (chinese_script, merge_editions, timing_evidence, track_fingerprint,
                               translation_fingerprint, rebase_translation)
 from subtitle_identity import resolve as resolve_identity, release_year
 from subtitle_ai import SubtitleAI, TARGETS, PIPELINE, PROVIDER as AI_PROVIDER
-from subtitle_catalog import (LANGUAGES, PROVIDER_AUDIT, matches_movie_title, parse_srt,
+from subtitle_catalog import (LANGUAGES, PROVIDER_AUDIT, discover as catalog_discover, matches_movie_title, parse_srt,
                               resource_path, title_norm, variant_counts)
+from subtitle_edition import transcript_fingerprint
 
 NEGATIVE_TTL = 900
 RETRY_TTL = 60
-RESOURCE_SCHEMA = 5
+RESOURCE_SCHEMA = 6
+_PROVIDER_PROCESSES = threading.BoundedSemaphore(1)
+MAX_INDEX_BYTES = 4 * 1024 * 1024
+MAX_SCAN_ENTRIES = 32768
+MAX_SCAN_REFERENCES = 262144
 
 
 def verified_release_aliases(programme):
@@ -62,6 +74,14 @@ def movie_aliases(programme):
     return aliases
 
 
+def read_index(path):
+    with path.open('rb') as stream:
+        data = stream.read(MAX_INDEX_BYTES + 1)
+    if len(data) > MAX_INDEX_BYTES:
+        raise ValueError('subtitle_index_size_limit')
+    return json.loads(data)
+
+
 def atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, name = tempfile.mkstemp(dir=path.parent)
@@ -73,11 +93,96 @@ def atomic(path, data):
         if os.path.exists(name): os.unlink(name)
 
 
+def write_index(path, manifest):
+    data = json.dumps(manifest, ensure_ascii=False).encode()
+    if len(data) > MAX_INDEX_BYTES:
+        raise DiscoveryDeferred('subtitle_index_size_limit')
+    atomic(path, data)
+
+
 def srt_bytes(cues):
     def stamp(seconds):
         ms = round(seconds * 1000)
         return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02},{ms%1000:03}'
     return '\n\n'.join(f"{i}\n{stamp(c['start'])} --> {stamp(c['end'])}\n{c['text']}" for i, c in enumerate(cues, 1)).encode()
+
+
+_DECODE_LOCK = threading.Lock()
+_PIN_LOCK = threading.Lock()
+_PINS = WeakValueDictionary()
+
+
+@lru_cache(maxsize=8)
+def decode_body(path, digest, size, revision):
+    with path.open('rb') as stream:
+        raw = stream.read(2 * 1024 * 1024 + 1)
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError('subtitle_blob_checksum')
+    return parse_srt(raw)
+
+
+class BodyPin:
+    def __init__(self, handle):
+        self.handle = handle
+
+    def __del__(self):
+        self.handle.close()
+
+
+class CachedCues(Sequence):
+    """Immutable cue metadata with a bounded, shared decoded body cache."""
+    def __init__(self, path, record):
+        self.path = path
+        self.digest = record['sha256']
+        self.size = record['bytes']
+        self.count = record['cueCount']
+        self.track_digest = record['trackFingerprint']
+        self.transcript_digest = record['transcriptFingerprint']
+
+    def pin(self):
+        lock = self.path.open('rb')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if self.path.stat().st_ino != os.fstat(lock.fileno()).st_ino:
+                raise FileNotFoundError(self.path)
+            return lock
+        except BaseException:
+            lock.close()
+            raise
+
+    def shared_pin(self):
+        with _PIN_LOCK:
+            stat = self.path.stat()
+            key = stat.st_dev, stat.st_ino
+            pin = _PINS.get(key)
+            if pin is None:
+                handle = self.pin()
+                stat = os.fstat(handle.fileno())
+                pin = BodyPin(handle)
+                _PINS[(stat.st_dev, stat.st_ino)] = pin
+            return pin
+
+    def __len__(self):
+        return self.count
+
+    def body(self):
+        stat = self.path.stat()
+        revision = stat.st_ino, stat.st_size, stat.st_ctime_ns
+        with _DECODE_LOCK:
+            return decode_body(self.path, self.digest, self.size, revision)
+
+    def __getitem__(self, key):
+        return self.body()[key]
+
+    def __iter__(self):
+        return iter(self.body())
+
+    def __eq__(self, other):
+        if isinstance(other, CachedCues):
+            return self.track_digest == other.track_digest
+        if isinstance(other, (list, tuple)):
+            return self.body() == list(other)
+        return NotImplemented
 
 
 class SubtitleCache:
@@ -155,14 +260,98 @@ class SubtitleCache:
     @contextlib.contextmanager
     def locked(self, key):
         folder = self.root/key; folder.mkdir(exist_ok=True, mode=0o700)
-        with (folder/'lookup.lock').open('a') as lock:
+        with (folder/'lookup.lock').open('a') as lock, (self.root/'blobs.lock').open('a') as blobs:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            fcntl.flock(blobs, fcntl.LOCK_SH)
             try: yield folder
             finally: fcntl.flock(lock, fcntl.LOCK_UN)
 
-    def load(self, folder):
+    @contextlib.contextmanager
+    def attempt(self, folder, programme, language):
+        # The work lock is owned by this process for the full attempt. If it
+        # dies, the next holder resumes the same SQLite row and increments it.
+        identity = hashlib.sha256(json.dumps([
+            folder.name, programme['subtitleYear'], verified_release_aliases(programme),
+            language, RESOURCE_SCHEMA,
+        ], separators=(',', ':')).encode()).hexdigest()
+        path = self.root / 'discovery-attempts.sqlite3'
+        with contextlib.closing(sqlite3.connect(path, timeout=15)) as db:
+            with db:
+                db.execute("""CREATE TABLE IF NOT EXISTS attempts (
+                    identity TEXT PRIMARY KEY, attempts INTEGER NOT NULL,
+                    started REAL NOT NULL, finished REAL, outcome TEXT NOT NULL)""")
+                db.execute("""INSERT INTO attempts VALUES (?, 1, ?, NULL, 'running')
+                    ON CONFLICT(identity) DO UPDATE SET attempts=attempts+1,
+                    started=excluded.started, finished=NULL, outcome='running'""",
+                    (identity, self.clock()))
+            outcome = 'failed'
+            try:
+                yield
+                outcome = 'completed'
+            except (DiscoveryDeferred, MemoryError):
+                outcome = 'deferred'
+                raise
+            finally:
+                with db:
+                    db.execute('UPDATE attempts SET finished=?, outcome=? WHERE identity=?',
+                               (self.clock(), outcome, identity))
+
+    def collect(self, *, grace=7 * 86400, file_limit=64, byte_limit=32 * 1024 * 1024):
+        """Remove only verified orphan names after observing them unreferenced."""
+        report = dict(files=0, bytes=0, reason='completed')
+        with (self.root/'blobs.lock').open('a') as lease:
+            try:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return dict(report, reason='cache_in_use')
+            references = set()
+            for number, folder in enumerate(self.root.iterdir()):
+                if number >= MAX_SCAN_ENTRIES:
+                    return dict(report, reason='index_scan_limit')
+                path = folder / 'index.json'
+                if not path.is_file():
+                    continue
+                try:
+                    manifest = read_index(path)
+                    references.update(record['sha256'] for record in manifest.get('resources', []))
+                    references.update(record['sha256'] for edition in manifest.get('editions', [])
+                                      for record in edition['tracks'].values())
+                    if len(references) > MAX_SCAN_REFERENCES:
+                        return dict(report, reason='reference_scan_limit')
+                except (OSError, ValueError, TypeError, KeyError):
+                    return dict(report, reason='unreadable_index')
+            with contextlib.closing(sqlite3.connect(self.root/'blob-retention.sqlite3')) as db, db:
+                db.execute('CREATE TABLE IF NOT EXISTS orphans (digest TEXT PRIMARY KEY, since REAL)')
+                db.executemany('DELETE FROM orphans WHERE digest=?', ((digest,) for digest in references))
+                now = self.clock()
+                for number, path in enumerate((self.root/'blobs').iterdir()):
+                    if number >= MAX_SCAN_ENTRIES:
+                        report['reason'] = 'blob_scan_limit'
+                        break
+                    if re.fullmatch(r'[a-f0-9]{64}\.srt', path.name) and path.stem not in references:
+                        db.execute('INSERT OR IGNORE INTO orphans VALUES (?, ?)', (path.stem, now))
+                rows = db.execute('SELECT digest FROM orphans WHERE since<=? ORDER BY since,digest LIMIT ?',
+                                  (now - grace, file_limit)).fetchall()
+                for (digest,) in rows:
+                    path = self.root/'blobs'/(digest+'.srt')
+                    if path.is_file() and not path.is_symlink():
+                        size = path.stat().st_size
+                        if report['bytes'] + size > byte_limit:
+                            return dict(report, reason='byte_limit')
+                        with path.open('rb') as body:
+                            try:
+                                fcntl.flock(body, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                continue
+                            path.unlink()
+                        report['files'] += 1
+                        report['bytes'] += size
+                    db.execute('DELETE FROM orphans WHERE digest=?', (digest,))
+        return report
+
+    def load(self, folder, *, lazy=False):
         try:
-            manifest = json.loads((folder/'index.json').read_text())
+            manifest = read_index(folder/'index.json')
             if manifest['schemaVersion'] != 1: raise ValueError('cache_schema')
         except (OSError, ValueError, KeyError): return [], {}
         candidates = []
@@ -171,19 +360,39 @@ class SubtitleCache:
             for language, record in edition['tracks'].items():
                 if language not in LANGUAGES or not re.fullmatch(r'[0-9a-f]{64}', record['sha256']): continue
                 try:
-                    raw = (self.root/'blobs'/(record['sha256']+'.srt')).read_bytes()
-                    if len(raw) != record['bytes'] or hashlib.sha256(raw).hexdigest() != record['sha256']: continue
-                    tracks[language] = parse_srt(raw)
+                    path = self.root/'blobs'/(record['sha256']+'.srt')
+                    if not 0 < record['bytes'] <= 2 * 1024 * 1024 or path.stat().st_size != record['bytes']:
+                        continue
+                    if lazy and manifest.get('resourceSchemaVersion') == RESOURCE_SCHEMA and all(
+                            key in record for key in ('trackFingerprint', 'transcriptFingerprint', 'cueCount')):
+                        tracks[language] = CachedCues(path, record)
+                    else:
+                        raw = path.read_bytes()
+                        if hashlib.sha256(raw).hexdigest() != record['sha256']:
+                            continue
+                        tracks[language] = parse_srt(raw)
                     provenance[language] = record['provenance']
                 except (OSError, ValueError, UnicodeError): continue
             if 'en' not in tracks: continue
-            tracks = {lang: cues for lang, cues in tracks.items() if timing_evidence(tracks['en'],cues,provenance.get('en'),provenance.get(lang))}
+            tracks = {lang: cues for lang, cues in tracks.items()
+                      if isinstance(cues, CachedCues) and isinstance(tracks['en'], CachedCues)
+                      or timing_evidence(tracks['en'], cues, provenance.get('en'), provenance.get(lang))}
             candidates.append({**edition['metadata'], 'tracks': tracks,
                                'provenance': {lang:provenance[lang] for lang in tracks}, 'cacheHit': True})
         return candidates, manifest.get('searches', {})
 
+    def persist_blob(self, digest, raw):
+        path = self.root / 'blobs' / (digest + '.srt')
+        try:
+            with path.open('rb') as stream:
+                if stream.read(len(raw) + 1) == raw:
+                    return
+        except FileNotFoundError:
+            pass
+        atomic(path, raw)
+
     def resource_records(self, folder):
-        try:return json.loads((folder/'index.json').read_text()).get('resources',[])
+        try:return read_index(folder/'index.json').get('resources',[])
         except (OSError,ValueError):return []
 
     def resource_bytes(self, record, root):
@@ -204,8 +413,9 @@ class SubtitleCache:
             raw=self.resource_bytes(record,self.root/'blobs')
             if raw is None:continue
             destination=Path(download_root);destination.mkdir(parents=True,exist_ok=True)
-            atomic(destination/(record['sha256']+'.srt'),raw)
-            atomic(resource_path(destination,record['url'],record['language']),json.dumps(record,ensure_ascii=False).encode())
+            write_workspace(destination/(record['sha256']+'.srt'), raw, atomic)
+            write_workspace(resource_path(destination,record['url'],record['language']),
+                            json.dumps(record,ensure_ascii=False).encode(), atomic)
 
     def preserve_resources(self, folder, download_root):
         records={(r['url'],r['language']):r for r in self.resource_records(folder)
@@ -219,7 +429,7 @@ class SubtitleCache:
                 'provider', 'url', 'language', 'label', 'sha256', 'bytes', 'cueCount',
                 'archiveSha256', 'imdbId', 'identityLookup') if key in source}
             record['actualLanguage'] = chinese_script(parse_srt(raw), source['language'])
-            atomic(self.root/'blobs'/(record['sha256']+'.srt'),raw)
+            self.persist_blob(record['sha256'], raw)
             records[(record['url'],record['language'])]=record
         return list(records.values())
 
@@ -231,7 +441,37 @@ class SubtitleCache:
         except (OSError, ValueError):
             return []
 
-    def store(self, folder, programme, candidates, download_root, *, searched=False):
+    @staticmethod
+    def provider_state(previous, outcomes, errors, language, now):
+        states = {provider: dict(languages) for provider, languages in previous.items()}
+        for result in outcomes:
+            provider = result.get('provider')
+            outcome = result.get('outcome')
+            if not isinstance(provider, str) or outcome == 'skipped':
+                continue
+            variants = result.get('acceptedVariantCounts', {}).get(language, 0)
+            if outcome in ('partial', 'unavailable'):
+                # Adapter errors below carry the exact affected language.
+                continue
+            ttl = RETRY_TTL if variants else NEGATIVE_TTL
+            states.setdefault(provider, {})[language] = dict(
+                checkedAt=now, retryAt=now + ttl, reason='found' if variants else 'no_matching_resource')
+        for failure in errors:
+            provider = failure.get('provider')
+            affected = failure.get('language') or language
+            if isinstance(provider, str) and affected in LANGUAGES:
+                fact = dict(checkedAt=now, retryAt=now + RETRY_TTL, reason='provider_failure')
+                states.setdefault(provider, {})[affected] = fact
+        return states
+
+    @staticmethod
+    def workspace_errors(download_root):
+        try:
+            return json.loads((Path(download_root)/'provider-errors.json').read_text())
+        except (OSError, ValueError):
+            return []
+
+    def store(self, folder, programme, candidates, download_root, *, searched=False, requested_language='en'):
         editions = []
         admitted = []
         for candidate in candidates:
@@ -253,8 +493,10 @@ class SubtitleCache:
                             raw = downloaded
                 parse_srt(raw)
                 digest = hashlib.sha256(raw).hexdigest()
-                atomic(self.root/'blobs'/(digest+'.srt'), raw)
-                records[language] = dict(sha256=digest, bytes=len(raw), provenance=facts)
+                self.persist_blob(digest, raw)
+                records[language] = dict(sha256=digest, bytes=len(raw), provenance=facts, cueCount=len(cues),
+                                         trackFingerprint=track_fingerprint(cues),
+                                         transcriptFingerprint=transcript_fingerprint(cues))
                 verified_tracks[language] = cues
             metadata = {k:candidate[k] for k in ('page','label','searchUrl','rejectedClockGridLanguages') if k in candidate}
             signature = {language: track_fingerprint(cues) for language, cues in verified_tracks.items()}
@@ -266,9 +508,11 @@ class SubtitleCache:
         for resource in resources:resource['pairedWithEnglish']=resource['sha256'] in paired
         available = variant_counts(admitted)
         outcomes = self.provider_outcomes(download_root)
-        errors_path=Path(download_root)/'provider-errors.json'
-        try:provider_errors=json.loads(errors_path.read_text())
-        except (OSError,ValueError):provider_errors=[]
+        provider_errors = self.workspace_errors(download_root)
+        try:
+            previous = read_index(folder/'index.json').get('providerSearches', {})
+        except (OSError, ValueError):
+            previous = {}
         pending = {resource.get('actualLanguage', resource['language'])
                    for resource in resources if not resource['pairedWithEnglish']}
         if None in pending or 'zh' in pending:
@@ -277,9 +521,13 @@ class SubtitleCache:
                                or row.get('reason') == 'verified_imdb_required'
                                for row in outcomes)
         searches = {}
+        now = self.clock()
+        provider_searches = self.provider_state(
+            previous, outcomes, provider_errors, requested_language, now)
         for language in LANGUAGES:
             variants = available.get(language, 0)
-            if provider_errors:
+            if any(state.get('reason') == 'provider_failure' and state['retryAt'] > now
+                   for states in provider_searches.values() if (state := states.get(language))):
                 outcome = 'temporarily_unavailable'
             elif variants:
                 outcome = 'cached'
@@ -290,12 +538,11 @@ class SubtitleCache:
             else:
                 outcome = 'not_found_this_search'
             searches[language] = dict(checkedAt=self.clock(), outcome=outcome, variantCount=variants)
-        atomic(folder/'index.json', json.dumps(dict(schemaVersion=1,
+        write_index(folder/'index.json', dict(schemaVersion=1,
             lookupAliases=list(verified_release_aliases(programme)),
             resourceSchemaVersion=RESOURCE_SCHEMA if searched else 3, identity=movie_aliases(programme),
             title=programme['title'], year=programme['year'], subtitleYear=programme.get('subtitleYear',programme['year']),
-            editions=editions, resources=resources, searches=searches, providerOutcomes=outcomes),
-            ensure_ascii=False).encode())
+            editions=editions, resources=resources, searches=searches, providerOutcomes=outcomes, providerSearches=provider_searches))
 
     def import_existing(self, programme, folder):
         for root in self.legacy_roots:
@@ -319,14 +566,42 @@ class SubtitleCache:
                 except (OSError, ValueError, KeyError, TypeError): continue
         return False
 
-    def get_or_discover(self, programme, download_root, discover, *, requested_language='en', refresh=False):
+    def discover_for_service(self, programme, **options):
+        if not _PROVIDER_PROCESSES.acquire(blocking=False):
+            raise DiscoveryDeferred('subtitle_provider_process_capacity')
+        try:
+            ensure_discovery_headroom()
+            request = json.dumps(dict(root=str(self.root), legacyRoots=[str(p) for p in self.legacy_roots],
+                                      programme=programme, options=options))
+            try:
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name('discovery_worker.py'))],
+                    input=request, text=True, stderr=subprocess.DEVNULL,
+                    timeout=180, check=False,
+                )
+            except subprocess.TimeoutExpired:
+                raise DiscoveryDeferred('subtitle_provider_process_timeout') from None
+            if result.returncode == 75 or result.returncode < 0:
+                raise DiscoveryDeferred('subtitle_provider_process_budget')
+            if result.returncode:
+                raise RuntimeError('subtitle_provider_process_failed')
+            programme = resolve_identity(programme, self.root)
+            with self.locked(self.identity(programme)) as folder:
+                return self.load(folder, lazy=True)[0]
+        finally:
+            _PROVIDER_PROCESSES.release()
+
+    def get_or_discover_for_playback(self, programme, download_root, discover, **options):
+        return self.get_or_discover(programme, download_root, discover, lazy=True, **options)
+
+    def get_or_discover(self, programme, download_root, discover, *, requested_language='en', refresh=False, lazy=False):
         if requested_language not in LANGUAGES: raise ValueError('unsupported_language')
         programme=resolve_identity(programme,self.root)
         release_aliases = verified_release_aliases(programme)
         with self.locked(self.identity(programme)) as folder:
-            cached, searches = self.load(folder)
+            cached, searches = self.load(folder, lazy=lazy)
             try:
-                manifest=json.loads((folder/'index.json').read_text())
+                manifest=read_index(folder/'index.json')
                 resource_schema=manifest.get('resourceSchemaVersion',0)
                 if programme.get('imdbId') and 'imdb:'+programme['imdbId'] not in manifest.get('identity',[]):resource_schema=0
             except (OSError,ValueError):resource_schema=0;manifest={}
@@ -335,7 +610,7 @@ class SubtitleCache:
                 searches = {key: result for key, result in searches.items()
                             if result.get('outcome') == 'temporarily_unavailable'}
             if not cached and not searches and self.import_existing(programme, folder):
-                cached, searches = self.load(folder)
+                cached, searches = self.load(folder, lazy=lazy)
                 # An observed legacy edition is immediately usable once. The
                 # next request upgrades its old, non-exhaustive search record.
                 if not refresh and any(requested_language in row['tracks'] for row in cached):
@@ -379,28 +654,51 @@ class SubtitleCache:
                     (requested_language in languages and outcome != 'temporarily_unavailable') or fresh_miss):
                 return cached
             if not refresh and not cached and fresh_miss: return []
-            self.hydrate_resources(folder,download_root)
             try:
-                options = dict(requested_language=requested_language,imdb_id=programme.get('imdbId'))
-                if release_aliases: options['aliases'] = release_aliases
-                if self.ai.enabled and programme.get('searchable') and programme.get('identityEvidence'):
-                    options['reviewer'] = self.ai.review
-                found = discover(programme['title'],lookup_year,download_root,**options)
-            except Exception:
-                try: manifest = json.loads((folder/'index.json').read_text())
-                except (OSError, ValueError): manifest = dict(schemaVersion=1, identity=movie_aliases(programme), title=programme['title'], year=programme['year'], editions=[], searches={})
-                manifest['resources']=self.preserve_resources(folder,download_root)
-                for resource in manifest['resources']:resource.setdefault('pairedWithEnglish',False)
-                manifest.setdefault('searches', {})[requested_language] = dict(checkedAt=self.clock(), outcome='temporarily_unavailable')
-                outcomes = self.provider_outcomes(download_root)
-                if outcomes:
-                    manifest['providerOutcomes'] = outcomes
-                atomic(folder/'index.json', json.dumps(manifest, ensure_ascii=False).encode())
-                if cached: return cached
+                with self.attempt(folder, programme, requested_language):
+                    self.hydrate_resources(folder,download_root)
+                    try:
+                        options = dict(requested_language=requested_language,imdb_id=programme.get('imdbId'))
+                        if (discover is catalog_discover and resource_schema == RESOURCE_SCHEMA
+                                and manifest.get('lookupAliases', []) == list(release_aliases)
+                                and manifest.get('subtitleYear') == lookup_year):
+                            now = self.clock()
+                            options['skip_providers'] = {
+                                provider for provider, states in manifest.get('providerSearches', {}).items()
+                                if (state := states.get(requested_language))
+                                and state.get('retryAt', 0) > now
+                                and (not refresh or state.get('reason') == 'provider_failure')
+                            }
+                        if release_aliases: options['aliases'] = release_aliases
+                        if self.ai.enabled and programme.get('searchable') and programme.get('identityEvidence'):
+                            options['reviewer'] = self.ai.review
+                        found = discover(programme['title'],lookup_year,download_root,**options)
+                    except (DiscoveryDeferred, MemoryError):
+                        raise
+                    except Exception:
+                        try: manifest = read_index(folder/'index.json')
+                        except (OSError, ValueError): manifest = dict(schemaVersion=1, identity=movie_aliases(programme), title=programme['title'], year=programme['year'], editions=[], searches={})
+                        manifest['resources']=self.preserve_resources(folder,download_root)
+                        for resource in manifest['resources']:resource.setdefault('pairedWithEnglish',False)
+                        manifest.setdefault('searches', {})[requested_language] = dict(checkedAt=self.clock(), outcome='temporarily_unavailable')
+                        outcomes = self.provider_outcomes(download_root)
+                        if outcomes:
+                            manifest['providerOutcomes'] = outcomes
+                        manifest['providerSearches'] = self.provider_state(
+                            manifest.get('providerSearches', {}), outcomes,
+                            self.workspace_errors(download_root), requested_language, self.clock())
+                        write_index(folder/'index.json', manifest)
+                        raise
+                    # Retain previously valid languages/editions if a later provider
+                    # search temporarily omits them. Different English grids stay separate.
+                    values = sorted(merge_editions([*cached, *found]),
+                        key=lambda c: 0 if c.get('provenance',{}).get('en',{}).get('provider')=='OpenSubtitles via Stremio' else 1)
+                    self.store(folder, programme, values, download_root, searched=True,
+                               requested_language=requested_language)
+                    return self.load(folder, lazy=True)[0] if lazy else values
+            except (DiscoveryDeferred, MemoryError):
                 raise
-            # Retain previously valid languages/editions if a later provider
-            # search temporarily omits them. Different English grids stay separate.
-            values = sorted(merge_editions([*cached, *found]),
-                key=lambda c: 0 if c.get('provenance',{}).get('en',{}).get('provider')=='OpenSubtitles via Stremio' else 1)
-            self.store(folder, programme, values, download_root, searched=True)
-            return values
+            except Exception:
+                if cached:
+                    return cached
+                raise

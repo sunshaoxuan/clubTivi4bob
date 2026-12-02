@@ -39,10 +39,10 @@ def film_search_title(title):
     return film_number(re.sub(r'\s*[（(](?:上|中|下)(?:集|部)?[）)]\s*$', '', title).strip())
 
 
-def film_alias(title, year=None, imdb_id=None):
+def film_alias(title, year=None, imdb_id=None, *, reviewed_only=False):
     """Require a unique film with the exact localized label or alias."""
     title = film_search_title(title)
-    # Reviewed localized titles bridge gaps in Wikidata. A checked-in pointer
+    # Reviewed titles bridge naming differences. A checked-in pointer
     # still needs a fresh matching movie record before seeding subtitle search.
     aliases = json.loads((Path(__file__).with_name('film_identity_aliases.json')).read_text())
     if aliases.get('schemaVersion') != 1 or len(aliases.get('films', [])) > 256:
@@ -54,17 +54,21 @@ def film_alias(title, year=None, imdb_id=None):
             return None
         film = reviewed[0]
         imdb, released = film['imdbId'], film['year']
+        imdb_type = film.get('imdbType', 'movie')
         if (not re.fullmatch(r'tt[0-9]{7,10}', imdb) or type(released) is not int
+                or imdb_type not in ('movie', 'tvMovie')
                 or (year is not None and year != released) or (imdb_id and imdb_id != imdb)):
             return None
         rows = json.loads(public_read('https://v3.sg.media-imdb.com/suggestion/x/'+imdb+'.json')).get('d', [])
-        matching = [r for r in rows if r.get('id') == imdb and r.get('qid') == 'movie'
+        matching = [r for r in rows if r.get('id') == imdb and r.get('qid') == imdb_type
                     and r.get('y') == released and identity_title(r.get('l','')) == identity_title(film['imdbTitle'])]
         if len(matching) != 1:
             return None
         return dict(title=matching[0]['l'], year=released, imdbId=imdb,
                     verifiedTitleAliases=film.get('releaseTitles', []),
                     identityEvidence='reviewed_localized_title_pending_audio_verification')
+    if reviewed_only:
+        return None
     language = 'zh' if re.search(r'[\u3400-\u9fff]', title) else 'en'
     results = wikidata_read(action='wbsearchentities', language=language, search=title, limit=6)
     ids = [r['id'] for r in results.get('search', []) if re.fullmatch(r'Q[0-9]+', r.get('id', ''))][:6]
@@ -222,16 +226,20 @@ class ProgrammeGuide:
                     self.identities[identity_key]=(now,found)
             else:found=cached[1]
             if found:result.update(year=found['y'],imdbId=found['id'],searchable=True,identityEvidence='exact_unique_title_metadata_pending_audio_verification')
-            elif re.search(r'[\u3400-\u9fff]', title) and (not cached or now-cached[0]>3600) and not exact:
+            elif (not cached or now-cached[0]>3600) and not exact:
                 try:
-                    alias=film_alias(title,year if type(year) is int else None,hint)
+                    alias=film_alias(title,year if type(year) is int else None,hint,
+                                    reviewed_only=not re.search(r'[\u3400-\u9fff]', title))
                 except (OSError, ValueError, TypeError, KeyError):
                     alias=None
                 if alias:
-                    with self.lock:self.identities[identity_key]=(now,dict(y=alias['year'],id=alias['imdbId'],l=alias['title']))
-                    result.update(**alias,searchable=True,identityEvidence='localized_film_alias_pending_audio_verification')
+                    with self.lock:self.identities[identity_key]=(now,dict(y=alias['year'],id=alias['imdbId'],l=alias['title'],alias=alias))
+                    result.update(alias)
+                    result['searchable'] = True
             if found and found.get('l') and identity_title(found['l']) != identity_title(title):
                 result.update(title=found['l'],identityEvidence='localized_film_alias_pending_audio_verification')
+            if found and 'alias' in found:
+                result.update(found['alias'])
         return source,result
     def resolve(self,source,context=None):
         c=self.channel(source)

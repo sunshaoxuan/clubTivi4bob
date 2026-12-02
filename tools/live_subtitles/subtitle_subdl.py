@@ -1,5 +1,6 @@
 """IMDb-bound public SubDL discovery; no credentials or translation requests."""
-from subtitle_io import pool as download_pool
+from subtitle_io import download_map
+from resource_limits import write_workspace_text
 import hashlib
 from html.parser import HTMLParser
 import io
@@ -81,7 +82,7 @@ def discover(title,year,root,*,imdb_id,max_candidates=3,aliases=()):
     audit_path = root/'subdl-discovery.json'
 
     def record_identity_failure(reason):
-        audit_path.write_text(json.dumps(dict(identityLookup=lookup, identityRows=len(rows),
+        write_workspace_text(audit_path, json.dumps(dict(identityLookup=lookup, identityRows=len(rows),
             reason=reason, offeredRows=0, selectedRows=0, parsedRows=0, failures=[])))
         return []
 
@@ -121,8 +122,7 @@ def discover(title,year,root,*,imdb_id,max_candidates=3,aliases=()):
         except (OSError,ValueError,UnicodeError,zipfile.BadZipFile) as error:
             failures.append(dict(url=row.get('url'),language=row['language'],errorType=type(error).__name__,httpStatus=getattr(error,'code',None)))
             return None
-    with download_pool() as pool:
-        tracks=[r for r in pool.map(download,selected.values()) if r]
+    tracks=[r for r in download_map(download,selected.values()) if r]
     def facts(row):
         return dict(provider=PROVIDER, url=row['url'], sha256=row['sha256'],
             archiveSha256=row.get('archiveSha256'), cueCount=len(row['cues']),
@@ -135,7 +135,7 @@ def discover(title,year,root,*,imdb_id,max_candidates=3,aliases=()):
     for english in [row for row in tracks if row['language'] == 'en']:
         results.extend(pair_reference(dict(page=english['url'], label=english['label'], searchUrl=lookup),
                                      english['cues'], facts(english), translations))
-    audit_path.write_text(json.dumps(dict(
+    write_workspace_text(audit_path, json.dumps(dict(
         identityLookup=lookup, movie=movie, offeredLanguages=sorted({r['language'] for r in parser.rows}),
         offeredRows=len(parser.rows), selectedRows=len(selected), parsedRows=len(tracks),
         downloadedRows=sum(not row['cached'] for row in tracks),

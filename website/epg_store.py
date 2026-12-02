@@ -22,8 +22,12 @@ from internal_epg_auth import ReadAuthHandler
 from epg_ingest import NoRedirect
 from process_channel_inventory import _HTTPHandler, _HTTPSHandler
 from urllib.request import build_opener, ProxyHandler
+from snapshot_retention import mark_activated
 
 NODES = ('https://bobtv.briconbric.com', 'https://cndrp.com/bobtv')
+# Released clients reject any row more than 48 hours old at import time.
+# Leave time for the immutable snapshot to be downloaded after publication.
+PUBLIC_HISTORY_SECONDS = 47 * 3600
 
 
 def _reviewed_route_scope(channel_id, evidence):
@@ -413,7 +417,7 @@ def build_payload(conn, now=None):
             continue
         rows = conn.execute('''SELECT * FROM epg_programmes WHERE channel_id=? AND source_id=? AND original_id=?
           AND stops>? AND starts<=? ORDER BY starts,stops,title''',
-            (identity, mapping['source_id'], mapping['original_id'], now - 2 * 86400, now + 14 * 86400)).fetchall()
+            (identity, mapping['source_id'], mapping['original_id'], now - PUBLIC_HISTORY_SECONDS, now + 14 * 86400)).fetchall()
         # A grant or contextual review can change before the next ingestion.
         # Retain the last-good rows privately until their provenance is rebuilt
         # under the current approval, and never publish a mixed permission set.
@@ -549,6 +553,7 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch):
         previous = active_manifest(conn)
         if previous is not None and previous['sha256'] == digest:
             return {**previous, 'changed': False}
+        mark_activated(directory, digest)
         snapshot = directory / 'snapshots' / (digest + '.json.gz')
         if not snapshot.exists() or hashlib.sha256(snapshot.read_bytes()).hexdigest() != digest:
             _atomic_write(snapshot, compressed)

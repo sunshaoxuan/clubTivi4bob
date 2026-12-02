@@ -1,5 +1,6 @@
 """IMDb-bound existing OpenSubtitles resources from its public Stremio addon."""
-from subtitle_io import pool as download_pool
+from subtitle_io import download_map
+from resource_limits import write_workspace_text
 import json
 from pathlib import Path
 import re
@@ -86,8 +87,7 @@ def discover(title, year, root, *, imdb_id, max_candidates=3, aliases=(), review
         except (OSError, ValueError, UnicodeError, TypeError, AttributeError, KeyError) as error:
             failures.append(dict(url=row.get('url'),language=row['language'],errorType=type(error).__name__,httpStatus=getattr(error,'code',None)))
             return None
-    with download_pool() as pool:
-        tracks = [row for row in pool.map(download, selected.values()) if row]
+    tracks = [row for row in download_map(download, selected.values()) if row]
     def facts(row):
         return dict(provider=PROVIDER, url=row['url'], sha256=row['sha256'],
             cueCount=len(row['cues']), imdbId=imdb_id, identityLookup=lookup,
@@ -99,12 +99,12 @@ def discover(title, year, root, *, imdb_id, max_candidates=3, aliases=(), review
     for english in [row for row in tracks if row['language'] == 'en']:
         results.extend(pair_reference(dict(page=english['url'], label=english['label'], searchUrl=lookup),
                                      english['cues'], facts(english), translations))
-    (root/'opensubtitles-search-audit.json').write_text(json.dumps(dict(
+    write_workspace_text((root/'opensubtitles-search-audit.json'), json.dumps(dict(
         offeredRows=len(rows), selectedRows=len(selected), parsedRows=len(tracks),
         downloadedRows=sum(not row['cached'] for row in tracks),
         cacheHits=sum(row['cached'] for row in tracks),
         unidentifiedLanguageRows=sum(row['language'] is None for row in tracks),
         downloadedLanguages=sorted({row['language'] for row in tracks if row['language']}),
         allMatchingRowsAttempted=True, failures=failures)))
-    (root/'opensubtitles-discovery.json').write_text(json.dumps(results, ensure_ascii=False))
+    write_workspace_text((root/'opensubtitles-discovery.json'), json.dumps(results, ensure_ascii=False))
     return results

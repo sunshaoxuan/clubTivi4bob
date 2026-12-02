@@ -1,3 +1,5 @@
 faster-whisper==1.2.1
 av==15.1.0
 imageio-ffmpeg==0.6.0
+
+scrapling==0.4.15

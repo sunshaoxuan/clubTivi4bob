@@ -11,11 +11,13 @@ from threading import Lock
 from time import monotonic
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 
 from catalog_inventory import DATA
 from epg_store import active_manifest
 from epg_ingest import EpgError
+
+from snapshot_retention import SnapshotResponse
 
 router = APIRouter(prefix='/api/v1/epg')
 DIRECTORY = Path(DATA) / 'epg' / 'public'
@@ -103,7 +105,29 @@ def snapshot(digest: str):
         raise HTTPException(404)
     try:
         path = checked_snapshot(digest)
+        return SnapshotResponse(path, media_type='application/gzip',
+            headers={'Cache-Control': 'public, max-age=31536000, immutable'})
     except (EpgError, OSError):
         raise HTTPException(404)
-    return FileResponse(path, media_type='application/gzip',
-        headers={'Cache-Control': 'public, max-age=31536000, immutable'})
+
+
+@router.get('/observation')
+def observation(request: Request, rotation: str = None):
+    from internal_epg_auth import authorized
+    if not authorized(request.method, request.url.path, request.headers):
+        raise HTTPException(401, 'epg_read_proof_required')
+    if rotation is not None and not re.fullmatch(r'[a-f0-9]{32}', rotation):
+        raise HTTPException(400, 'invalid_rotation_id')
+    try:
+        from epg_rotation_observation import read, source_execution
+        value = read(DATABASE.parent / 'rotation-observation.sqlite3', rotation)
+    except (ImportError, OSError, sqlite3.Error, ValueError, KeyError):
+        return JSONResponse({'error': 'epg_observation_unavailable'}, status_code=503,
+                            headers={'Cache-Control': 'private, no-store'})
+    try:
+        health = source_execution(DATABASE)
+        if health is not None:
+            value['sourceExecution'] = health
+    except (OSError, sqlite3.Error, ValueError):
+        value['sourceExecutionReadError'] = True
+    return JSONResponse(value, headers={'Cache-Control': 'private, no-store'})

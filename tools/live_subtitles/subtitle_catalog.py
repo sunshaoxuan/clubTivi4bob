@@ -7,8 +7,10 @@ import html
 import json
 from pathlib import Path
 import re
+import ssl
+from threading import Lock
 from urllib.parse import urlencode, urljoin, urlsplit, quote
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 LANGUAGES = ('en', 'zh-CN', 'zh-TW', 'ja', 'fr', 'es', 'ko')
 ORIGIN = 'https://www.subtitlecat.com'
@@ -32,11 +34,25 @@ def provider_url(url):
         return False
 
 
+_TLS_LOCK = Lock()
+_tls_context = None
+
+
+def _verified_tls_context():
+    global _tls_context
+    with _TLS_LOCK:
+        if _tls_context is None:
+            # Publish a fully configured context once. Request state and
+            # redirect policy remain in each request's own opener.
+            _tls_context = ssl.create_default_context()
+        return _tls_context
+
+
 def read(url):
     if not provider_url(url):
         raise ValueError('unreviewed_subtitle_host')
     url = quote(url, safe=':/?&=%[]')
-    with build_opener(SubtitleRedirect()).open(
+    with build_opener(SubtitleRedirect(), HTTPSHandler(context=_verified_tls_context())).open(
             Request(url, headers={'User-Agent': 'BobTV-Subtitle/1.0'}), timeout=15) as response:
         if not provider_url(response.geturl()):
             raise ValueError('unreviewed_subtitle_redirect')

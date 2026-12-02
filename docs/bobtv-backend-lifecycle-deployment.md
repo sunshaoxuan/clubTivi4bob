@@ -4,7 +4,7 @@ GitHub Actions 固定并测试提交 SHA。手动运行时先从 `main` 选择�
 
 ## 生产入口
 
-按 PM 核对后的实际路径安装。示例使用独立部署账户 `bobtv-release`。账户只需写入接收锁和自己的暂存目录，并调用经审批的本地激活程序。接受 SSH 的账户不应有通用 root 或 sudo 权限。
+按 PM 核对后的实际路径安装。示例使用独立部署账户 `bobtv-release`。账户需读取审批清单中的现场源码，写入接收锁和自己的暂存目录，并调用经审批的本地激活程序。接受 SSH 的账户不应有通用 root 或 sudo 权限。
 
 安装接收端为 root 所有的 `/usr/local/libexec/bobtv/receive_resource_lifecycle.py`。将以下 wrapper 安装为 root 所有且仅管理员可写的 `/usr/local/libexec/bobtv/receive-resource-lifecycle`。核实进程实际使用的路径后再填写示例路径。锁文件父目录应由管理员创建并限制访问。
 
@@ -17,6 +17,8 @@ else
   exit 64
 fi
 exec /usr/bin/python3 /usr/local/libexec/bobtv/receive_resource_lifecycle.py "$commit" \
+  --site /opt/bobtv/site \
+  --subtitles /opt/bobtv/live-subtitles/current-client \
   --lock /var/lib/bobtv-release/activation.lock \
   --activator /usr/local/libexec/bobtv/activate-approved-backend
 ```
@@ -48,7 +50,7 @@ exec /usr/bin/sudo -n /usr/local/libexec/bobtv/activate_approved_backend.py "$@"
 bobtv-release ALL=(root) NOPASSWD: /usr/local/libexec/bobtv/activate_approved_backend.py ^[a-f0-9]{40} /tmp/bobtv-release-[A-Za-z0-9_]{8}/backend[.]tar[.]gz$
 ```
 
-使用 Python 3.12.3。将审批计划写入 root 所有、权限 0600 的 `/etc/bobtv/backend-release.json`。以下为结构示例，必须填写本次选定文件的全部现场和目标摘要。将 `jobs` 填成生产实际安装且会加载这些模块的后台定时任务，包含备份和清理。需要核对目录时使用 `systemctl cat` 及 `readlink -f`。逐文件通过 `sha256sum` 计算现场值，并从已审查的固定 SHA 通过 `git show "$sha:$file" | sha256sum` 计算目标值。新文件只有在明确允许不存在时才将 `before` 设为 `[null]`。
+使用 Python 3.12.3。保留生产现有的 Scrapling 和 ipytv 依赖，并核对生产现有的 EPG 目录查询、轮次观测、市场保护及来源注册表模块。归档不重新安装未修改的生产模块。将审批计划写入 root 所有、权限 0600 的 `/etc/bobtv/backend-release.json`。以下为结构示例，必须填写本次选定文件的全部现场和目标摘要。将 `jobs` 填成生产实际安装且会加载这些模块的后台定时任务，包含备份和清理。需要核对目录时使用 `systemctl cat` 及 `readlink -f`。逐文件通过 `sha256sum` 计算现场值，并从已审查的固定 SHA 通过 `git show "$sha:$file" | sha256sum` 计算目标值。新文件只有在明确允许不存在时才将 `before` 设为 `[null]`。
 
 ```json
 {
@@ -64,7 +66,7 @@ bobtv-release ALL=(root) NOPASSWD: /usr/local/libexec/bobtv/activate_approved_ba
 }
 ```
 
-接收端校验归档与提交，随后激活器按主机审批计划复核每份待写文件。首发时将包内 `PRODUCTION-BASELINE.sha256` 与 PM 核验的 `epg_store.py` 和 `programme_guide.py` 对照后写入计划。任何未批准的现场差异都拒绝部署。生产路径中的 `app.py` 等未列入此次部署的文件不在归档清单和写入范围内。
+接收端校验归档与提交，随后激活器按主机审批计划复核每份待写文件。首发时将包内 `PRODUCTION-BASELINE.json` 的全部条目与 PM 核验的现场源码逐项对照。接收端检查每个现存文件的 SHA-256，以及每个 `null` 条目确实不存在，随后激活器复验整个审批计划。任何未批准的现场差异都拒绝部署。生产路径中的 `app.py` 等未列入此次部署的文件不在归档清单和写入范围内。
 
 激活器先停止定时器，再停止其工作进程和服务，复核现场后逐文件原子替换，确认先前活跃的服务可启动，再恢复原活动定时器。失败时在内存中保留的原文件用于逆序恢复，磁盘不保留部署备份。验证包括本次写入的数据和每个被启动服务的 systemd 状态。PM 仍需确认 API、真实节目和字幕行为。
 
@@ -95,7 +97,7 @@ restrict,command="/usr/local/libexec/bobtv/receive-resource-lifecycle" ssh-ed255
 | Secret `BOBTV_DEPLOY_SSH_KEY` | 专用机器身份的私钥 |
 | Secret `BOBTV_DEPLOY_KNOWN_HOSTS` | 已独立核验的主机公钥条目 |
 
-先运行只暂存的 workflow dispatch 并核对提交和 Actions 测试结果。安装后用专用账户验证普通 SSH 命令被拒。PM 确认生产实际文件与 `PRODUCTION-BASELINE.sha256` 一致后，才通过 Environment 审查触发激活。任何现场哈希差异都要求重新核对审批计划。
+先运行只暂存的 workflow dispatch 并核对提交和 Actions 测试结果。安装后用专用账户验证普通 SSH 命令被拒。PM 确认生产实际文件与 `PRODUCTION-BASELINE.json` 一致后，才通过 Environment 审查触发激活。任何现场哈希差异都要求重新核对审批计划。
 
 ## 旧字幕工作目录
 

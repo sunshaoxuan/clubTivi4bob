@@ -576,7 +576,7 @@ class SubtitleCache:
             try:
                 result = subprocess.run(
                     [sys.executable, str(Path(__file__).with_name('discovery_worker.py'))],
-                    input=request, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    input=request, text=True, stderr=subprocess.DEVNULL,
                     timeout=180, check=False,
                 )
             except subprocess.TimeoutExpired:

@@ -150,13 +150,16 @@ with workspace(Path(sys.argv[1]), slots=1) as path:
             download.mkdir()
             with cache.locked(cache.identity(programme)) as folder:
                 cache.store(folder, programme, [candidate()], download, searched=True)
-            result = cache.discover_for_service(programme, requested_language='fr')
+            with patch('subtitle_cache.ensure_discovery_headroom'):
+                result = cache.discover_for_service(programme, requested_language='fr')
             self.assertIsInstance(result[0]['tracks']['fr'], CachedCues)
             self.assertEqual(len(result[0]['tracks']['fr']), 3)
 
     def test_worker_address_space_limit_is_enforced_by_the_os(self):
         test = """from discovery_worker import limit_memory, MEMORY_LIMIT
 limit_memory()
+from scrapling.parser import Selector
+assert Selector(b'<a href="/subs/fixture.html">Fixture</a>').css('a')[0].get_all_text() == 'Fixture'
 try:
     bytearray(MEMORY_LIMIT + 1)
 except MemoryError:

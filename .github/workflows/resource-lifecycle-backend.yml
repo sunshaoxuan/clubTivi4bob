@@ -64,16 +64,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           stage="$RUNNER_TEMP/bobtv-backend"
           mkdir "$stage"
-          mkdir "$stage/baseline"
-          git archive 707632fbad01de86fe1277b8c6ab6035073156e0 -- website/epg_store.py tools/live_subtitles/programme_guide.py |
-            tar -x -C "$stage/baseline"
-          (
-            cd "$stage/baseline"
-            git apply "$GITHUB_WORKSPACE/docs/resource-lifecycle-production-baseline-20261203.patch"
-            sha256sum website/epg_store.py tools/live_subtitles/programme_guide.py > "$stage/PRODUCTION-BASELINE.sha256"
-          )
-          rm -rf -- "$stage/baseline"
-          python3 - "$GITHUB_SHA" > "$stage/runtime-files" <<'PYTHON'
+          python3 - "$GITHUB_SHA" "$stage" > "$stage/runtime-files" <<'PYTHON'
+          import json
+          from pathlib import Path
           import subprocess
           import sys
           sys.path.insert(0, "website/deploy")
@@ -83,7 +76,11 @@ jobs:
               "git", "diff", "--name-only", "--diff-filter=AM",
               "707632fbad01de86fe1277b8c6ab6035073156e0", sys.argv[1],
           ], text=True).splitlines()
-          for name in sorted(approved.intersection(changed)):
+          selected = sorted(approved.intersection(changed))
+          observed = json.loads(Path("docs/resource-lifecycle-production-source-hashes-20261203.json").read_text())
+          Path(sys.argv[2], "PRODUCTION-BASELINE.json").write_text(
+              json.dumps({name: observed[name] for name in selected}, indent=2) + "\n")
+          for name in selected:
               print(name)
           PYTHON
           mapfile -t runtime_files < "$stage/runtime-files"
@@ -93,7 +90,7 @@ jobs:
           (
             cd "$stage"
             printf '%s\n' "$GITHUB_SHA" > source-commit
-            sha256sum backend.tar.gz source-commit PRODUCTION-BASELINE.sha256 > SHA256SUMS
+            sha256sum backend.tar.gz source-commit PRODUCTION-BASELINE.json > SHA256SUMS
             sha256sum --check SHA256SUMS
           )
       - uses: actions/upload-artifact@v4
@@ -143,7 +140,7 @@ jobs:
           umask 077
           printf '%s\n' "$BOBTV_DEPLOY_SSH_KEY" > ssh-key
           printf '%s\n' "$BOBTV_DEPLOY_KNOWN_HOSTS" > known-hosts
-          tar -cf - backend.tar.gz source-commit PRODUCTION-BASELINE.sha256 SHA256SUMS |
+          tar -cf - backend.tar.gz source-commit PRODUCTION-BASELINE.json SHA256SUMS |
             ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
               -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$PWD/known-hosts" \
               -o IdentitiesOnly=yes -i "$PWD/ssh-key" "$BOBTV_DEPLOY_USER@$BOBTV_DEPLOY_HOST" \

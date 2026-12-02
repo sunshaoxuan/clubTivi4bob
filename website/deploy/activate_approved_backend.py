@@ -73,8 +73,10 @@ def read_candidate(archive_path, files):
     replacements = {}
     with tarfile.open(archive_path, 'r:gz') as archive:
         for member in archive:
-            if member.name not in files:
+            if member.isdir():
                 continue
+            if member.name not in files:
+                raise ValueError('unapproved_backend_archive_member')
             if member.name in replacements or not member.isfile() or member.size > MAX_FILE:
                 raise ValueError('unsafe_backend_archive_member')
             with archive.extractfile(member) as stream:
@@ -82,6 +84,19 @@ def read_candidate(archive_path, files):
     if set(replacements) != set(files):
         raise ValueError('approved_file_missing_from_archive')
     return replacements
+
+
+def require_production_dependencies(plan, site):
+    dependencies = {
+        'website/epg_auto_search_worker.py': ('epg_official_directory.py', 'epg_rotation_observation.py'),
+        'website/epg_catalog.py': ('epg_rotation_observation.py',),
+        'website/publish_channel_catalog.py': ('market_review_hold.py', 'public_source_catalog.py', 'public_sources.json'),
+    }
+    for name, required in dependencies.items():
+        if name in plan:
+            for dependency in required:
+                if not (site / dependency).is_file():
+                    raise ValueError('missing_production_dependency: ' + dependency)
 
 
 def prepare(archive, plan, roots):
@@ -214,6 +229,7 @@ def main():
     def terminate(_signal, _frame):
         raise SystemExit('backend_activation_interrupted')
 
+    require_production_dependencies(plan, roots['website'])
     signal.signal(signal.SIGTERM, terminate)
     with Path('/var/lib/bobtv-backend/backend-activation.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

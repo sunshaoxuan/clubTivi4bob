@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -11,8 +12,9 @@ import sys
 import tarfile
 import tempfile
 
-ENVELOPE = {'backend.tar.gz', 'source-commit', 'PRODUCTION-BASELINE.sha256', 'SHA256SUMS'}
-BASELINE_PATHS = ('website/epg_store.py', 'tools/live_subtitles/programme_guide.py')
+from activate_approved_backend import DIGEST, MAX_FILES, read_candidate, target_for
+
+ENVELOPE = {'backend.tar.gz', 'source-commit', 'PRODUCTION-BASELINE.json', 'SHA256SUMS'}
 MAX_ENVELOPE_BYTES = 128 * 1024 * 1024
 
 
@@ -48,7 +50,7 @@ def unpack_envelope(source, directory):
         raise ValueError('incomplete_release_envelope')
 
 
-def receive(source, commit, live_files, lock_path, activator, *, scratch=None):
+def receive(source, commit, roots, lock_path, activator, *, scratch=None):
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('invalid_release_commit')
     with lock_path.open('a') as lease, tempfile.TemporaryDirectory(prefix='bobtv-release-', dir=scratch) as work:
@@ -60,26 +62,31 @@ def receive(source, commit, live_files, lock_path, activator, *, scratch=None):
                 raise ValueError('release_checksum_mismatch')
         if (stage / 'source-commit').read_text(encoding='ascii').strip() != commit:
             raise ValueError('release_commit_mismatch')
-        for name, digest in checksums(stage / 'PRODUCTION-BASELINE.sha256', BASELINE_PATHS).items():
-            if live_files is not None and sha256(live_files[name]) != digest:
-                raise ValueError('production_baseline_mismatch_' + Path(name).stem)
+        baseline = json.loads((stage / 'PRODUCTION-BASELINE.json').read_text(encoding='ascii'))
+        if not isinstance(baseline, dict) or not 0 < len(baseline) <= MAX_FILES:
+            raise ValueError('invalid_production_baseline')
+        for name, expected in baseline.items():
+            if expected is not None and (not isinstance(expected, str) or not DIGEST.fullmatch(expected)):
+                raise ValueError('invalid_production_baseline_hash')
+            path = target_for(name, roots)
+            actual = sha256(path) if path.is_file() else None
+            if actual != expected or (expected is None and path.exists()):
+                raise ValueError('production_baseline_mismatch: ' + name)
+        read_candidate(stage / 'backend.tar.gz', baseline)
         subprocess.run([os.fspath(activator), commit, os.fspath(stage / 'backend.tar.gz')], check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('commit')
-    parser.add_argument('--epg-store', type=Path)
-    parser.add_argument('--programme-guide', type=Path)
+    parser.add_argument('--site', required=True, type=Path)
+    parser.add_argument('--subtitles', required=True, type=Path)
     parser.add_argument('--lock', required=True, type=Path)
     parser.add_argument('--activator', required=True, type=Path)
     args = parser.parse_args()
-    if bool(args.epg_store) != bool(args.programme_guide):
-        parser.error('provide both baseline paths or use the activator’s approved file plan')
-    live_files = dict(zip(BASELINE_PATHS, (args.epg_store, args.programme_guide))) if args.epg_store else None
+    roots = {'website': args.site, 'tools/live_subtitles': args.subtitles}
     try:
-        receive(sys.stdin.buffer, args.commit, live_files,
-                args.lock, args.activator.resolve(strict=True))
+        receive(sys.stdin.buffer, args.commit, roots, args.lock, args.activator.resolve(strict=True))
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f'BobTV release rejected: {error if isinstance(error, ValueError) else type(error).__name__}',
               file=sys.stderr)

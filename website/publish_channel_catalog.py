@@ -14,6 +14,7 @@ import re
 import sys
 import tempfile
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 
 from channel_catalog import DATA, DIRECTORY
@@ -100,10 +101,12 @@ def validate(payload):
             validate_public_url(channel["logoUrl"])
         channel_ids.add(channel_id)
         for route in channel["routes"]:
-            if not isinstance(route, dict) or set(route) - {'revision', 'transferred'} != {"id", "url", "source", "lastPlayableAt", "healthScore"}:
+            if not isinstance(route, dict) or set(route) - {'revision', 'origins', 'transferred'} != {"id", "url", "source", "lastPlayableAt", "healthScore"}:
                 raise ValueError("Invalid route")
             if 'transferred' in route and type(route['transferred']) is not bool:
                 raise ValueError('Invalid route ownership')
+            if 'origins' in route:
+                validate_route_origins(route['origins'])
             if 'revision' in route and (type(route['revision']) is not int or route['revision'] < 0):
                 raise ValueError('Invalid route revision')
             route_id = route["id"]
@@ -123,6 +126,62 @@ def validate(payload):
             if len(route_ids) > MAX_ROUTES:
                 raise ValueError("Too many routes")
     return len(channel_ids), len(route_ids)
+
+
+@lru_cache(maxsize=1)
+def origin_policy():
+    try:
+        from public_source_catalog import SOURCES, validate_access
+    except ModuleNotFoundError as error:
+        if error.name != 'public_source_catalog':
+            raise
+        registry = Path(__file__).parents[1] / 'production/catalog/public_sources.json'
+        SOURCES = {source['id']: source for source in json.loads(registry.read_text())['sources']}
+
+        def validate_access(access):
+            if (not isinstance(access, dict)
+                    or set(access) != {'geoStatus', 'allowedCountries', 'network', 'availability', 'evidenceUrl'}
+                    or access['geoStatus'] not in ('unknown', 'restricted') or access['allowedCountries'] is not None
+                    or access['network'] not in ('public', 'ipv6', 'operator-multicast')
+                    or access['availability'] not in ('unknown', 'not-24-7')
+                    or access['evidenceUrl'] not in {item['repositoryUrl'] for item in SOURCES.values()}):
+                raise ValueError('Invalid route access metadata')
+
+    return SOURCES, validate_access
+
+
+def validate_route_origins(origins):
+    sources, validate_access = origin_policy()
+    if not isinstance(origins, list) or not 1 <= len(origins) <= len(sources):
+        raise ValueError('Invalid route origins')
+    seen = set()
+    for origin in origins:
+        if (not isinstance(origin, dict) or set(origin) != {'sourceId', 'access'}
+                or not isinstance(origin['sourceId'], str) or origin['sourceId'] not in sources
+                or origin['sourceId'] in seen):
+            raise ValueError('Invalid route origin')
+        validate_access(origin['access'])
+        if origin['access']['network'] == 'operator-multicast':
+            raise ValueError('Multicast is discovery-only')
+        seen.add(origin['sourceId'])
+
+
+def reconcile_category_aliases(payload):
+    """Retain compatible aliases after a reviewed market changes the primary category."""
+    from catalog_channel_identity import _scope
+
+    categories = {item['id']: item for item in payload['categories']}
+    for channel in payload['channels']:
+        if 'categoryIds' not in channel:
+            continue
+        primary = channel['categoryId']
+        scope = _scope(channel, categories)
+        if scope is None:
+            channel.pop('categoryIds')
+        else:
+            aliases = [value for value in channel['categoryIds']
+                       if _scope({**channel, 'categoryId': value}, categories) == scope]
+            channel['categoryIds'] = list(dict.fromkeys([primary, *aliases]))[:16]
 
 
 def _atomic_write(path, data):
@@ -145,7 +204,7 @@ def _atomic_write(path, data):
             os.unlink(temporary)
 
 
-def publish(payload, data_dir=DATA):
+def publish(payload, data_dir=DATA, *, market_review_conn=None):
     channel_count, route_count = validate(payload)
     from country_names import normalize_catalog_countries
     payload = normalize_catalog_countries(payload)
@@ -156,6 +215,16 @@ def publish(payload, data_dir=DATA):
     # the classified-catalog refresher, without rebuilding IDs or categories.
     from catalog_metadata_reviews import apply_reviews
     apply_reviews(payload['channels'])
+    try:
+        from market_review_hold import preserve_public_geography
+    except ModuleNotFoundError as error:
+        if error.name != 'market_review_hold':
+            raise
+        from production.catalog.market_review_hold import preserve_public_geography
+    payload = preserve_public_geography(payload, data_dir, active_conn=market_review_conn)
+    reconcile_category_aliases(payload)
+    payload = normalize_catalog_taxonomy(payload)
+    channel_count, route_count = validate(payload)
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
     compressed = gzip.compress(raw, mtime=0)
     if len(compressed) > MAX_COMPRESSED:
@@ -178,6 +247,12 @@ def publish(payload, data_dir=DATA):
             "sha256": digest,
         }
         _atomic_write(directory / "manifest.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
+        try:
+            from audit_broadcast_markets import write_review_queue
+            write_review_queue(payload, data_dir, manifest, active_conn=market_review_conn)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).warning('broadcast_market_review_queue_failed')
         return manifest
 
 

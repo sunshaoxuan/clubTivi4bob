@@ -14,7 +14,7 @@ PROOF = 'X-BobTV-EPG-Read-Auth'
 
 def scoped(path, method):
     return method in {'GET', 'HEAD'} and bool(re.fullmatch(
-        r'/api/v1/epg/(?:manifest|snapshots/[a-f0-9]{64}\.json\.gz)', path))
+        r'/api/v1/epg/(?:manifest|observation|snapshots/[a-f0-9]{64}\.json\.gz)', path))
 
 
 def key():

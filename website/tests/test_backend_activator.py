@@ -30,8 +30,7 @@ def release(tmp_path):
     subtitles.mkdir()
     (site / 'epg_store.py').write_bytes(b'old = True\n')
     (site / 'app.py').write_bytes(b'production-specific app\n')
-    contents = {SITE_FILE: b'new = True\n', SUBTITLE_FILE: b'worker = True\n',
-                'website/app.py': b'unapproved app\n'}
+    contents = {SITE_FILE: b'new = True\n', SUBTITLE_FILE: b'worker = True\n'}
     archive = bundle(tmp_path / 'bundle.tar.gz', contents)
     plan = {name: {'before': [before], 'after': digest(contents[name])}
             for name, before in ((SITE_FILE, digest(b'old = True\n')), (SUBTITLE_FILE, None))}

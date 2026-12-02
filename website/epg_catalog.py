@@ -109,3 +109,25 @@ def snapshot(digest: str):
             headers={'Cache-Control': 'public, max-age=31536000, immutable'})
     except (EpgError, OSError):
         raise HTTPException(404)
+
+
+@router.get('/observation')
+def observation(request: Request, rotation: str = None):
+    from internal_epg_auth import authorized
+    if not authorized(request.method, request.url.path, request.headers):
+        raise HTTPException(401, 'epg_read_proof_required')
+    if rotation is not None and not re.fullmatch(r'[a-f0-9]{32}', rotation):
+        raise HTTPException(400, 'invalid_rotation_id')
+    try:
+        from epg_rotation_observation import read, source_execution
+        value = read(DATABASE.parent / 'rotation-observation.sqlite3', rotation)
+    except (ImportError, OSError, sqlite3.Error, ValueError, KeyError):
+        return JSONResponse({'error': 'epg_observation_unavailable'}, status_code=503,
+                            headers={'Cache-Control': 'private, no-store'})
+    try:
+        health = source_execution(DATABASE)
+        if health is not None:
+            value['sourceExecution'] = health
+    except (OSError, sqlite3.Error, ValueError):
+        value['sourceExecutionReadError'] = True
+    return JSONResponse(value, headers={'Cache-Control': 'private, no-store'})

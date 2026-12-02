@@ -58,3 +58,34 @@ def test_epg_snapshot_endpoint_only_opens_read_handles(tmp_path, monkeypatch):
         assert response.status_code == 206
         assert response.content == data[:9]
     assert list(tmp_path.iterdir()) == [folder]
+
+
+def test_observation_requires_path_bound_proof(tmp_path, monkeypatch):
+    import sys
+    import time
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import epg_catalog
+    import internal_epg_auth as auth
+
+    secret = b'synthetic observation fixture key'
+    monkeypatch.setattr(auth, 'key', lambda: secret)
+    monkeypatch.setitem(sys.modules, 'epg_rotation_observation', SimpleNamespace(
+        read=lambda path, rotation: {'rotation': rotation},
+        source_execution=lambda path: {'fixture': True},
+    ))
+    app = FastAPI()
+    app.include_router(epg_catalog.router)
+    path = '/api/v1/epg/observation'
+    stamp = str(int(time.time()))
+    proof = lambda scope: {auth.STAMP: stamp, auth.PROOF: auth.digest(secret, 'GET', scope, stamp)}
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers=proof('/api/v1/epg/manifest')).status_code == 401
+        assert client.get(path + '?rotation=wrong', headers=proof(path)).status_code == 400
+        response = client.get(path, headers=proof(path))
+        assert response.status_code == 200
+        assert response.json()['sourceExecution'] == {'fixture': True}
+        assert response.headers['Cache-Control'] == 'private, no-store'

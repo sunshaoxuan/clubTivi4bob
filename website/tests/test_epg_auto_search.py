@@ -976,3 +976,21 @@ def test_actual_body_read_counts_exclude_cached_references(conn):
     assert result['sourceBodiesRead']==1
     assert result['programmeResponsesRead']==0
     assert result['sourceCheckAttempts']==1
+
+
+def test_official_directory_lead_skips_model_admission(conn, monkeypatch):
+    urls = ['https://iptv-org.github.io/iptv/']
+    seen = []
+
+    def add_candidates(request, evidence, accepted, now):
+        seen.extend(accepted)
+        evidence['officialScheduleDirectoryLeads'] = len(accepted)
+
+    monkeypatch.setitem(sys.modules, 'epg_official_directory', types.SimpleNamespace(
+        schedule_urls=lambda request, now: urls, add_candidates=add_candidates))
+    monkeypatch.setattr(w.search, 'candidate_allowed', lambda *args, **kwargs: True)
+    result = run(conn, official_directory=True, max_channels=1,
+                 settings_factory=lambda: pytest.fail('official lookup used model settings'),
+                 reserve=lambda *_: pytest.fail('official lookup reserved model admission'))
+    assert seen == urls
+    assert result['aiRequestsAttempted'] == 0

@@ -73,8 +73,23 @@ jobs:
             sha256sum website/epg_store.py tools/live_subtitles/programme_guide.py > "$stage/PRODUCTION-BASELINE.sha256"
           )
           rm -rf -- "$stage/baseline"
-          git archive --format=tar.gz --output="$stage/backend.tar.gz" "$GITHUB_SHA" \
-            website tools/live_subtitles docs/resource-lifecycle-production-baseline-20261203.patch
+          python3 - "$GITHUB_SHA" > "$stage/runtime-files" <<'PYTHON'
+          import subprocess
+          import sys
+          sys.path.insert(0, "website/deploy")
+          from activate_approved_backend import SITE, SUBTITLES
+          approved = {f"website/{name}" for name in SITE} | {f"tools/live_subtitles/{name}" for name in SUBTITLES}
+          changed = subprocess.check_output([
+              "git", "diff", "--name-only", "--diff-filter=AM",
+              "707632fbad01de86fe1277b8c6ab6035073156e0", sys.argv[1],
+          ], text=True).splitlines()
+          for name in sorted(approved.intersection(changed)):
+              print(name)
+          PYTHON
+          mapfile -t runtime_files < "$stage/runtime-files"
+          test "${#runtime_files[@]}" -gt 0
+          git archive --format=tar.gz --output="$stage/backend.tar.gz" "$GITHUB_SHA" -- "${runtime_files[@]}"
+          rm -- "$stage/runtime-files"
           (
             cd "$stage"
             printf '%s\n' "$GITHUB_SHA" > source-commit

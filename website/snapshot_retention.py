@@ -1,6 +1,7 @@
 """Coordinate immutable snapshot publishers, downloads and historical cleanup."""
 from contextlib import closing, contextmanager
 import fcntl
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -22,13 +23,18 @@ def publication_lock(directory, *, nonblocking=False):
 
 class SnapshotResponse(FileResponse):
     """Hold a shared lease until ASGI has finished sending the file."""
-    def __init__(self, directory, path, **kwargs):
-        lease = (directory / 'snapshot-read.lock').open('a')
+    def __init__(self, path, **kwargs):
+        lease = path.open('rb')
         try:
             fcntl.flock(lease, fcntl.LOCK_SH)
-            if path.is_symlink():
+            held = os.fstat(lease.fileno())
+            current = path.lstat()
+            if path.is_symlink() or (held.st_dev, held.st_ino) != (current.st_dev, current.st_ino):
                 raise FileNotFoundError(path)
-            super().__init__(path, stat_result=path.stat(), **kwargs)
+            # Linux can reopen the leased inode even if a publisher replaces
+            # the name with a repaired copy while the response is in flight.
+            fd_path = Path('/proc/self/fd') / str(lease.fileno())
+            super().__init__(fd_path if fd_path.exists() else path, stat_result=held, **kwargs)
         except BaseException:
             lease.close()
             raise
@@ -64,8 +70,7 @@ def collect(directory, active_digest, *, now=None, limit=64, byte_limit=128 * 10
     if not (directory / 'snapshots').is_dir():
         return report
     try:
-        with publication_lock(directory, nonblocking=True), (directory / 'snapshot-read.lock').open('a') as lease:
-            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with publication_lock(directory, nonblocking=True):
             active = active_digest()
             with closing(sqlite3.connect(directory / 'snapshot-retention.sqlite3')) as db, db:
                 initialize(db)
@@ -82,13 +87,19 @@ def collect(directory, active_digest, *, now=None, limit=64, byte_limit=128 * 10
                 for (digest,) in budget:
                     path = directory / 'snapshots' / (digest + '.json.gz')
                     if path.is_file() and not path.is_symlink():
-                        size = path.stat().st_size
-                        if report['bytes'] + size > byte_limit:
-                            report['reason'] = 'byte_limit'
-                            break
-                        path.unlink()
-                        report['files'] += 1
-                        report['bytes'] += size
+                        with path.open('rb') as lease:
+                            try:
+                                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                report['reason'] = 'publisher_or_reader_active'
+                                continue
+                            size = os.fstat(lease.fileno()).st_size
+                            if report['bytes'] + size > byte_limit:
+                                report['reason'] = 'byte_limit'
+                                break
+                            path.unlink()
+                            report['files'] += 1
+                            report['bytes'] += size
                     db.execute('DELETE FROM inactive WHERE digest=?', (digest,))
     except BlockingIOError:
         report['reason'] = 'publisher_or_reader_active'

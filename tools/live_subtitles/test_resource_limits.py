@@ -178,3 +178,20 @@ raise SystemExit(1)
             with patch('subtitle_cache.MAX_SCAN_ENTRIES', 0):
                 self.assertEqual(cache.collect(grace=0)['reason'], 'index_scan_limit')
             self.assertTrue(orphan.exists())
+
+    def test_discovery_reserves_headroom_under_real_service_limit(self):
+        from resource_limits import ensure_discovery_headroom
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            group = root / 'bobtv.service'
+            group.mkdir()
+            membership = root / 'membership'
+            membership.write_text('0::/bobtv.service\n')
+            (group / 'memory.max').write_text(str(512 << 20))
+            current = group / 'memory.current'
+            current.write_text(str(352 << 20))
+            ensure_discovery_headroom(root, membership)
+            current.write_text(str((352 << 20) + 1))
+            with self.assertRaisesRegex(DiscoveryDeferred, 'subtitle_service_memory_pressure'):
+                ensure_discovery_headroom(root, membership)

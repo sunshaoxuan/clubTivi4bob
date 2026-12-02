@@ -4,7 +4,7 @@ import resource
 import sys
 import threading
 
-MEMORY_LIMIT = 96 * 1024 * 1024
+from resource_limits import PROVIDER_MEMORY_LIMIT as MEMORY_LIMIT
 
 
 def limit_memory():

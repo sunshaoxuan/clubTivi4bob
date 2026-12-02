@@ -18,7 +18,7 @@ import unicodedata
 from weakref import WeakValueDictionary
 from urllib.parse import urlsplit
 
-from resource_limits import DiscoveryDeferred, write_workspace
+from resource_limits import DiscoveryDeferred, ensure_discovery_headroom, write_workspace
 from subtitle_edition import (chinese_script, merge_editions, timing_evidence, track_fingerprint,
                               translation_fingerprint, rebase_translation)
 from subtitle_identity import resolve as resolve_identity, release_year
@@ -30,7 +30,7 @@ from subtitle_edition import transcript_fingerprint
 NEGATIVE_TTL = 900
 RETRY_TTL = 60
 RESOURCE_SCHEMA = 6
-_PROVIDER_PROCESSES = threading.BoundedSemaphore(2)
+_PROVIDER_PROCESSES = threading.BoundedSemaphore(1)
 MAX_INDEX_BYTES = 4 * 1024 * 1024
 MAX_SCAN_ENTRIES = 32768
 MAX_SCAN_REFERENCES = 262144
@@ -570,6 +570,7 @@ class SubtitleCache:
         if not _PROVIDER_PROCESSES.acquire(blocking=False):
             raise DiscoveryDeferred('subtitle_provider_process_capacity')
         try:
+            ensure_discovery_headroom()
             request = json.dumps(dict(root=str(self.root), legacyRoots=[str(p) for p in self.legacy_roots],
                                       programme=programme, options=options))
             try:

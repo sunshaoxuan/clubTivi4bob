@@ -105,7 +105,7 @@ def snapshot(digest: str):
         raise HTTPException(404)
     try:
         path = checked_snapshot(digest)
-        return SnapshotResponse(DIRECTORY, path, media_type='application/gzip',
+        return SnapshotResponse(path, media_type='application/gzip',
             headers={'Cache-Control': 'public, max-age=31536000, immutable'})
     except (EpgError, OSError):
         raise HTTPException(404)

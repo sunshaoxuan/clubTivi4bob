@@ -40,7 +40,7 @@ def snapshot(digest: str):
         raise HTTPException(404)
     path = DATA / DIRECTORY / "snapshots" / f"{digest}.json.gz"
     try:
-        return SnapshotResponse(path.parent.parent, path, media_type="application/gzip",
+        return SnapshotResponse(path, media_type="application/gzip",
             headers={"Cache-Control": "public, max-age=31536000, immutable"})
     except OSError:
         raise HTTPException(404)

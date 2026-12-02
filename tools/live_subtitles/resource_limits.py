@@ -7,6 +7,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from pathlib import Path
 
 
 class DiscoveryDeferred(RuntimeError):
@@ -35,6 +36,32 @@ WORKSPACE_BYTES = 64 * 1024 * 1024
 WORKSPACE_FILES = 512
 _workspace_writes = {}
 _workspace_lock = threading.Lock()
+
+
+PROVIDER_MEMORY_LIMIT = 96 * 1024 * 1024
+SERVICE_MEMORY_LIMIT = 512 * 1024 * 1024
+SERVICE_MEMORY_RESERVE = 64 * 1024 * 1024
+
+
+def ensure_discovery_headroom(cgroup_mount=Path('/sys/fs/cgroup'), membership=Path('/proc/self/cgroup')):
+    """Use the current service's accounting, which includes children and page cache."""
+    try:
+        group = next(line[3:] for line in membership.read_text().splitlines() if line.startswith('0::'))
+    except (OSError, StopIteration):
+        if Path('/run/systemd/system').is_dir():
+            raise DiscoveryDeferred('subtitle_memory_accounting_unavailable') from None
+        return
+    directory = cgroup_mount / group.lstrip('/')
+    try:
+        current = int((directory / 'memory.current').read_text())
+        configured = (directory / 'memory.max').read_text().strip()
+    except (OSError, ValueError):
+        if Path('/run/systemd/system').is_dir():
+            raise DiscoveryDeferred('subtitle_memory_accounting_unavailable') from None
+        return
+    ceiling = min(SERVICE_MEMORY_LIMIT, int(configured)) if configured.isdecimal() else SERVICE_MEMORY_LIMIT
+    if current + PROVIDER_MEMORY_LIMIT + SERVICE_MEMORY_RESERVE > ceiling:
+        raise DiscoveryDeferred('subtitle_service_memory_pressure')
 
 
 def write_workspace(path, data, writer=None):

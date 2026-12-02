@@ -61,7 +61,7 @@ def receive(source, commit, live_files, lock_path, activator, *, scratch=None):
         if (stage / 'source-commit').read_text(encoding='ascii').strip() != commit:
             raise ValueError('release_commit_mismatch')
         for name, digest in checksums(stage / 'PRODUCTION-BASELINE.sha256', BASELINE_PATHS).items():
-            if sha256(live_files[name]) != digest:
+            if live_files is not None and sha256(live_files[name]) != digest:
                 raise ValueError('production_baseline_mismatch_' + Path(name).stem)
         subprocess.run([os.fspath(activator), commit, os.fspath(stage / 'backend.tar.gz')], check=True)
 
@@ -69,13 +69,16 @@ def receive(source, commit, live_files, lock_path, activator, *, scratch=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('commit')
-    parser.add_argument('--epg-store', required=True, type=Path)
-    parser.add_argument('--programme-guide', required=True, type=Path)
+    parser.add_argument('--epg-store', type=Path)
+    parser.add_argument('--programme-guide', type=Path)
     parser.add_argument('--lock', required=True, type=Path)
     parser.add_argument('--activator', required=True, type=Path)
     args = parser.parse_args()
+    if bool(args.epg_store) != bool(args.programme_guide):
+        parser.error('provide both baseline paths or use the activator’s approved file plan')
+    live_files = dict(zip(BASELINE_PATHS, (args.epg_store, args.programme_guide))) if args.epg_store else None
     try:
-        receive(sys.stdin.buffer, args.commit, dict(zip(BASELINE_PATHS, (args.epg_store, args.programme_guide))),
+        receive(sys.stdin.buffer, args.commit, live_files,
                 args.lock, args.activator.resolve(strict=True))
     except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
         print(f'BobTV release rejected: {error if isinstance(error, ValueError) else type(error).__name__}',

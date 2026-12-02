@@ -1,4 +1,5 @@
 import json
+import platform
 from pathlib import Path
 import subprocess
 import sys
@@ -138,6 +139,7 @@ with workspace(Path(sys.argv[1]), slots=1) as path:
             self.assertTrue(audit_legacy_workspaces(root, scan_limit=1)['legacyScanLimited'])
             self.assertTrue(prior.is_dir())
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux discovery worker RLIMIT_AS contract')
     def test_isolated_service_worker_reads_existing_cache_without_outbound_access(self):
         from subtitle_cache import CachedCues, SubtitleCache
         from test_subtitle_cache import candidate
@@ -155,6 +157,7 @@ with workspace(Path(sys.argv[1]), slots=1) as path:
             self.assertIsInstance(result[0]['tracks']['fr'], CachedCues)
             self.assertEqual(len(result[0]['tracks']['fr']), 3)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux discovery worker RLIMIT_AS contract')
     def test_worker_address_space_limit_is_enforced_by_the_os(self):
         test = """from discovery_worker import limit_memory, MEMORY_LIMIT
 limit_memory()
@@ -198,3 +201,49 @@ raise SystemExit(1)
             current.write_text(str((352 << 20) + 1))
             with self.assertRaisesRegex(DiscoveryDeferred, 'subtitle_service_memory_pressure'):
                 ensure_discovery_headroom(root, membership)
+
+    @unittest.skipUnless(sys.platform == 'linux' and platform.libc_ver()[0] == 'glibc',
+                         'Linux glibc discovery worker address-space regression')
+    def test_cold_discovery_with_parallel_native_parsing_fits_worker_limit(self):
+        from subtitle_cache import SubtitleCache
+
+        fixture = """import socket, ssl
+from unittest.mock import patch
+from discovery_worker import main
+
+def read(url):
+    if 'index.php?' in url:
+        return ''.join(
+            f'<a href="/subs/{n}.html">Fixture Film 2003 Edition {n}</a>'
+            for n in range(8)
+        ).encode()
+    if url.endswith('.html'):
+        ssl.create_default_context()
+        return b'<a id="download_en" href="/fixture.srt">Download</a>' + b'<p>fixture listing</p>' * 3500
+    if url.endswith('/fixture.srt'):
+        return (b'1\\n00:00:01,000 --> 00:00:02,000\\nOne\\n\\n'
+                b'2\\n00:00:03,000 --> 00:00:04,000\\nTwo\\n\\n'
+                b'3\\n00:00:05,000 --> 00:00:06,000\\nThree\\n')
+    raise AssertionError('unexpected fixture URL')
+
+with patch.object(socket.socket, 'connect', side_effect=AssertionError('offline fixture')), \\
+        patch('subtitle_catalog.read', read), \\
+        patch('subtitle_cache.resolve_identity', side_effect=lambda programme, _: programme):
+    raise SystemExit(main())
+"""
+        real_run = subprocess.run
+
+        def run_fixture(command, **kwargs):
+            self.assertEqual(kwargs['env']['MALLOC_ARENA_MAX'], '1')
+            kwargs['timeout'] = 10
+            return real_run([command[0], '-c', fixture], cwd=Path(__file__).parent, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            cache = SubtitleCache(Path(directory))
+            programme = {'title': 'Fixture Film', 'year': 2003}
+            with patch('subtitle_cache.ensure_discovery_headroom'), \
+                    patch('subtitle_cache.resolve_identity', return_value=programme), \
+                    patch('subtitle_cache.subprocess.run', run_fixture):
+                rows = cache.discover_for_service(programme, requested_language='en')
+            self.assertTrue(rows)
+            self.assertEqual([cue['text'] for cue in rows[0]['tracks']['en']], ['One', 'Two', 'Three'])

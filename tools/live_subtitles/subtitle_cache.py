@@ -574,11 +574,14 @@ class SubtitleCache:
             ensure_discovery_headroom()
             request = json.dumps(dict(root=str(self.root), legacyRoots=[str(p) for p in self.legacy_roots],
                                       programme=programme, options=options))
+            # glibc otherwise reserves separate virtual arenas for download
+            # threads. Share one within the Linux worker's existing RLIMIT_AS.
+            worker_env = {**os.environ, 'MALLOC_ARENA_MAX': '1'} if sys.platform == 'linux' else None
             try:
                 result = subprocess.run(
                     [sys.executable, str(Path(__file__).with_name('discovery_worker.py'))],
                     input=request, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    timeout=180, check=False,
+                    env=worker_env, timeout=180, check=False,
                 )
             except subprocess.TimeoutExpired:
                 raise DiscoveryDeferred('subtitle_provider_process_timeout') from None

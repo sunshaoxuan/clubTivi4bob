@@ -20,3 +20,11 @@
 ## 后续部署前态
 
 同目录 production-source-hashes JSON 已更新为此次验证后的现场前态，供下一次独立发布逐项复核使用。初始 production-full-baseline patch 记录首次部署前的历史差异，不能再当成当前生产摘要。
+
+## 真实发现子进程诊断
+
+PR #21 经 Actions https://github.com/sunshaoxuan/clubTivi4bob/actions/runs/46935060684 实际部署提交 `011c5d8d9cc6003bb45daf8bd7bfe08d49365bca`，21 文件再次匹配。生产自然请求在 UTC 17:57:02 与 17:57:21 分别记录 `subtitle_provider_memory_error`，语言为 en。该标签由子进程捕获 MemoryError 后的固定退出码 76 生成；不能再把它归类为工作区冲突。主服务仍 ready，自动重启数 0，cgroup 用量约 120 MiB。
+
+本机新增诊断 3 项通过。两个 Linux 地址空间限制测试在 macOS 上因 RLIMIT_AS 不支持而失败，Linux 云端 14 项定向和 219 项完整字幕测试通过；本机结果没有算成全部通过。
+
+当前主仓摘要表已更新为诊断版实际现场前态。字幕仍未出字，待云端修复发现负载与地址空间限制不匹配的问题，仍维持 512 MiB 整体服务上限。

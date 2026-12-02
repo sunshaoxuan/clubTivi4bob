@@ -2,6 +2,10 @@
 
 GitHub Actions 固定并测试提交 SHA。手动运行时先从 `main` 选择提交生成交付包，默认只暂存产物。激活需要显式勾选 `activate`，并通过 GitHub Environment `bobtv-production` 的审查。工作流使用 GitHub 托管 runner。
 
+## 注册复核
+
+合并基线 `77b9d19` 的工作流已通过 `actionlint` 1.7.11 静态检查，7 段 shell 脚本通过 `bash -n`。PM 已独立确认 10 项针对性测试通过。本次注释变更用于让合并产生一次明确的工作流文件变更事件。注册和手动触发仍需在 GitHub 上验收，404 的原因尚未确认。
+
 ## 生产入口
 
 按 PM 核对后的实际路径安装。示例使用独立部署账户 `bobtv-release`。账户需读取审批清单中的现场源码，写入接收锁和自己的暂存目录，并调用经审批的本地激活程序。接受 SSH 的账户不应有通用 root 或 sudo 权限。

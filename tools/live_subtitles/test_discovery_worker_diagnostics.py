@@ -30,7 +30,13 @@ class DiscoveryWorkerDiagnosticTests(unittest.TestCase):
     def test_parent_accepts_fixed_statuses_and_rejects_unknown_status(self):
         cases = (
             (75, DiscoveryDeferred, 'subtitle_provider_process_deferred'),
-            (76, DiscoveryDeferred, 'subtitle_provider_memory_error'),
+            (76, DiscoveryDeferred, 'subtitle_provider_memory_error_unknown'),
+            (81, DiscoveryDeferred, 'subtitle_provider_memory_error_imports'),
+            (82, DiscoveryDeferred, 'subtitle_provider_memory_error_tls'),
+            (83, DiscoveryDeferred, 'subtitle_provider_memory_error_download'),
+            (84, DiscoveryDeferred, 'subtitle_provider_memory_error_parse'),
+            (85, DiscoveryDeferred, 'subtitle_provider_memory_error_cache'),
+            (86, DiscoveryDeferred, 'subtitle_provider_memory_error_persist'),
             (77, DiscoveryDeferred, 'subtitle_workspaces_busy'),
             (78, DiscoveryDeferred, 'subtitle_workspace_budget'),
             (79, DiscoveryDeferred, 'subtitle_download_queue_full'),
@@ -70,3 +76,43 @@ os.kill(os.getpid(), signal.SIGTERM)
             with patch('subtitle_cache.ensure_discovery_headroom'), patch('subtitle_cache.subprocess.run', run_fixture):
                 with self.assertRaisesRegex(DiscoveryDeferred, '^subtitle_provider_signal_term$'):
                     cache.discover_for_service({})
+
+    def test_memory_phase_uses_innermost_whitelisted_frame(self):
+        cases = (
+            ('importlib._bootstrap', '_find_and_load', 81),
+            ('ssl', 'create_default_context', 82),
+            ('subtitle_catalog', 'read', 83),
+            ('subtitle_catalog', 'parse_srt', 84),
+            ('subtitle_cache', 'load', 85),
+            ('subtitle_cache', 'persist_blob', 86),
+            ('subtitle_cache', 'unsupported_fixture', 76),
+            ('private_fixture_module', 'persist_blob', 76),
+        )
+        secret = 'https://private.invalid/path?token=fixture-secret'
+        for module, function, expected in cases:
+            with self.subTest(stage=expected):
+                scope = {'__name__': module, 'payload': secret}
+                exec(compile(f'def {function}():\n    raise MemoryError(payload)\n', secret, 'exec'), scope)
+                with patch.object(discovery_worker, 'run_discovery', scope[function]):
+                    self.assertEqual(discovery_worker.main(), expected)
+
+        from subtitle_catalog import read
+        scope = {'__name__': 'ssl', 'payload': secret}
+        exec(compile('def create_default_context():\n    raise MemoryError(payload)\n', secret, 'exec'), scope)
+        with patch('subtitle_catalog._tls_context', None), \
+                patch('subtitle_catalog.ssl.create_default_context', scope['create_default_context']), \
+                patch.object(discovery_worker, 'run_discovery',
+                             lambda: read('https://www.subtitlecat.com/subs/fixture.html')):
+            self.assertEqual(discovery_worker.main(), 82)
+
+    def test_worker_process_does_not_print_sensitive_memory_failure(self):
+        fixture = """import discovery_worker
+namespace = {'__name__': 'subtitle_cache', 'secret': 'https://private.invalid/sub.srt?token=fixture-secret'}
+exec(compile('def persist_blob():\\n    raise MemoryError(secret)\\n', namespace['secret'], 'exec'), namespace)
+discovery_worker.run_discovery = namespace['persist_blob']
+raise SystemExit(discovery_worker.main())
+"""
+        result = subprocess.run([sys.executable, '-c', fixture], cwd=Path(__file__).parent,
+                                capture_output=True, timeout=10, check=False)
+        self.assertEqual(result.returncode, 86)
+        self.assertEqual((result.stdout, result.stderr), (b'', b''))

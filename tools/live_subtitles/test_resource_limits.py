@@ -207,9 +207,12 @@ raise SystemExit(1)
     def test_cold_discovery_with_parallel_native_parsing_fits_worker_limit(self):
         from subtitle_cache import SubtitleCache
 
-        fixture = """import socket, ssl
+        fixture = """import io, socket, ssl, threading
 from unittest.mock import patch
 from discovery_worker import main
+
+barrier = threading.Barrier(8, timeout=5)
+contexts = []
 
 def read(url):
     if 'index.php?' in url:
@@ -218,18 +221,37 @@ def read(url):
             for n in range(8)
         ).encode()
     if url.endswith('.html'):
-        ssl.create_default_context()
-        return b'<a id="download_en" href="/fixture.srt">Download</a>' + b'<p>fixture listing</p>' * 3500
+        barrier.wait()
+        return b'<a id="download_en" href="/fixture.srt">Download</a>' + b'<p>fixture listing</p>' * 11000
     if url.endswith('/fixture.srt'):
         return (b'1\\n00:00:01,000 --> 00:00:02,000\\nOne\\n\\n'
                 b'2\\n00:00:03,000 --> 00:00:04,000\\nTwo\\n\\n'
                 b'3\\n00:00:05,000 --> 00:00:06,000\\nThree\\n')
     raise AssertionError('unexpected fixture URL')
 
+class Response(io.BytesIO):
+    def geturl(self):
+        return self.url
+
+def opener(redirect, https):
+    context = https._context
+    assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
+    contexts.append(context)
+    class FixtureOpener:
+        def open(self, request, timeout):
+            assert request.get_header('Authorization') is None
+            response = Response(read(request.full_url))
+            response.url = request.full_url
+            return response
+    return FixtureOpener()
+
 with patch.object(socket.socket, 'connect', side_effect=AssertionError('offline fixture')), \\
-        patch('subtitle_catalog.read', read), \\
+        patch('subtitle_catalog.build_opener', opener), \\
         patch('subtitle_cache.resolve_identity', side_effect=lambda programme, _: programme):
-    raise SystemExit(main())
+    status = main()
+    if not status:
+        assert len(contexts) == 10 and len({id(context) for context in contexts}) == 1
+    raise SystemExit(status)
 """
         real_run = subprocess.run
 

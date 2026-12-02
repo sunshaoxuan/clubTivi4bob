@@ -28,3 +28,7 @@ PR #21 经 Actions https://github.com/sunshaoxuan/clubTivi4bob/actions/runs/4693
 本机新增诊断 3 项通过。两个 Linux 地址空间限制测试在 macOS 上因 RLIMIT_AS 不支持而失败，Linux 云端 14 项定向和 219 项完整字幕测试通过；本机结果没有算成全部通过。
 
 当前主仓摘要表已更新为诊断版实际现场前态。字幕仍未出字，待云端修复发现负载与地址空间限制不匹配的问题，仍维持 512 MiB 整体服务上限。
+
+## 单 arena 候选的实际边界
+
+PR #22 的单 arena 修复经 Actions https://github.com/sunshaoxuan/clubTivi4bob/actions/runs/46935423900 部署 `1f2aaf90d12a0132f8bb5b0f488e7114c120cb7f`，21 文件匹配。UTC 18:03:56 的自然请求仍记录 subtitle_provider_memory_error（en）。服务仍 ready，用量约 125 MiB。故离线八路样本通过尚未证明真实负载解决，继续完善并发 TLS 上下文持有及解析负载的对照或固定阶段诊断。保留 96 MiB 子进程与 512 MiB 总限额，未宣称字幕出字验收。摘要表已同步本次现场前态。

@@ -125,3 +125,56 @@ with workspace(Path(sys.argv[1]), slots=1) as path:
             del pin
             cache.collect(grace=0)
             self.assertFalse(cues.path.exists())
+
+    def test_legacy_inventory_is_bounded_and_leaves_unleased_data_untouched(self):
+        from resource_limits import audit_legacy_workspaces
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prior = root / 'channel' / 'discovery' / ('a' * 32)
+            prior.mkdir(parents=True)
+            (prior.parent / ('b' * 32)).symlink_to(prior)
+            self.assertEqual(audit_legacy_workspaces(root)['legacyWorkspaces'], 1)
+            self.assertTrue(audit_legacy_workspaces(root, scan_limit=1)['legacyScanLimited'])
+            self.assertTrue(prior.is_dir())
+
+    def test_isolated_service_worker_reads_existing_cache_without_outbound_access(self):
+        from subtitle_cache import CachedCues, SubtitleCache
+        from test_subtitle_cache import candidate
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = SubtitleCache(root / 'cache')
+            programme = {'title': 'Film', 'year': 2003, 'imdbId': 'tt1234567'}
+            download = root / 'download'
+            download.mkdir()
+            with cache.locked(cache.identity(programme)) as folder:
+                cache.store(folder, programme, [candidate()], download, searched=True)
+            result = cache.discover_for_service(programme, requested_language='fr')
+            self.assertIsInstance(result[0]['tracks']['fr'], CachedCues)
+            self.assertEqual(len(result[0]['tracks']['fr']), 3)
+
+    def test_worker_address_space_limit_is_enforced_by_the_os(self):
+        test = """from discovery_worker import limit_memory, MEMORY_LIMIT
+limit_memory()
+try:
+    bytearray(MEMORY_LIMIT + 1)
+except MemoryError:
+    raise SystemExit(0)
+raise SystemExit(1)
+"""
+        result = subprocess.run([sys.executable, '-c', test], cwd=Path(__file__).parent,
+                                timeout=10, check=False)
+        self.assertEqual(result.returncode, 0)
+
+    def test_collector_fails_closed_on_incomplete_index_scan(self):
+        from subtitle_cache import SubtitleCache
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = SubtitleCache(root, clock=lambda: 1000)
+            orphan = root / 'blobs' / ('a' * 64 + '.srt')
+            orphan.write_bytes(b'fixture')
+            with patch('subtitle_cache.MAX_SCAN_ENTRIES', 0):
+                self.assertEqual(cache.collect(grace=0)['reason'], 'index_scan_limit')
+            self.assertTrue(orphan.exists())

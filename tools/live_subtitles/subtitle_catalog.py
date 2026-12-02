@@ -291,7 +291,7 @@ def discover(title, year, root, *, max_candidates=3, requested_language='en', im
                 failureCount=len(failures)))
             errors.extend(dict(provider=provider, **failure) for failure in failures)
             results.extend(rows)
-        except DiscoveryDeferred:
+        except (DiscoveryDeferred, MemoryError):
             raise
         except Exception as error:
             failure = _failure(error)

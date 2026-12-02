@@ -23,7 +23,11 @@ class PrivateSnapshotTests(unittest.TestCase):
             with patch.dict(os.environ, BOBTV_SUBTITLE_SNAPSHOT_ROOT=directory), \
                     patch('service.public_read', side_effect=AssertionError('unexpected network')):
                 self.assertEqual(snapshot('channel-catalog'), data)
-                (root/'snapshots'/(digest+'.json.gz')).write_bytes(b'changed')
+                path = root/'snapshots'/(digest+'.json.gz')
+                original = path.stat()
+                path.write_bytes(bytes([body[0] ^ 1]) + body[1:])
+                os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+                self.assertEqual(path.stat().st_size, original.st_size)
                 with self.assertRaisesRegex(ValueError, 'local_snapshot_checksum'):
                     snapshot('channel-catalog')
 

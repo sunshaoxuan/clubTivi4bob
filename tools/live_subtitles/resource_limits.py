@@ -1,6 +1,7 @@
 """Admission and cleanup shared by subtitle discovery workers."""
 import fcntl
 import json
+import re
 import shutil
 import threading
 import time
@@ -51,6 +52,29 @@ def write_workspace(path, data, writer=None):
 
 def write_workspace_text(path, text):
     write_workspace(path, text.encode('utf-8'))
+
+
+def audit_legacy_workspaces(root, *, scan_limit=4096):
+    """Inventory old layouts. Unleased directories require a drained service for removal."""
+    from itertools import chain
+    report = dict(legacyWorkspaces=0, entriesScanned=0, legacyScanLimited=False)
+    folders = chain((root,), (entry for entry in root.iterdir() if entry.is_dir() and not entry.is_symlink()))
+    for folder in folders:
+        if report['entriesScanned'] >= scan_limit:
+            report['legacyScanLimited'] = True
+            break
+        report['entriesScanned'] += 1
+        discovery = folder / 'discovery'
+        if not discovery.is_dir() or discovery.is_symlink():
+            continue
+        for entry in discovery.iterdir():
+            if report['entriesScanned'] >= scan_limit:
+                report['legacyScanLimited'] = True
+                return report
+            report['entriesScanned'] += 1
+            if re.fullmatch(r'[0-9a-f]{32}', entry.name) and entry.is_dir() and not entry.is_symlink():
+                report['legacyWorkspaces'] += 1
+    return report
 
 
 def collect_workspaces(root, slots=4):

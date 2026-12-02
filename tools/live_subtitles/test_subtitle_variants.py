@@ -43,6 +43,29 @@ class SubtitleVariantsTest(unittest.TestCase):
         self.assertEqual(len({item['id'] for item in options}), 3)
         self.assertEqual(options[0], catalogue.track(variants[0], 'zh-CN'))
 
+    def test_manual_selection_and_language_fallback_for_all_seven_languages(self):
+        from subtitle_catalog import LANGUAGES
+
+        for language in LANGUAGES:
+            with self.subTest(language=language):
+                variants = [self.translation(str(index), page=f'edition-{index}') for index in range(5)]
+                for index, row in enumerate(variants):
+                    row['tracks'][language] = [{**cue, 'text': f'{language} edition {index} cue {cue["index"]}'}
+                                                for cue in row['tracks']['en']]
+                self.state['variantId'] = None
+                self.prepare(*variants)
+                choice = self.choose(variants[-1], language)
+                self.hub.set_language(self.token, language, variant=choice)
+                self.hub.set_language(self.token, 'ja' if language != 'ja' else 'fr')
+                status = self.hub.response(self.token)['subtitleStatus']
+                self.assertEqual(status['selectedVariantId'], choice)
+                offered = [row['id'] for row in status['variantCandidates'] if row['language'] == language]
+                self.assertIn(choice, offered)
+                self.assertEqual(len(offered), 3)
+                self.assertEqual(self.hub.preferred_track(variants[-1], language), language)
+                self.assertEqual(self.hub.preferred_track({'tracks': {'en': [1]}}, language), 'en')
+                self.assertIsNone(self.hub.preferred_track({'tracks': {}}, language))
+
     def test_instant_replacement_preserves_translated_cue_timings(self):
         first, second = self.translation('first'), self.translation('second')
         self.prepare(first, second)

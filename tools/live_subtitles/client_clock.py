@@ -111,11 +111,12 @@ class TextHub:
                     if lookup and resolver is not None:lookup=resolver(lookup)
                     candidates = []
                     if lookup and lookup.get('searchable', True):
-                        work_root = getattr(self.cache, 'root', self.root) / 'discovery-workspaces'
-                        with workspace(work_root) as download_root:
-                            get_resources = getattr(self.cache, 'get_or_discover_for_playback',
-                                                    self.cache.get_or_discover)
-                            candidates = get_resources(lookup, download_root, discover, **options)
+                        isolated = getattr(self.cache, 'discover_for_service', None)
+                        if isolated:
+                            candidates = isolated(lookup, **options)
+                        else:
+                            with workspace(self.root / 'discovery-workspaces') as download_root:
+                                candidates = self.cache.get_or_discover(lookup, download_root, discover, **options)
                     with self.lock:
                         if generation==self.discovery_generation:
                             candidates=self.preserve_generated(self.candidates,candidates)
@@ -311,10 +312,7 @@ class TextHub:
     def preferred_track(cls, candidate, preferred):
         if not candidate:
             return None
-        languages = [preferred]
-        if preferred in CHINESE:
-            languages.extend(tag for tag in CHINESE if tag != preferred)
-        return next((tag for tag in (*languages,'en') if tag in candidate['tracks']),None)
+        return next((tag for tag in (preferred, 'en') if tag in candidate['tracks']), None)
 
     def clock_window(self, session, candidate, start, end, rate, intercept):
         tracks = self.caption_tracks(candidate, start, end, rate, intercept)

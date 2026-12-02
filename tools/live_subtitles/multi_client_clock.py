@@ -1,5 +1,5 @@
 """One independently verified EPG/alignment state per channel, shared file cache."""
-from resource_limits import clock_event, collect_workspaces
+from resource_limits import audit_legacy_workspaces, clock_event, collect_workspaces
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -49,7 +49,8 @@ class MultiTextHub:
                 next_cleanup = time.monotonic() + 300
                 try:
                     workspaces = collect_workspaces(self.cache.root / 'discovery-workspaces')
-                    self.event('subtitle_cache_cleanup', workspaces=workspaces, **self.cache.collect())
+                    self.event('subtitle_cache_cleanup', workspaces=workspaces,
+                               **audit_legacy_workspaces(self.root), **self.cache.collect())
                 except (OSError, ValueError) as error:
                     self.event('subtitle_cache_cleanup_failed', errorType=type(error).__name__)
             for child,future in list(self.pending.items()):

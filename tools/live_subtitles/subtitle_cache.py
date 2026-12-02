@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -28,6 +30,10 @@ from subtitle_edition import transcript_fingerprint
 NEGATIVE_TTL = 900
 RETRY_TTL = 60
 RESOURCE_SCHEMA = 6
+_PROVIDER_PROCESSES = threading.BoundedSemaphore(2)
+MAX_INDEX_BYTES = 4 * 1024 * 1024
+MAX_SCAN_ENTRIES = 32768
+MAX_SCAN_REFERENCES = 262144
 
 
 def verified_release_aliases(programme):
@@ -68,6 +74,14 @@ def movie_aliases(programme):
     return aliases
 
 
+def read_index(path):
+    with path.open('rb') as stream:
+        data = stream.read(MAX_INDEX_BYTES + 1)
+    if len(data) > MAX_INDEX_BYTES:
+        raise ValueError('subtitle_index_size_limit')
+    return json.loads(data)
+
+
 def atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, name = tempfile.mkstemp(dir=path.parent)
@@ -77,6 +91,13 @@ def atomic(path, data):
         os.replace(name, path)
     finally:
         if os.path.exists(name): os.unlink(name)
+
+
+def write_index(path, manifest):
+    data = json.dumps(manifest, ensure_ascii=False).encode()
+    if len(data) > MAX_INDEX_BYTES:
+        raise DiscoveryDeferred('subtitle_index_size_limit')
+    atomic(path, data)
 
 
 def srt_bytes(cues):
@@ -267,7 +288,7 @@ class SubtitleCache:
             try:
                 yield
                 outcome = 'completed'
-            except DiscoveryDeferred:
+            except (DiscoveryDeferred, MemoryError):
                 outcome = 'deferred'
                 raise
             finally:
@@ -284,19 +305,29 @@ class SubtitleCache:
             except BlockingIOError:
                 return dict(report, reason='cache_in_use')
             references = set()
-            for path in self.root.glob('*/index.json'):
+            for number, folder in enumerate(self.root.iterdir()):
+                if number >= MAX_SCAN_ENTRIES:
+                    return dict(report, reason='index_scan_limit')
+                path = folder / 'index.json'
+                if not path.is_file():
+                    continue
                 try:
-                    manifest = json.loads(path.read_text())
+                    manifest = read_index(path)
                     references.update(record['sha256'] for record in manifest.get('resources', []))
                     references.update(record['sha256'] for edition in manifest.get('editions', [])
                                       for record in edition['tracks'].values())
+                    if len(references) > MAX_SCAN_REFERENCES:
+                        return dict(report, reason='reference_scan_limit')
                 except (OSError, ValueError, TypeError, KeyError):
                     return dict(report, reason='unreadable_index')
             with contextlib.closing(sqlite3.connect(self.root/'blob-retention.sqlite3')) as db, db:
                 db.execute('CREATE TABLE IF NOT EXISTS orphans (digest TEXT PRIMARY KEY, since REAL)')
                 db.executemany('DELETE FROM orphans WHERE digest=?', ((digest,) for digest in references))
                 now = self.clock()
-                for path in (self.root/'blobs').iterdir():
+                for number, path in enumerate((self.root/'blobs').iterdir()):
+                    if number >= MAX_SCAN_ENTRIES:
+                        report['reason'] = 'blob_scan_limit'
+                        break
                     if re.fullmatch(r'[a-f0-9]{64}\.srt', path.name) and path.stem not in references:
                         db.execute('INSERT OR IGNORE INTO orphans VALUES (?, ?)', (path.stem, now))
                 rows = db.execute('SELECT digest FROM orphans WHERE since<=? ORDER BY since,digest LIMIT ?',
@@ -320,7 +351,7 @@ class SubtitleCache:
 
     def load(self, folder, *, lazy=False):
         try:
-            manifest = json.loads((folder/'index.json').read_text())
+            manifest = read_index(folder/'index.json')
             if manifest['schemaVersion'] != 1: raise ValueError('cache_schema')
         except (OSError, ValueError, KeyError): return [], {}
         candidates = []
@@ -361,7 +392,7 @@ class SubtitleCache:
         atomic(path, raw)
 
     def resource_records(self, folder):
-        try:return json.loads((folder/'index.json').read_text()).get('resources',[])
+        try:return read_index(folder/'index.json').get('resources',[])
         except (OSError,ValueError):return []
 
     def resource_bytes(self, record, root):
@@ -479,7 +510,7 @@ class SubtitleCache:
         outcomes = self.provider_outcomes(download_root)
         provider_errors = self.workspace_errors(download_root)
         try:
-            previous = json.loads((folder/'index.json').read_text()).get('providerSearches', {})
+            previous = read_index(folder/'index.json').get('providerSearches', {})
         except (OSError, ValueError):
             previous = {}
         pending = {resource.get('actualLanguage', resource['language'])
@@ -507,12 +538,11 @@ class SubtitleCache:
             else:
                 outcome = 'not_found_this_search'
             searches[language] = dict(checkedAt=self.clock(), outcome=outcome, variantCount=variants)
-        atomic(folder/'index.json', json.dumps(dict(schemaVersion=1,
+        write_index(folder/'index.json', dict(schemaVersion=1,
             lookupAliases=list(verified_release_aliases(programme)),
             resourceSchemaVersion=RESOURCE_SCHEMA if searched else 3, identity=movie_aliases(programme),
             title=programme['title'], year=programme['year'], subtitleYear=programme.get('subtitleYear',programme['year']),
-            editions=editions, resources=resources, searches=searches, providerOutcomes=outcomes, providerSearches=provider_searches),
-            ensure_ascii=False).encode())
+            editions=editions, resources=resources, searches=searches, providerOutcomes=outcomes, providerSearches=provider_searches))
 
     def import_existing(self, programme, folder):
         for root in self.legacy_roots:
@@ -536,6 +566,30 @@ class SubtitleCache:
                 except (OSError, ValueError, KeyError, TypeError): continue
         return False
 
+    def discover_for_service(self, programme, **options):
+        if not _PROVIDER_PROCESSES.acquire(blocking=False):
+            raise DiscoveryDeferred('subtitle_provider_process_capacity')
+        try:
+            request = json.dumps(dict(root=str(self.root), legacyRoots=[str(p) for p in self.legacy_roots],
+                                      programme=programme, options=options))
+            try:
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name('discovery_worker.py'))],
+                    input=request, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=180, check=False,
+                )
+            except subprocess.TimeoutExpired:
+                raise DiscoveryDeferred('subtitle_provider_process_timeout') from None
+            if result.returncode == 75 or result.returncode < 0:
+                raise DiscoveryDeferred('subtitle_provider_process_budget')
+            if result.returncode:
+                raise RuntimeError('subtitle_provider_process_failed')
+            programme = resolve_identity(programme, self.root)
+            with self.locked(self.identity(programme)) as folder:
+                return self.load(folder, lazy=True)[0]
+        finally:
+            _PROVIDER_PROCESSES.release()
+
     def get_or_discover_for_playback(self, programme, download_root, discover, **options):
         return self.get_or_discover(programme, download_root, discover, lazy=True, **options)
 
@@ -546,7 +600,7 @@ class SubtitleCache:
         with self.locked(self.identity(programme)) as folder:
             cached, searches = self.load(folder, lazy=lazy)
             try:
-                manifest=json.loads((folder/'index.json').read_text())
+                manifest=read_index(folder/'index.json')
                 resource_schema=manifest.get('resourceSchemaVersion',0)
                 if programme.get('imdbId') and 'imdb:'+programme['imdbId'] not in manifest.get('identity',[]):resource_schema=0
             except (OSError,ValueError):resource_schema=0;manifest={}
@@ -618,10 +672,10 @@ class SubtitleCache:
                         if self.ai.enabled and programme.get('searchable') and programme.get('identityEvidence'):
                             options['reviewer'] = self.ai.review
                         found = discover(programme['title'],lookup_year,download_root,**options)
-                    except DiscoveryDeferred:
+                    except (DiscoveryDeferred, MemoryError):
                         raise
                     except Exception:
-                        try: manifest = json.loads((folder/'index.json').read_text())
+                        try: manifest = read_index(folder/'index.json')
                         except (OSError, ValueError): manifest = dict(schemaVersion=1, identity=movie_aliases(programme), title=programme['title'], year=programme['year'], editions=[], searches={})
                         manifest['resources']=self.preserve_resources(folder,download_root)
                         for resource in manifest['resources']:resource.setdefault('pairedWithEnglish',False)
@@ -632,7 +686,7 @@ class SubtitleCache:
                         manifest['providerSearches'] = self.provider_state(
                             manifest.get('providerSearches', {}), outcomes,
                             self.workspace_errors(download_root), requested_language, self.clock())
-                        atomic(folder/'index.json', json.dumps(manifest, ensure_ascii=False).encode())
+                        write_index(folder/'index.json', manifest)
                         raise
                     # Retain previously valid languages/editions if a later provider
                     # search temporarily omits them. Different English grids stay separate.
@@ -641,7 +695,7 @@ class SubtitleCache:
                     self.store(folder, programme, values, download_root, searched=True,
                                requested_language=requested_language)
                     return self.load(folder, lazy=True)[0] if lazy else values
-            except DiscoveryDeferred:
+            except (DiscoveryDeferred, MemoryError):
                 raise
             except Exception:
                 if cached:

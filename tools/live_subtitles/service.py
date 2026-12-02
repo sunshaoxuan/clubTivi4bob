@@ -76,12 +76,15 @@ def snapshot(kind):
         cache_key = ('local', str(Path(private_root).resolve()), kind)
         with _SNAPSHOT_LOCK:
             path = folder / 'snapshots' / (digest + '.json.gz')
-            stat = path.stat()
-            revision = (digest, stat.st_ino, stat.st_ctime_ns, stat.st_size)
-            cached = _SNAPSHOT_CACHE.get(cache_key)
-            if cached and cached[0] == revision:
-                return cached[1]
-            raw = path.read_bytes()
+            with path.open('rb') as stream:
+                stat = os.fstat(stream.fileno())
+                revision = (digest, stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size)
+                cached = _SNAPSHOT_CACHE.get(cache_key)
+                if cached and cached[0] == revision:
+                    return cached[1]
+                raw = stream.read(32 * 1024 * 1024 + 1)
+                if len(raw) > 32 * 1024 * 1024:
+                    raise ValueError('local_snapshot_size')
             if hashlib.sha256(raw).hexdigest() != digest:
                 raise ValueError('local_snapshot_checksum')
             with gzip.GzipFile(fileobj=__import__('io').BytesIO(raw)) as file:

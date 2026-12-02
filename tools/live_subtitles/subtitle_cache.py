@@ -18,6 +18,7 @@ import unicodedata
 from weakref import WeakValueDictionary
 from urllib.parse import urlsplit
 
+from discovery_worker import check_worker_status
 from resource_limits import DiscoveryDeferred, ensure_discovery_headroom, write_workspace
 from subtitle_edition import (chinese_script, merge_editions, timing_evidence, track_fingerprint,
                               translation_fingerprint, rebase_translation)
@@ -576,15 +577,12 @@ class SubtitleCache:
             try:
                 result = subprocess.run(
                     [sys.executable, str(Path(__file__).with_name('discovery_worker.py'))],
-                    input=request, text=True, stderr=subprocess.DEVNULL,
+                    input=request, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     timeout=180, check=False,
                 )
             except subprocess.TimeoutExpired:
                 raise DiscoveryDeferred('subtitle_provider_process_timeout') from None
-            if result.returncode == 75 or result.returncode < 0:
-                raise DiscoveryDeferred('subtitle_provider_process_budget')
-            if result.returncode:
-                raise RuntimeError('subtitle_provider_process_failed')
+            check_worker_status(result.returncode)
             programme = resolve_identity(programme, self.root)
             with self.locked(self.identity(programme)) as folder:
                 return self.load(folder, lazy=True)[0]

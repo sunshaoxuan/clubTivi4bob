@@ -6,11 +6,13 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 
 DATA = Path(os.environ.get("BOBTV_DATA_DIR", Path(__file__).resolve().parent / "data"))
 DIRECTORY = "channel-catalog"
 DIGEST = re.compile(r"^[a-f0-9]{64}$")
+from snapshot_retention import SnapshotResponse
+
 router = APIRouter(prefix="/api/v1/channel-catalog")
 
 
@@ -37,9 +39,8 @@ def snapshot(digest: str):
     if not DIGEST.fullmatch(digest):
         raise HTTPException(404)
     path = DATA / DIRECTORY / "snapshots" / f"{digest}.json.gz"
-    if not path.is_file():
+    try:
+        return SnapshotResponse(path.parent.parent, path, media_type="application/gzip",
+            headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    except OSError:
         raise HTTPException(404)
-    return FileResponse(
-        path, media_type="application/gzip",
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
-    )

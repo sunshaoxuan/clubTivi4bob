@@ -1,5 +1,5 @@
 """One independently verified EPG/alignment state per channel, shared file cache."""
-import json
+from resource_limits import clock_event, collect_workspaces
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -43,7 +43,15 @@ class MultiTextHub:
             else:child.stop_event.set()
 
     def maintain(self):
+        next_cleanup = 0
         while not self.stop_event.wait(1):
+            if time.monotonic() >= next_cleanup and hasattr(self.cache, 'collect'):
+                next_cleanup = time.monotonic() + 300
+                try:
+                    workspaces = collect_workspaces(self.cache.root / 'discovery-workspaces')
+                    self.event('subtitle_cache_cleanup', workspaces=workspaces, **self.cache.collect())
+                except (OSError, ValueError) as error:
+                    self.event('subtitle_cache_cleanup_failed', errorType=type(error).__name__)
             for child,future in list(self.pending.items()):
                 if future.done():
                     del self.pending[child]
@@ -60,7 +68,7 @@ class MultiTextHub:
                     self.pending[child]=self.pool.submit(child.maintain_once)
 
     def event(self,kind,**facts):
-        with (self.root/'client-clock-events.jsonl').open('a') as f:f.write(json.dumps(dict(event=kind,wall=time.time(),**facts))+'\n')
+        clock_event(self.root, kind, facts)
     @property
     def active_session_count(self):
         # Health must remain readable while an individual viewer is aligning.

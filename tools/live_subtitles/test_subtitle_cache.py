@@ -98,6 +98,28 @@ class SubtitleCacheTests(unittest.TestCase):
             self.assertEqual(len({row['id'] for row in json.loads(index.read_text())['editions']}), 3)
             self.assertEqual(loaded[0]['tracks']['ja'], original['tracks']['ja'])
 
+    def test_provider_retry_keeps_other_provider_negative_floor(self):
+        from subtitle_catalog import discover
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            now = [1000.]
+            cache = SubtitleCache(root/'cache', clock=lambda: now[0])
+            with (
+                patch('subtitle_stremio.discover', side_effect=[OSError('fixture'), [candidate(['en', 'fr'])]]) as stremio,
+                patch('subtitle_catalog._discover_subtitlecat', return_value=[candidate(['en'])]) as subtitlecat,
+                patch('subtitle_subdl.discover', return_value=[]) as subdl,
+            ):
+                cache.get_or_discover(self.film, root/'first', discover, requested_language='fr')
+                cache.get_or_discover(self.film, root/'second', discover, requested_language='fr')
+                self.assertEqual(stremio.call_count, 1)
+                now[0] += 61
+                rows = cache.get_or_discover(self.film, root/'third', discover, requested_language='fr')
+                self.assertTrue(any('fr' in row['tracks'] for row in rows))
+                self.assertEqual(stremio.call_count, 2)
+                self.assertEqual(subtitlecat.call_count, 1)
+                self.assertEqual(subdl.call_count, 1)
+
     def test_partial_discovery_does_not_freeze_one_existing_variant(self):
         from subtitle_catalog import PROVIDER_AUDIT
         with tempfile.TemporaryDirectory() as directory:
@@ -122,6 +144,8 @@ class SubtitleCacheTests(unittest.TestCase):
             self.assertEqual(stored['providerOutcomes'][0]['outcome'], 'unavailable')
             self.assertEqual(stored['searches']['fr']['outcome'], 'temporarily_unavailable')
             self.assertEqual(stored['searches']['fr']['variantCount'], 1)
+            self.assertEqual(stored['searches']['en']['outcome'], 'cached')
+            self.assertEqual(stored['providerSearches']['SubDL']['fr']['retryAt'], now[0] + 60)
             now[0] += 61
             self.assertTrue(cache.get_or_discover(self.film, root, search, requested_language='fr'))
             self.assertEqual(len(calls), 2)

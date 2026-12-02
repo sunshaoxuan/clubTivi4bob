@@ -1,0 +1,140 @@
+name: BobTV resource lifecycle backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'tools/live_subtitles/**'
+      - '.github/workflows/resource-lifecycle-backend.yml'
+  pull_request:
+    paths:
+      - 'website/**'
+      - 'tools/live_subtitles/**'
+      - '.github/workflows/resource-lifecycle-backend.yml'
+  workflow_dispatch:
+    inputs:
+      activate:
+        description: Activate through the approved production deployment entry point
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install -r website/requirements.txt pytest httpx numpy
+      - name: Test subtitle backend
+        run: python -m unittest discover -s tools/live_subtitles
+      - name: Test EPG, snapshot delivery and backup retention
+        run: >-
+          python -m pytest -q website/tests/test_epg_store.py
+          website/tests/test_epg_auto_search.py website/tests/test_epg_discovery.py
+          website/tests/test_epg_source_discovery.py website/tests/test_snapshot_retention.py
+          website/tests/test_server_backup.py website/tests/test_resource_lifecycle_delivery.py
+
+  stage:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: bobtv-backend-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Package the tested source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          stage="$RUNNER_TEMP/bobtv-backend"
+          mkdir "$stage"
+          mkdir "$stage/baseline"
+          git archive 707632fbad01de86fe1277b8c6ab6035073156e0 -- website/epg_store.py tools/live_subtitles/programme_guide.py |
+            tar -x -C "$stage/baseline"
+          (
+            cd "$stage/baseline"
+            git apply "$GITHUB_WORKSPACE/docs/resource-lifecycle-production-baseline-20261203.patch"
+            sha256sum website/epg_store.py tools/live_subtitles/programme_guide.py > "$stage/PRODUCTION-BASELINE.sha256"
+          )
+          rm -rf -- "$stage/baseline"
+          git archive --format=tar.gz --output="$stage/backend.tar.gz" "$GITHUB_SHA" \
+            website tools/live_subtitles docs/resource-lifecycle-production-baseline-20261203.patch
+          (
+            cd "$stage"
+            printf '%s\n' "$GITHUB_SHA" > source-commit
+            sha256sum backend.tar.gz source-commit PRODUCTION-BASELINE.sha256 > SHA256SUMS
+            sha256sum --check SHA256SUMS
+          )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ github.sha }}
+          path: ${{ runner.temp }}/bobtv-backend
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove runner staging
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/bobtv-backend"
+
+  activate:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.activate
+    needs: stage
+    environment: bobtv-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: bobtv-backend-activation
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-${{ github.sha }}
+          path: ${{ runner.temp }}/bobtv-activation
+      - name: Verify and send to the approved deployment entry point
+        shell: bash
+        env:
+          BOBTV_DEPLOY_HOST: ${{ vars.BOBTV_DEPLOY_HOST }}
+          BOBTV_DEPLOY_USER: ${{ vars.BOBTV_DEPLOY_USER }}
+          BOBTV_DEPLOY_SSH_KEY: ${{ secrets.BOBTV_DEPLOY_SSH_KEY }}
+          BOBTV_DEPLOY_KNOWN_HOSTS: ${{ secrets.BOBTV_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          for required in BOBTV_DEPLOY_HOST BOBTV_DEPLOY_USER BOBTV_DEPLOY_SSH_KEY BOBTV_DEPLOY_KNOWN_HOSTS; do
+            if [[ -z "${!required}" ]]; then
+              printf '::error::Missing bobtv-production setting %s\n' "$required"
+              exit 1
+            fi
+          done
+          [[ "$BOBTV_DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ "$BOBTV_DEPLOY_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]
+          cd "$RUNNER_TEMP/bobtv-activation"
+          sha256sum --check SHA256SUMS
+          test "$(cat source-commit)" = "$GITHUB_SHA"
+          umask 077
+          printf '%s\n' "$BOBTV_DEPLOY_SSH_KEY" > ssh-key
+          printf '%s\n' "$BOBTV_DEPLOY_KNOWN_HOSTS" > known-hosts
+          tar -cf - backend.tar.gz source-commit PRODUCTION-BASELINE.sha256 SHA256SUMS |
+            ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+              -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$PWD/known-hosts" \
+              -o IdentitiesOnly=yes -i "$PWD/ssh-key" "$BOBTV_DEPLOY_USER@$BOBTV_DEPLOY_HOST" \
+              bobtv-resource-lifecycle-activate "$GITHUB_SHA"
+      - name: Remove runner credentials and staging
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/bobtv-activation"

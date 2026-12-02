@@ -11,11 +11,13 @@ from threading import Lock
 from time import monotonic
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 
 from catalog_inventory import DATA
 from epg_store import active_manifest
 from epg_ingest import EpgError
+
+from snapshot_retention import SnapshotResponse
 
 router = APIRouter(prefix='/api/v1/epg')
 DIRECTORY = Path(DATA) / 'epg' / 'public'
@@ -103,7 +105,7 @@ def snapshot(digest: str):
         raise HTTPException(404)
     try:
         path = checked_snapshot(digest)
+        return SnapshotResponse(DIRECTORY, path, media_type='application/gzip',
+            headers={'Cache-Control': 'public, max-age=31536000, immutable'})
     except (EpgError, OSError):
         raise HTTPException(404)
-    return FileResponse(path, media_type='application/gzip',
-        headers={'Cache-Control': 'public, max-age=31536000, immutable'})

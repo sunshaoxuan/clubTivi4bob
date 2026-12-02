@@ -12,6 +12,9 @@ def _caption_text(text):
 
 def track_fingerprint(cues):
     """Identify parsed cues independently of SRT numbering, wrapping and BOM."""
+    stored = getattr(cues, 'track_digest', None)
+    if stored is not None:
+        return stored
     canonical = [(round(cue['start'] * 1000), round(cue['end'] * 1000),
                   _caption_text(cue['text'])) for cue in cues]
     return hashlib.sha256(json.dumps(canonical, ensure_ascii=False).encode()).hexdigest()
@@ -19,6 +22,9 @@ def track_fingerprint(cues):
 
 def transcript_fingerprint(cues):
     """Count one translation even when multiple files repeat it at new times."""
+    stored = getattr(cues, 'transcript_digest', None)
+    if stored is not None:
+        return stored
     transcript = ' '.join(_caption_text(cue['text']) for cue in cues)
     return hashlib.sha256(transcript.encode()).hexdigest()
 

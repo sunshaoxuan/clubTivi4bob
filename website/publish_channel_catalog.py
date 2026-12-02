@@ -26,6 +26,9 @@ MAX_ROUTES = 100000
 MAX_COMPRESSED = 32 * 1024 * 1024
 
 
+from snapshot_retention import mark_activated, publication_lock
+
+
 def validate(payload):
     if not isinstance(payload, dict) or set(payload) != {
         "schemaVersion", "version", "categories", "channels"
@@ -160,20 +163,22 @@ def publish(payload, data_dir=DATA):
     digest = hashlib.sha256(compressed).hexdigest()
     directory = Path(data_dir) / DIRECTORY
     snapshot = directory / "snapshots" / f"{digest}.json.gz"
-    if not snapshot.exists():
-        _atomic_write(snapshot, compressed)
-    manifest = {
-        "schemaVersion": 1,
-        "version": payload["version"],
-        "generatedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "channelCount": channel_count,
-        "routeCount": route_count,
-        "snapshotUrl": f"/api/v1/channel-catalog/snapshots/{digest}.json.gz",
-        "compressedBytes": len(compressed),
-        "sha256": digest,
-    }
-    _atomic_write(directory / "manifest.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
-    return manifest
+    with publication_lock(directory):
+        mark_activated(directory, digest)
+        if not snapshot.exists():
+            _atomic_write(snapshot, compressed)
+        manifest = {
+            "schemaVersion": 1,
+            "version": payload["version"],
+            "generatedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "channelCount": channel_count,
+            "routeCount": route_count,
+            "snapshotUrl": f"/api/v1/channel-catalog/snapshots/{digest}.json.gz",
+            "compressedBytes": len(compressed),
+            "sha256": digest,
+        }
+        _atomic_write(directory / "manifest.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8"))
+        return manifest
 
 
 if __name__ == "__main__":

@@ -75,10 +75,13 @@ def snapshot(kind):
         # is verified before replacing the last usable in-memory snapshot.
         cache_key = ('local', str(Path(private_root).resolve()), kind)
         with _SNAPSHOT_LOCK:
+            path = folder / 'snapshots' / (digest + '.json.gz')
+            stat = path.stat()
+            revision = (digest, stat.st_ino, stat.st_ctime_ns, stat.st_size)
             cached = _SNAPSHOT_CACHE.get(cache_key)
-            if cached and cached[0] == digest:
+            if cached and cached[0] == revision:
                 return cached[1]
-            raw = (folder / 'snapshots' / (digest + '.json.gz')).read_bytes()
+            raw = path.read_bytes()
             if hashlib.sha256(raw).hexdigest() != digest:
                 raise ValueError('local_snapshot_checksum')
             with gzip.GzipFile(fileobj=__import__('io').BytesIO(raw)) as file:
@@ -86,7 +89,7 @@ def snapshot(kind):
             if len(decoded) > 32 * 1024 * 1024:
                 raise ValueError('local_snapshot_size')
             value = json.loads(decoded)
-            _SNAPSHOT_CACHE[cache_key] = (digest, value)
+            _SNAPSHOT_CACHE[cache_key] = (revision, value)
             return value
     manifest = json.loads(public_read(NODE + '/api/v1/' + kind + '/manifest'))
     path = manifest['snapshotUrl']

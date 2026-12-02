@@ -718,8 +718,8 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
             item = {'channelId': cid, 'name': channel['name'], 'state': 'stale_result_rejected',
                     'safeError': 'auto_search_stale_claim', 'auditRecorded': False}
         result['processedChannels'].append(item)
-        if requested is not None and item.get('searchEvidenceAccepted'):
-            playback_demand.consume(source_directory, requested)
+        # Keep playback priority through identity and validation backoff.
+        # The selector excludes protected mappings and expires stale hints.
         result.update(state='progressed', nextRetryAtUtc=item.get('nextRetryAtUtc'))
         if global_wait:
             control(conn, int(clock()), error, retry, manual)

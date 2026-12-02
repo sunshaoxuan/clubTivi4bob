@@ -16,3 +16,32 @@ with sqlite3.connect(DATA / REPORT_DB) as connection:
 
 with sqlite3.connect(DATA / CANDIDATE_DB) as connection:
     prune_candidates(connection, int(time.time()))
+
+# Hold the publication lease while resolving the authoritative active version.
+from contextlib import closing
+import json
+
+from epg_store import active_manifest
+from snapshot_retention import collect
+
+
+def active_channel_digest():
+    manifest = DATA / 'channel-catalog' / 'manifest.json'
+    if manifest.is_file():
+        return json.loads(manifest.read_bytes())['sha256']
+    return None
+
+
+def active_epg_digest():
+    database = DATA / 'epg' / 'epg.sqlite3'
+    if not database.is_file():
+        return None
+    with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as conn:
+        manifest = active_manifest(conn)
+    return manifest['sha256'] if manifest else None
+
+
+print(json.dumps({
+    'channelCatalog': collect(DATA / 'channel-catalog', active_channel_digest),
+    'epg': collect(DATA / 'epg' / 'public', active_epg_digest),
+}, sort_keys=True))

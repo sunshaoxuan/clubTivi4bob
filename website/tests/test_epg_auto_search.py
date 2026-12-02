@@ -80,7 +80,7 @@ def test_playback_request_uses_one_slot_and_preserves_backoff(tmp_path):
         assert after['processedChannels'][0]['channelId'] == cid
         assert not after['newMappings']
     with closing(sqlite3.connect(tmp_path / 'playback-demand.sqlite3')) as hints:
-        assert hints.execute('SELECT channel_id,requested_at,consumed FROM demand').fetchall() == [(cid, NOW, 1)]
+        assert hints.execute('SELECT channel_id,requested_at,consumed FROM demand').fetchall() == [(cid, NOW, 0)]
 
 
 def test_server_followup_obeys_retry_and_preserves_normal_rotation(conn):

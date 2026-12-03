@@ -175,13 +175,23 @@ def finish(source, directory, rotation, result, now):
             'waiting_shared_admission', 'waiting_manual_action', 'waiting_upstream')
         published = set(latest.get('publishedIds') or [])
         changes = []
+        catalog_version = result.get('catalogVersion')
+        same_version = catalog_version == prior['catalog_version']
         for member in db.execute('SELECT * FROM members WHERE rotation_id=?', (rotation,)).fetchall():
             cid = member['channel_id']
             row = rows.get(cid)
             item = processed.get(cid)
-            if (item and result.get('catalogVersion') == prior['catalog_version']
-                    and (row is None or row['identity_hash'] == member['identity_hash'])):
-                record_search_evidence(db, rotation, member, item, result['checkedAtUtc'], now)
+            if item:
+                identity = member['identity_hash']
+                observation = item.get('queryObservation')
+                same_job = row is not None and row['identity_hash'] == identity
+                # Across catalog versions, require both the current job and
+                # recorded claim to affirm the original frozen identity.
+                matching_claim = (item.get('claimRecorded') is True and isinstance(observation, dict)
+                                  and observation.get('identityHash') == identity)
+                if ((same_version and (row is None or same_job))
+                        or (catalog_version and same_job and matching_claim)):
+                    record_search_evidence(db, rotation, member, item, result['checkedAtUtc'], now)
             outcome = reason = None
             until = None
             if row is not None and row['identity_hash'] != member['identity_hash']:
@@ -211,7 +221,7 @@ def finish(source, directory, rotation, result, now):
             if item:
                 db.execute('UPDATE members SET attempts=attempts+1 WHERE rotation_id=? AND channel_id=?',
                            (rotation, cid))
-        safe = {'catalogVersion': result.get('catalogVersion'), 'state': result.get('state'),
+        safe = {'catalogVersion': catalog_version, 'state': result.get('state'),
                 'workerFinishedAtUtc': result.get('finishedAtUtc'),
                 'admissionRetryAtUtc': result.get('admissionRetryAtUtc'),
                 'safeError': result.get('safeError'), 'observations': changes,

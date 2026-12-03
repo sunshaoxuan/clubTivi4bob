@@ -229,8 +229,8 @@ def test_search_evidence_deduplicates_batches_and_resumes_after_accounting(tmp_p
             'finishedAtUtc': dispatched + 2 if dispatched is not None else None,
             'sourceSearch': source_search}}
 
-    def finish(started, entry):
-        batch = {'catalogVersion': 'v', 'checkedAtUtc': started, 'processedChannels': [entry],
+    def finish(started, entry, version='v'):
+        batch = {'catalogVersion': version, 'checkedAtUtc': started, 'processedChannels': [entry],
                  'state': 'waiting_upstream', 'safeError': 'fixture_retry', 'admissionRetryAtUtc': 300}
         observation.finish(db, tmp_path, rotation, batch, started + 10)
         observation.finish(db, tmp_path, rotation, batch, started + 10)
@@ -252,7 +252,8 @@ def test_search_evidence_deduplicates_batches_and_resumes_after_accounting(tmp_p
     assert identity['validResponses'] == 1 and identity['state'] == 'incomplete'
     assert 'wallClockElapsedSeconds' not in identity and 'querySpanElapsedSeconds' not in identity
 
-    final = finish(161, item('valid', 162, source_search=True))
+    assert observation.start(db, tmp_path, {'version': 'v2'}, 160) == rotation
+    final = finish(161, item('valid', 162, source_search=True), version='v2')
     evidence = final['searchCompletion']
     assert evidence['state'] == 'complete'
     assert evidence['attempted'] == evidence['validResponses'] == evidence['verifiedSkips'] == 1
@@ -264,10 +265,29 @@ def test_search_evidence_deduplicates_batches_and_resumes_after_accounting(tmp_p
     assert evidence['querySpanElapsedSeconds'] == 42
     assert final['batchCount'] == 4 and final['baselinePublicCount'] == final['latestPublicCount'] == 1
 
-
     with sqlite3.connect(path) as observer_db:
-        observer_db.execute("UPDATE search_evidence SET unknown=1 WHERE channel_id='due'")
-    uncertain = observation.read(path)['searchCompletion']
+        versions = [json.loads(receipt)['catalogVersion'] for (receipt,) in observer_db.execute(
+            'SELECT receipt FROM batches WHERE rotation_id=? ORDER BY started', (rotation,))]
+        frozen = observer_db.execute('SELECT catalog_version FROM rotations WHERE id=?',
+                                     (rotation,)).fetchone()
+        identity = observer_db.execute('SELECT identity_hash FROM members WHERE rotation_id=? AND channel_id=?',
+                                       (rotation, 'due')).fetchone()
+    assert frozen == ('v',) and identity == ('hash-due',)
+    assert versions == ['v', 'v', 'v', 'v2']
+
+    # The claim hash alone cannot authorize evidence for a changed current job.
+    db.execute("UPDATE epg_channel_research_jobs SET identity_hash='other' WHERE channel_id='due'")
+    changed = finish(181, item('valid', 182, source_search=True), version='v2')['searchCompletion']
+    assert changed['coverageComplete'] is False and changed['timingComplete'] is False
+    assert changed['evidenceByChannelId']['due']['http_attempts'] == 3
+    assert not any(key.startswith(('wallClock', 'querySpan')) for key in changed)
+
+    # The current job hash alone cannot authorize evidence for another claim.
+    db.execute("UPDATE epg_channel_research_jobs SET identity_hash='hash-due' WHERE channel_id='due'")
+    wrong_claim = item('valid', 202, source_search=True)
+    wrong_claim['queryObservation']['identityHash'] = 'other'
+    uncertain = finish(201, wrong_claim, version='v2')['searchCompletion']
+    assert uncertain['evidenceByChannelId']['due']['http_attempts'] == 3
     assert uncertain['unknownAttempts'] == 1
     assert uncertain['coverageComplete'] is True and uncertain['timingComplete'] is False
     assert not any(key.startswith(('wallClock', 'querySpan')) for key in uncertain)
@@ -280,7 +300,7 @@ def test_old_database_has_unknown_attempts_and_read_does_not_migrate(tmp_path, m
     path = tmp_path / 'rotation-observation.sqlite3'
     with sqlite3.connect(path) as legacy:
         legacy.execute('DROP TABLE search_evidence')
-        legacy.execute("UPDATE members SET attempts=2,outcome='deferred' WHERE channel_id='due'")
+        legacy.execute("UPDATE members SET attempts=2,outcome='deferred',retry=110 WHERE channel_id='due'")
         legacy.execute('UPDATE rotations SET finished=110 WHERE id=?', (rotation,))
     before = path.read_bytes()
     result = observation.read(path)
@@ -290,3 +310,15 @@ def test_old_database_has_unknown_attempts_and_read_does_not_migrate(tmp_path, m
     assert result['searchCompletion']['coverageComplete'] is False
     assert result['searchCompletion']['timingComplete'] is False
     assert not any(key.startswith(('wallClock', 'querySpan')) for key in result['searchCompletion'])
+
+    observation.finish(db, tmp_path, rotation, {
+        'catalogVersion': 'v2', 'checkedAtUtc': 120, 'state': 'progressed',
+        'processedChannels': [{'channelId': 'due', 'claimRecorded': True, 'queryObservation': {
+            'state': 'valid', 'identityHash': 'hash-due', 'dispatchedAtUtc': 121,
+            'responseAtUtc': 122, 'finishedAtUtc': 123, 'sourceSearch': True,
+        }}],
+    }, 124)
+    continued = observation.read(path)['searchCompletion']
+    assert continued['attempted'] == 1 and continued['unknownAttempts'] == 1
+    assert continued['timingComplete'] is False
+    assert not any(key.startswith(('wallClock', 'querySpan')) for key in continued)

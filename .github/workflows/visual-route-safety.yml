@@ -22,7 +22,7 @@ jobs:
       - run: flutter pub get
       - name: Test low-motion playback and route synchronization
         run: >-
-          flutter test --no-pub
+          flutter test --no-pub --dart-define=BOBTV_USER_SOURCES_ONLY=false
           test/static_frame_detector_test.dart
           test/playback_stall_detector_test.dart
           test/retired_route_guard_test.dart

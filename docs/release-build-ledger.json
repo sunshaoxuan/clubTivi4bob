@@ -199,7 +199,7 @@
     {
       "version": "1.4.10+14",
       "displayVersion": "1.4.10",
-      "status": "allocated",
+      "status": "published",
       "date": "2026-12-04",
       "platforms": [
         "windows-x64",
@@ -210,7 +210,9 @@
         "android-arm64",
         "android-x64"
       ],
-      "scope": "Seven-platform corrective release for unintended route removal on low-motion video"
+      "scope": "Seven-platform corrective release for unintended route removal on low-motion video",
+      "sourceCommit": "97beb3b8fad8d25042c0f2282cd0edd40891ae8d",
+      "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.10"
     }
   ]
 }

@@ -1,0 +1,64 @@
+{
+  "version": "1.4.10+14",
+  "displayVersion": "1.4.10",
+  "sourceCommit": "97beb3b8fad8d25042c0f2282cd0edd40891ae8d",
+  "publishedAtUtc": "2026-12-03T16:40:01Z",
+  "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.10",
+  "windowsActionsRun": 47148347216,
+  "platforms": [
+    "windows-x64",
+    "windows-arm64",
+    "macos-x64",
+    "macos-arm64",
+    "android-arm64",
+    "android-arm",
+    "android-x64"
+  ],
+  "assetSha256": {
+    "BobTV-1.4.10-android-arm.apk": "1b1f581021fc90883ab08e0aad2fceb02ac5ad03cab9bca9f4c4dfa75046e48f",
+    "BobTV-1.4.10-android-arm64.apk": "87b004e79061441502b29f782f68dafd9cfe95a7c74b92a383ba800dde7369e2",
+    "BobTV-1.4.10-android-x64.apk": "6796d617eeaa612a333b265e994da867d9d7c086feddb2e2d63d6de9c7ca186c",
+    "BobTV-1.4.10-macos-arm64.dmg": "3eda13eeca48e19cd62140c06557202fe45e5b592e1802ae5dfcd45d8febe5bc",
+    "BobTV-1.4.10-macos-arm64.zip": "3f6f0634a9d8442d6f4bf8b8f3533c1d16b6c43e1f6da88d2da0c7b5c6afb907",
+    "BobTV-1.4.10-macos-x64.dmg": "79bcc178e1ad1646192a5ba946085dfcf1c4b615741af861bb3c62bd80c923f3",
+    "BobTV-1.4.10-macos-x64.zip": "88e23d179721efdc335582d756d539da36ccea1d1a6205f0e6b8187882d1ed60",
+    "BobTV-1.4.10-windows-arm64-Setup.exe": "fed610fad759f31af6302b5e3f9f75a277436197ab754ee095365d6508012d96",
+    "BobTV-1.4.10-windows-arm64-Updater.zip": "46859b77830194d014c0e5fb75410b35efafb4bdbdc78923e56bc44a2e1172ab",
+    "BobTV-1.4.10-windows-arm64.zip": "93a63d1dc3e8f43cf600d48f8a06fa375f99048d6ac835ae8d04615ab2bc6b45",
+    "BobTV-1.4.10-windows-x64-Setup.exe": "1c3e886e09cacf2addafa04b6effa302fc3d14242c22564a6d84f8ea06ad31e8",
+    "BobTV-1.4.10-windows-x64-Updater.zip": "b39df9ee7060176b840f644071aa1a70f0f00bc641b409a744667c20d24bc8d4",
+    "BobTV-1.4.10-windows-x64.zip": "990c9d9707d8e16f58c66261bab94e8011041e8efdc2f5ac2b397e567a1b154e",
+    "BobTV-update-metadata.json": "1490d67b885c53ffddbe55e49e3c58cd3e17f7a32985e36d88ef88c139e42265",
+    "SHA256SUMS.txt": "7393f3886b1263b83f5597185aee5915d3999f5b4773be64cac1257f89d78611"
+  },
+  "publicValidation": {
+    "feeds": 14,
+    "pages": 42,
+    "releaseCatalogs": 2,
+    "manualDownloadRanges": 18,
+    "nodes": 2,
+    "allPassed": true
+  },
+  "mirror": {
+    "exit": 0,
+    "finishedAtUtc": "2026-12-03T16:42:41Z",
+    "publishedReleaseEntries": 380
+  },
+  "mac": {
+    "installedVersion": "1.4.10+14",
+    "startupAndFirstFrameLog": true,
+    "visualPlaybackVerified": false,
+    "intelPreviousWorkerUpgradePassed": true,
+    "armPhysicalUpgradeVerified": false
+  },
+  "restoredLocalRoutes": [
+    "NOST",
+    "Action Movies"
+  ],
+  "epgAfterGuard": {
+    "channels": 41,
+    "snapshotHashValid": true
+  },
+  "persistentServerBackupsCreated": 0,
+  "searchScheduleChanged": false
+}

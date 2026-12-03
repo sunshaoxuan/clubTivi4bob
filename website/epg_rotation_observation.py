@@ -30,6 +30,13 @@ def connect(directory):
         region_group TEXT NOT NULL,outcome TEXT,reason TEXT,retry INTEGER,
         attempts INTEGER NOT NULL DEFAULT 0,last_at INTEGER,
         PRIMARY KEY(rotation_id,channel_id));
+      CREATE TABLE IF NOT EXISTS search_evidence(
+        rotation_id TEXT NOT NULL,channel_id TEXT NOT NULL,
+        claims INTEGER NOT NULL DEFAULT 0,http_attempts INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0,unknown INTEGER NOT NULL DEFAULT 0,
+        not_sent INTEGER NOT NULL DEFAULT 0,first_dispatch INTEGER,last_response INTEGER,
+        first_valid INTEGER,first_source_valid INTEGER,
+        PRIMARY KEY(rotation_id,channel_id));
       CREATE TABLE IF NOT EXISTS batches(
         rotation_id TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL,
         receipt TEXT NOT NULL, PRIMARY KEY(rotation_id,started));
@@ -115,6 +122,32 @@ def start(source, directory, manifest, now, *, channels=None, paths=None):
         return rotation
 
 
+def record_search_evidence(db, rotation, member, item, started, now):
+    evidence = item.get('queryObservation')
+    evidence = evidence if isinstance(evidence, dict) else {}
+    state = evidence.get('state')
+    dispatched, received, completed = (evidence.get(name) for name in
+                                       ('dispatchedAtUtc', 'responseAtUtc', 'finishedAtUtc'))
+    verified = (state in ('valid', 'failed') and evidence.get('identityHash') == member['identity_hash']
+                and all(type(value) is int for value in (dispatched, received, completed))
+                and started <= dispatched <= received <= completed <= now)
+    valid = verified and state == 'valid'
+    db.execute("""INSERT INTO search_evidence VALUES(?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(rotation_id,channel_id) DO UPDATE SET
+        claims=claims+excluded.claims,http_attempts=http_attempts+excluded.http_attempts,
+        failures=failures+excluded.failures,unknown=unknown+excluded.unknown,
+        not_sent=not_sent+excluded.not_sent,
+        first_dispatch=coalesce(first_dispatch,excluded.first_dispatch),
+        last_response=coalesce(excluded.last_response,last_response),
+        first_valid=coalesce(first_valid,excluded.first_valid),
+        first_source_valid=coalesce(first_source_valid,excluded.first_source_valid)""",
+        (rotation, member['channel_id'], int(item.get('claimRecorded') is True),
+         int(verified), int(verified and not valid), int(not verified and state != 'not_sent'),
+         int(state == 'not_sent'), dispatched if verified else None,
+         received if verified else None, completed if valid else None,
+         completed if valid and evidence.get('sourceSearch') is True else None))
+
+
 def finish(source, directory, rotation, result, now):
     if rotation is None:
         return
@@ -126,7 +159,7 @@ def finish(source, directory, rotation, result, now):
                   'coverage': {'publishedSnapshotVerifiedLocally': False}}
     with connect(directory) as db:
         prior = db.execute('SELECT * FROM rotations WHERE id=?', (rotation,)).fetchone()
-        if prior is None or prior['finished'] is not None:
+        if prior is None:
             return
         if db.execute('SELECT 1 FROM batches WHERE rotation_id=? AND started=?',
                       (rotation, result['checkedAtUtc'])).fetchone():
@@ -140,32 +173,35 @@ def finish(source, directory, rotation, result, now):
         retry = result.get('admissionRetryAtUtc') or result.get('nextRetryAtUtc') or 0
         global_pause = result.get('state') in (
             'waiting_shared_admission', 'waiting_manual_action', 'waiting_upstream')
+        published = set(latest.get('publishedIds') or [])
         changes = []
         for member in db.execute('SELECT * FROM members WHERE rotation_id=?', (rotation,)).fetchall():
             cid = member['channel_id']
             row = rows.get(cid)
             item = processed.get(cid)
+            if (item and result.get('catalogVersion') == prior['catalog_version']
+                    and (row is None or row['identity_hash'] == member['identity_hash'])):
+                record_search_evidence(db, rotation, member, item, result['checkedAtUtc'], now)
             outcome = reason = None
             until = None
             if row is not None and row['identity_hash'] != member['identity_hash']:
                 outcome, reason = 'changed', 'catalog_identity_changed'
-            elif cid in (latest.get('publishedIds') or []):
+            elif cid in published:
                 outcome, reason = 'verified_public', 'verified_snapshot'
+            elif row is not None and not row['active']:
+                outcome, reason = 'retired', 'research_job_inactive'
+            elif row is not None and row['next_retry'] > now:
+                outcome, reason, until = 'deferred', row['last_error'] or row['state'], row['next_retry']
+            elif row is not None and row['lease_until'] > now:
+                outcome, reason, until = 'deferred', 'active_lease', row['lease_until']
             elif global_pause and retry > now:
                 outcome, reason, until = 'deferred', result.get('safeError') or result['state'], retry
-            elif row is None:
-                continue
-            elif not row['active']:
-                outcome, reason = 'retired', 'research_job_inactive'
-            elif row['next_retry'] > now:
-                outcome, reason, until = 'deferred', row['last_error'] or row['state'], row['next_retry']
-            elif row['lease_until'] > now:
-                outcome, reason, until = 'deferred', 'active_lease', row['lease_until']
             elif item and item.get('auditRecorded'):
                 outcome, reason = 'attempted_pending', item['state']
-            if outcome and (item is not None or
-                            (outcome, reason, until) !=
-                            (member['outcome'], member['reason'], member['retry'])):
+            if outcome is None and member['outcome'] == 'deferred' and member['retry'] > now:
+                outcome, reason, until = member['outcome'], member['reason'], member['retry']
+            if item is not None or (outcome, reason, until) != (
+                    member['outcome'], member['reason'], member['retry']):
                 db.execute('UPDATE members SET outcome=?,reason=?,retry=?,last_at=? '
                            'WHERE rotation_id=? AND channel_id=?',
                            (outcome, reason, until, now, rotation, cid))
@@ -179,6 +215,8 @@ def finish(source, directory, rotation, result, now):
                 'workerFinishedAtUtc': result.get('finishedAtUtc'),
                 'admissionRetryAtUtc': result.get('admissionRetryAtUtc'),
                 'safeError': result.get('safeError'), 'observations': changes,
+                'globalPause': {'reason': result.get('safeError') or result['state'], 'nextRetryAtUtc': retry}
+                if global_pause and retry > now else None,
                 'attemptedIds': sorted(processed), 'publishedIds': latest.get('publishedIds'),
                 'publishedSnapshotVerified': latest['coverage']['publishedSnapshotVerifiedLocally']}
         db.execute('INSERT INTO batches VALUES(?,?,?,?)',
@@ -187,7 +225,51 @@ def finish(source, directory, rotation, result, now):
         pending = db.execute("SELECT count(*) FROM members WHERE rotation_id=? "
                              "AND (outcome IS NULL OR outcome='attempted_pending')", (rotation,)).fetchone()[0]
         if not pending and latest.get('publishedIds') is not None:
-            db.execute('UPDATE rotations SET finished=? WHERE id=?', (now, rotation))
+            db.execute('UPDATE rotations SET finished=coalesce(finished,?) WHERE id=?', (now, rotation))
+
+
+def search_progress(db, rotation, members, initial, public):
+    has_evidence = db.execute("SELECT 1 FROM sqlite_master WHERE name='search_evidence'").fetchone()
+    evidence = {r['channel_id']: dict(r) for r in db.execute(
+        'SELECT * FROM search_evidence WHERE rotation_id=?', (rotation,))} if has_evidence else {}
+    baseline = set(initial or []) & set(public or [])
+    completed = []
+    counts = dict.fromkeys(('claimed', 'attempted', 'validResponses', 'failed', 'verifiedSkips',
+                            'unknownAttempts', 'notSent', 'deferred', 'pending', 'uncovered'), 0)
+    details = {}
+    for member in members:
+        cid = member['channel_id']
+        seen = evidence.get(cid, {})
+        attempted = seen.get('http_attempts', 0)
+        valid_at = seen.get('first_source_valid') if member['outcome'] != 'changed' else None
+        valid_skip = cid in baseline and member['outcome'] == 'verified_public'
+        if valid_at is not None:
+            completed.append((seen['first_dispatch'], valid_at))
+        counts['claimed'] += bool(seen.get('claims'))
+        counts['attempted'] += bool(attempted)
+        counts['validResponses'] += seen.get('first_valid') is not None
+        counts['failed'] += bool(seen.get('failures'))
+        counts['verifiedSkips'] += valid_skip and valid_at is None
+        counts['unknownAttempts'] += bool(seen.get('unknown') or
+            member['attempts'] > attempted + seen.get('unknown', 0) + seen.get('not_sent', 0))
+        counts['notSent'] += bool(seen.get('not_sent'))
+        counts['deferred'] += member['outcome'] == 'deferred' and valid_at is None
+        counts['pending'] += member['outcome'] in (None, 'attempted_pending') and valid_at is None
+        if valid_at is None and not valid_skip:
+            counts['uncovered'] += 1
+        if cid in evidence:
+            details[cid] = {key: seen[key] for key in (
+                'claims', 'http_attempts', 'failures', 'unknown', 'not_sent',
+                'first_dispatch', 'last_response', 'first_valid', 'first_source_valid')}
+    state = 'incomplete' if counts['uncovered'] else 'verified_skips_only'
+    result = {**dict(counts), 'state': state, 'evidenceByChannelId': details}
+    if state != 'incomplete' and completed:
+        result['state'] = 'complete'
+    if result['state'] == 'complete' and not counts['unknownAttempts']:
+        first = min(item[0] for item in completed)
+        last = max(item[1] for item in completed)
+        result.update(startedAtUtc=first, finishedAtUtc=last, elapsedSeconds=last - first)
+    return result
 
 
 def read(path, rotation=None):
@@ -240,6 +322,7 @@ def read(path, rotation=None):
                     if initial is not None and public is not None else None,
                   'members': [{k: m[k] for k in ('channel_id','identity_hash','region_group','outcome',
                                                'reason','retry','attempts','last_at')} for m in members]}
+        result['searchCompletion'] = search_progress(db, row['id'], members, initial, public)
         result['latestBatches'] = []
         for batch in db.execute('SELECT started,finished,receipt FROM batches WHERE rotation_id=? '
                                 'ORDER BY started DESC LIMIT 20', (row['id'],)):
@@ -250,11 +333,13 @@ def read(path, rotation=None):
                 'catalogVersion': receipt.get('catalogVersion'), 'state': receipt.get('state'),
                 'admissionRetryAtUtc': receipt.get('admissionRetryAtUtc'),
                 'safeError': receipt.get('safeError'),
+                'globalPause': receipt.get('globalPause'),
                 'attemptedIds': receipt.get('attemptedIds', []),
                 'recordedObservationCount': len(receipt.get('observations', [])),
                 'publishedSnapshotVerified': receipt.get('publishedSnapshotVerified')})
         if row['finished'] is not None:
-            result.update(finishedAtUtc=row['finished'], elapsedSeconds=row['finished'] - row['started'])
+            result.update(finishedAtUtc=row['finished'], elapsedSeconds=row['finished'] - row['started'],
+                          elapsedSecondsScope='accounting')
         return result
     finally:
         db.close()

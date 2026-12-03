@@ -56,6 +56,9 @@ def test_natural_batches_stay_open_until_due_ids_accounted(tmp_path, monkeypatch
     assert result['state'] == 'accounted' and result['elapsedSeconds'] == 30
     assert result['groups']['mainland_other']['uniqueAttempted'] == 1
     assert result['addedPublishedChannelIds'] == ['added']
+    assert result['searchCompletion']['unknownAttempts'] == 1
+    assert result['searchCompletion']['attempted'] == 0
+    assert 'elapsedSeconds' not in result['searchCompletion']
     assert result['batchCount'] == 2
     assert len(result['latestBatches']) == 2
     assert result['latestBatches'][0]['attemptedIds'] == ['due']
@@ -74,7 +77,14 @@ def test_global_admission_deferral_is_explicit_and_does_not_count_as_attempt(tmp
     result = observation.read(tmp_path / 'rotation-observation.sqlite3')
     assert result['state'] == 'accounted'
     assert result['groups']['mainland_other']['uniqueAttempted'] == 0
-    assert result['groups']['mainland_other']['reasons'] == {'shared_rate_limit': 2}
+    assert result['groups']['mainland_other']['reasons'] == {'shared_rate_limit': 1, 'pending_identity': 1}
+    assert result['latestBatches'][0]['globalPause'] == {
+        'reason': 'shared_rate_limit', 'nextRetryAtUtc': 300}
+    assert {r['channel_id']: r['retry'] for r in result['members']} == {'due': 300, 'later': 200}
+    assert result['elapsedSecondsScope'] == 'accounting'
+    evidence = result['searchCompletion']
+    assert evidence['state'] == 'incomplete' and evidence['uncovered'] == evidence['deferred'] == 2
+    assert evidence['attempted'] == 0 and 'elapsedSeconds' not in evidence
     assert list(db.iterdump()) == before
 
 
@@ -202,3 +212,66 @@ def test_source_execution_is_read_only_and_omits_unrelated_data(tmp_path):
         'state': 'progressed', 'observationErrorType': 'OperationalError'}
     assert path.read_bytes() == before
     db.close()
+
+
+def test_search_evidence_deduplicates_batches_and_resumes_after_accounting(tmp_path, monkeypatch):
+    db = source()
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: snapshot(['later']))
+    rotation = observation.start(db, tmp_path, {'version': 'v'}, 100)
+    path = tmp_path / 'rotation-observation.sqlite3'
+
+    def item(state, dispatched=None, source_search=False):
+        return {'channelId': 'due', 'claimRecorded': True, 'queryObservation': {
+            'state': state, 'identityHash': 'hash-due', 'dispatchedAtUtc': dispatched,
+            'responseAtUtc': dispatched + 1 if dispatched is not None else None,
+            'finishedAtUtc': dispatched + 2 if dispatched is not None else None,
+            'sourceSearch': source_search}}
+
+    def finish(started, entry):
+        batch = {'catalogVersion': 'v', 'checkedAtUtc': started, 'processedChannels': [entry],
+                 'state': 'waiting_upstream', 'safeError': 'fixture_retry', 'admissionRetryAtUtc': 300}
+        observation.finish(db, tmp_path, rotation, batch, started + 10)
+        observation.finish(db, tmp_path, rotation, batch, started + 10)
+        return observation.read(path)
+
+    early = finish(101, item('not_sent'))
+    assert early['state'] == 'accounted'
+    assert early['searchCompletion']['claimed'] == early['searchCompletion']['notSent'] == 1
+    assert early['searchCompletion']['attempted'] == 0
+    assert early['searchCompletion']['verifiedSkips'] == 1
+    assert early['addedPublishedChannelIds'] == []
+    assert observation.start(db, tmp_path, {'version': 'v'}, 120) == rotation
+
+    failed = finish(121, item('failed', 122))['searchCompletion']
+    assert failed['attempted'] == failed['failed'] == 1
+    assert failed['state'] == 'incomplete' and 'elapsedSeconds' not in failed
+
+    identity = finish(141, item('valid', 142))['searchCompletion']
+    assert identity['validResponses'] == 1 and identity['state'] == 'incomplete'
+    assert 'elapsedSeconds' not in identity
+
+    final = finish(161, item('valid', 162, source_search=True))
+    evidence = final['searchCompletion']
+    assert evidence['state'] == 'complete'
+    assert evidence['attempted'] == evidence['validResponses'] == evidence['verifiedSkips'] == 1
+    assert evidence['evidenceByChannelId']['due']['http_attempts'] == 3
+    assert evidence['startedAtUtc'] == 122 and evidence['finishedAtUtc'] == 164
+    assert evidence['elapsedSeconds'] == 42
+    assert final['batchCount'] == 4 and final['baselinePublicCount'] == final['latestPublicCount'] == 1
+
+
+def test_old_database_has_unknown_attempts_and_read_does_not_migrate(tmp_path, monkeypatch):
+    db = source()
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: snapshot([]))
+    rotation = observation.start(db, tmp_path, {'version': 'v'}, 100)
+    path = tmp_path / 'rotation-observation.sqlite3'
+    with sqlite3.connect(path) as legacy:
+        legacy.execute('DROP TABLE search_evidence')
+        legacy.execute("UPDATE members SET attempts=2,outcome='deferred' WHERE channel_id='due'")
+        legacy.execute('UPDATE rotations SET finished=110 WHERE id=?', (rotation,))
+    before = path.read_bytes()
+    result = observation.read(path)
+    assert path.read_bytes() == before
+    assert result['searchCompletion']['unknownAttempts'] == 1
+    assert result['searchCompletion']['attempted'] == 0
+    assert 'elapsedSeconds' not in result['searchCompletion']

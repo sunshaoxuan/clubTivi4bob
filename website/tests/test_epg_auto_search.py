@@ -994,3 +994,44 @@ def test_official_directory_lead_skips_model_admission(conn, monkeypatch):
                  reserve=lambda *_: pytest.fail('official lookup reserved model admission'))
     assert seen == urls
     assert result['aiRequestsAttempted'] == 0
+
+
+def test_observer_distinguishes_legacy_claim_from_actual_http_failure(conn, tmp_path, monkeypatch):
+    import epg_identity_search as identity
+    import epg_rotation_observation as observation
+
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: {
+        'publishedIds': [], 'coverage': {'publishedSnapshotVerifiedLocally': True}})
+    channels = targets()
+    rotation = observation.start(conn, tmp_path, {'version': 'fixture-v1'}, NOW,
+                                 channels=channels, paths={channel['id']: PATH for channel in channels})
+
+    class OfflineOpener:
+        def open(self, request, timeout):
+            raise urllib.error.HTTPError('https://fixture.invalid/', 502, 'private fixture', {},
+                                         io.BytesIO(b'{}'))
+
+    monkeypatch.setattr(identity.urllib.request, 'build_opener', lambda *args: OfflineOpener())
+    closed = run(conn, max_channels=1, transport=s.transport)
+    evidence = closed['processedChannels'][0]['queryObservation']
+    assert evidence['state'] == 'failed'
+    assert evidence['dispatchedAtUtc'] == evidence['responseAtUtc'] == NOW
+    assert closed['safeError'] == 'identity_search_proxy_protocol_unverified'
+    assert 'private fixture' not in repr(evidence) and 'fixture.invalid' not in repr(evidence)
+    observation.finish(conn, tmp_path, rotation, closed, NOW)
+    readback = observation.read(tmp_path / 'rotation-observation.sqlite3')
+    observed = readback['searchCompletion']
+    assert readback['state'] == 'accounted'
+    assert observed['claimed'] == observed['attempted'] == observed['failed'] == 1
+    assert observed['validResponses'] == 0 and observed['uncovered'] == 2
+    assert 'elapsedSeconds' not in observed
+
+
+def test_worker_records_claim_without_dispatch_when_planning_fails(conn, monkeypatch):
+    def invalid(*args):
+        raise ValueError('fixture plan rejected')
+
+    monkeypatch.setattr(w.search, 'plan', invalid)
+    result = run(conn, max_channels=1, transport=lambda *args: pytest.fail('request sent'))
+    item = result['processedChannels'][0]
+    assert item['claimRecorded'] and item['queryObservation'] == {'state': 'not_sent'}

@@ -620,7 +620,8 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
                 retry = finish(conn, claim, {'stage': 'identity', 'query': ''}, None, now,
                                error='auto_search_identity_evidence_requires_review', retry_at=now + 86400)
                 result['processedChannels'].append({'channelId': cid, 'name': channel['name'],
-                    'state': 'invalid_identity_parked', 'auditRecorded': True, 'nextRetryAtUtc': retry})
+                    'state': 'invalid_identity_parked', 'auditRecorded': True, 'nextRetryAtUtc': retry,
+                    'claimRecorded': True, 'queryObservation': {'state': 'not_sent'}})
             continue
         result.update(selectedChannelId=cid, selectedChannelName=channel['name'],
                       selectedCategoryPath=paths[cid], identityReviewed=bool(facts))
@@ -648,6 +649,12 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
         if claim is None:
             continue
         result['claimedChannels'] += 1
+        query_observation = {'state': 'not_sent' if urls else 'unknown'}
+
+        def observe_http(dispatched, received):
+            query_observation.update(state='http_response', dispatchedAtUtc=dispatched,
+                                     responseAtUtc=received)
+
         evidence, error, retry, manual = None, None, None, False
         global_wait = False
         try:
@@ -657,7 +664,11 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
                 add_candidates(request, evidence, urls, int(clock()))
             else:
                 result['aiRequestsAttempted'] += 1
-                evidence = search.decode(transport(settings, request['body']), request, int(clock()))
+                if transport is search.transport:
+                    response = transport(settings, request['body'], observe_http=observe_http, clock=clock)
+                else:
+                    response = transport(settings, request['body'])
+                evidence = search.decode(response, request, int(clock()))
             if cross_index is not None or domestic_index is not None:
                 from epg_cross_search import BRAVE_QUOTA_STATES, DEEPSEEK_TIMEOUT_SECONDS, augment
                 query = request['independentQuery']
@@ -734,6 +745,14 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
         except EpgError:
             item = {'channelId': cid, 'name': channel['name'], 'state': 'stale_result_rejected',
                     'safeError': 'auto_search_stale_claim', 'auditRecorded': False}
+        if query_observation['state'] == 'http_response':
+            query_observation.update(
+                state='valid' if error is None and item.get('searchEvidenceAccepted') else 'failed',
+                finishedAtUtc=int(clock()), sourceSearch=request['stage'] != 'identity',
+            )
+        item['claimRecorded'] = True
+        query_observation['identityHash'] = claim['identity_hash']
+        item['queryObservation'] = query_observation
         result['processedChannels'].append(item)
         # Keep playback priority through identity and validation backoff.
         # The selector excludes protected mappings and expires stale hints.

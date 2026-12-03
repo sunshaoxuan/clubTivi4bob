@@ -1,0 +1,27 @@
+# EPG 自然轮次观测回执
+
+本次以远程 main `a530fdf` 为基线。1.4.10 的正式源码 `97beb3b` 和已发布的应用均不在本次改动范围内。
+
+## 历史账目的边界
+
+PM 提供的历史样本冻结 9,090 个 ID，旧版 `uniqueAttempted` 为 2,466，有 9,049 个延期，最后记录的共享原因是 `identity_search_proxy_protocol_unverified`，状态为 `accounted`。旧版 observer 按 `processedChannels` 项累计 attempts，全局暂停还会把未访问成员标成延期。所有成员具有结账结果且有可验证快照时，observer 写入 `finished`。这证明的是统计结账。生产当时的 HTTP 响应、有效查询数和有效全轮耗时均未核实。源码中的通用 HTTP 错误分支会产生该原因标签，离线 502 夹具可复现该分支。
+
+## 新的读取语义
+
+兼容保留旧 `state`、`uniqueAttempted` 和已结账的 `elapsedSeconds`。`elapsedSecondsScope=accounting` 明确其口径。新增 `searchCompletion`，按冻结 ID 区分认领、已收到 HTTP 响应的查询、有效响应、失败、未知、明确未发送、延期和已验证跳过。记录 HTTP 发送入口与响应返回的时间，仅当收到 HTTP 响应才承认该次发送入口有证据。连接失败或旧记录信息不足时为未知。查询证据只含固定状态、时间和冻结身份摘要。公开覆盖及净新增仍由独立的快照校验决定。
+
+有效身份查询和已知失败都不会单独宣称完成来源查询。只有收到可接受的来源查询结果或在同一冻结身份上验证基线及当前均已公开，才算该成员已覆盖。全局暂停单独记录，保留成员已存在的延期原因及重试时刻。同一批重放去重，跨批可累计实际响应次数而唯一成员只计一次。
+
+## 后续正规计时
+
+PM 后续在授权条件下固定同一目录版本、冻结 ID/身份摘要及起点。保留逐次已证实查询的请求入口、响应和有效完成时刻，按同一轮次和批次去重。只在每个成员都有可核实的有效来源结果或有效跳过，且计时证据无未知尝试时，从最早已证实查询计至最后必要的有效完成。仍有延期且未覆盖的成员时不报告有效全轮时长。保留独立的公开快照覆盖和新增数。本次未在生产执行这些步骤。
+
+## 离线验证
+
+基线运行 `test_global_admission_deferral_is_explicit_and_does_not_count_as_attempt` 通过，证明旧行为在零尝试下仍返回 `accounted`。候选使用合成 HTTP、临时 SQLite、假时钟和合成快照。定向命令退出码 0，12 项通过，136 项未选择。
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider \
+  website/tests/test_epg_rotation_observation.py website/tests/test_epg_auto_search.py \
+  -k 'observation or observer or records_claim'
+```

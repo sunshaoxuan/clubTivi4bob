@@ -202,6 +202,11 @@
     "history_title": "Modifications récentes",
     "history": [
       [
+        "2026-12-04",
+        "v1.4.10 · Protection des sources de lecture",
+        "Les comptes à rebours et les images fixes ne provoquent plus la suppression ni le changement d’un flux qui fonctionne. La récupération intervient toujours si la lecture se bloque réellement."
+      ],
+      [
         "2026-12-01",
         "v1.4.9 · Synchronisation du guide et importation de packs",
         "BobTV synchronise de nouveau le guide des chaînes compatibles et conserve les données en cache encore valides. Un raccourci dans l’application ouvre l’importation des packs."

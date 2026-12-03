@@ -1,8 +1,8 @@
 /// Native build identity retained for compatibility with installed updaters.
-const bobTvVersion = '1.4.9+13';
+const bobTvVersion = '1.4.10+14';
 
 /// Public version shown throughout BobTV.
-const bobTvDisplayVersion = '1.4.9';
+const bobTvDisplayVersion = '1.4.10';
 
 String displayBobTvVersion(String value) =>
     value.replaceAll(RegExp(r'(?<=\d)\+\d+'), '');

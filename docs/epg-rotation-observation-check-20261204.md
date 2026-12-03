@@ -25,3 +25,16 @@ PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider \
   website/tests/test_epg_rotation_observation.py website/tests/test_epg_auto_search.py \
   -k 'observation or observer or records_claim'
 ```
+
+## 离线候选归档
+
+从仓库根目录使用 Python 3.12 和网站测试依赖运行以下命令，输出目录须为新目录。
+
+```sh
+python tools/epg/package_observation_candidate.py "$(git rev-parse HEAD)" /workspace/epg-observation-candidate
+(cd /workspace/epg-observation-candidate && sha256sum -c SHA256SUMS)
+```
+
+归档采用现有后端的 Git tar.gz 格式。打包工具校验 worker、identity search 和 rotation observer 三个文件均来自同一提交，解包后实际导入三个模块。仓库内的其他依赖来自同一提交的独立 Git 检出。归档、来源提交和逐文件 SHA-256 清单保留在输出目录中。
+
+这条离线路径只核验候选。现有正式 stage 和主机激活器共用的 SITE 白名单尚未纳入 identity search 和 rotation observer，主机审批和 before-hash 校验保持原有约束。代码回退基线为 `a530fdf215a7944c1d77e7afb764593fa8f9f565`。生产三文件前态、已批准的回退版本与生产上游响应仍未知。

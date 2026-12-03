@@ -228,7 +228,7 @@ def finish(source, directory, rotation, result, now):
             db.execute('UPDATE rotations SET finished=coalesce(finished,?) WHERE id=?', (now, rotation))
 
 
-def search_progress(db, rotation, members, initial, public):
+def search_progress(db, rotation, rotation_started, members, initial, public):
     has_evidence = db.execute("SELECT 1 FROM sqlite_master WHERE name='search_evidence'").fetchone()
     evidence = {r['channel_id']: dict(r) for r in db.execute(
         'SELECT * FROM search_evidence WHERE rotation_id=?', (rotation,))} if has_evidence else {}
@@ -261,14 +261,20 @@ def search_progress(db, rotation, members, initial, public):
             details[cid] = {key: seen[key] for key in (
                 'claims', 'http_attempts', 'failures', 'unknown', 'not_sent',
                 'first_dispatch', 'last_response', 'first_valid', 'first_source_valid')}
-    state = 'incomplete' if counts['uncovered'] else 'verified_skips_only'
-    result = {**dict(counts), 'state': state, 'evidenceByChannelId': details}
-    if state != 'incomplete' and completed:
-        result['state'] = 'complete'
-    if result['state'] == 'complete' and not counts['unknownAttempts']:
+    coverage_complete = counts['uncovered'] == 0
+    timing_complete = coverage_complete and bool(completed) and counts['unknownAttempts'] == 0
+    state = 'incomplete'
+    if coverage_complete:
+        state = 'complete' if completed else 'verified_skips_only'
+    result = {**counts, 'state': state, 'coverageComplete': coverage_complete,
+              'timingComplete': timing_complete, 'evidenceByChannelId': details}
+    if timing_complete:
         first = min(item[0] for item in completed)
         last = max(item[1] for item in completed)
-        result.update(startedAtUtc=first, finishedAtUtc=last, elapsedSeconds=last - first)
+        result.update(wallClockStartedAtUtc=rotation_started, wallClockFinishedAtUtc=last,
+                      wallClockElapsedSeconds=last - rotation_started,
+                      querySpanStartedAtUtc=first, querySpanFinishedAtUtc=last,
+                      querySpanElapsedSeconds=last - first)
     return result
 
 
@@ -322,7 +328,7 @@ def read(path, rotation=None):
                     if initial is not None and public is not None else None,
                   'members': [{k: m[k] for k in ('channel_id','identity_hash','region_group','outcome',
                                                'reason','retry','attempts','last_at')} for m in members]}
-        result['searchCompletion'] = search_progress(db, row['id'], members, initial, public)
+        result['searchCompletion'] = search_progress(db, row['id'], row['started'], members, initial, public)
         result['latestBatches'] = []
         for batch in db.execute('SELECT started,finished,receipt FROM batches WHERE rotation_id=? '
                                 'ORDER BY started DESC LIMIT 20', (row['id'],)):

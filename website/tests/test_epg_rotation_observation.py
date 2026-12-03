@@ -58,7 +58,9 @@ def test_natural_batches_stay_open_until_due_ids_accounted(tmp_path, monkeypatch
     assert result['addedPublishedChannelIds'] == ['added']
     assert result['searchCompletion']['unknownAttempts'] == 1
     assert result['searchCompletion']['attempted'] == 0
-    assert 'elapsedSeconds' not in result['searchCompletion']
+    assert result['searchCompletion']['coverageComplete'] is False
+    assert result['searchCompletion']['timingComplete'] is False
+    assert not any(key.startswith(('wallClock', 'querySpan')) for key in result['searchCompletion'])
     assert result['batchCount'] == 2
     assert len(result['latestBatches']) == 2
     assert result['latestBatches'][0]['attemptedIds'] == ['due']
@@ -84,7 +86,7 @@ def test_global_admission_deferral_is_explicit_and_does_not_count_as_attempt(tmp
     assert result['elapsedSecondsScope'] == 'accounting'
     evidence = result['searchCompletion']
     assert evidence['state'] == 'incomplete' and evidence['uncovered'] == evidence['deferred'] == 2
-    assert evidence['attempted'] == 0 and 'elapsedSeconds' not in evidence
+    assert evidence['attempted'] == 0 and 'wallClockElapsedSeconds' not in evidence and 'querySpanElapsedSeconds' not in evidence
     assert list(db.iterdump()) == before
 
 
@@ -244,20 +246,31 @@ def test_search_evidence_deduplicates_batches_and_resumes_after_accounting(tmp_p
 
     failed = finish(121, item('failed', 122))['searchCompletion']
     assert failed['attempted'] == failed['failed'] == 1
-    assert failed['state'] == 'incomplete' and 'elapsedSeconds' not in failed
+    assert failed['state'] == 'incomplete' and 'wallClockElapsedSeconds' not in failed and 'querySpanElapsedSeconds' not in failed
 
     identity = finish(141, item('valid', 142))['searchCompletion']
     assert identity['validResponses'] == 1 and identity['state'] == 'incomplete'
-    assert 'elapsedSeconds' not in identity
+    assert 'wallClockElapsedSeconds' not in identity and 'querySpanElapsedSeconds' not in identity
 
     final = finish(161, item('valid', 162, source_search=True))
     evidence = final['searchCompletion']
     assert evidence['state'] == 'complete'
     assert evidence['attempted'] == evidence['validResponses'] == evidence['verifiedSkips'] == 1
     assert evidence['evidenceByChannelId']['due']['http_attempts'] == 3
-    assert evidence['startedAtUtc'] == 122 and evidence['finishedAtUtc'] == 164
-    assert evidence['elapsedSeconds'] == 42
+    assert evidence['coverageComplete'] is True and evidence['timingComplete'] is True
+    assert evidence['wallClockStartedAtUtc'] == 100 and evidence['wallClockFinishedAtUtc'] == 164
+    assert evidence['wallClockElapsedSeconds'] == 64
+    assert evidence['querySpanStartedAtUtc'] == 122 and evidence['querySpanFinishedAtUtc'] == 164
+    assert evidence['querySpanElapsedSeconds'] == 42
     assert final['batchCount'] == 4 and final['baselinePublicCount'] == final['latestPublicCount'] == 1
+
+
+    with sqlite3.connect(path) as observer_db:
+        observer_db.execute("UPDATE search_evidence SET unknown=1 WHERE channel_id='due'")
+    uncertain = observation.read(path)['searchCompletion']
+    assert uncertain['unknownAttempts'] == 1
+    assert uncertain['coverageComplete'] is True and uncertain['timingComplete'] is False
+    assert not any(key.startswith(('wallClock', 'querySpan')) for key in uncertain)
 
 
 def test_old_database_has_unknown_attempts_and_read_does_not_migrate(tmp_path, monkeypatch):
@@ -274,4 +287,6 @@ def test_old_database_has_unknown_attempts_and_read_does_not_migrate(tmp_path, m
     assert path.read_bytes() == before
     assert result['searchCompletion']['unknownAttempts'] == 1
     assert result['searchCompletion']['attempted'] == 0
-    assert 'elapsedSeconds' not in result['searchCompletion']
+    assert result['searchCompletion']['coverageComplete'] is False
+    assert result['searchCompletion']['timingComplete'] is False
+    assert not any(key.startswith(('wallClock', 'querySpan')) for key in result['searchCompletion'])

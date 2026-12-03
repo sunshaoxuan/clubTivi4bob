@@ -110,7 +110,7 @@ def test_inventory_api_and_global_tombstones(tmp_path, monkeypatch):
     app.include_router(catalog_inventory.router)
     client = TestClient(app)
     body = {"schemaVersion": 1, "fingerprint": "a" * 64,
-            "routes": [route(blocked=True)]}
+            "routes": [{**route(blocked=True), "reason": "user_reported_wrong_content"}]}
     assert client.post("/api/v1/channel-catalog/inventory", json=body).status_code == 202
     assert client.get("/api/v1/channel-catalog/blocked").json()["urls"] == [route()["url"]]
     body["fingerprint"] = 123

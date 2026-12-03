@@ -191,24 +191,33 @@ class AppDatabase extends _$AppDatabase {
           : operation == 'DELETE'
           ? 'AND NOT EXISTS(SELECT 1 FROM channels WHERE stream_url=OLD.stream_url)'
           : '';
+      if (operation == 'DELETE') {
+        await customStatement('DROP TRIGGER IF EXISTS shared_sync_delete');
+      }
+      final deleteReason = operation == 'DELETE'
+          ? "'reason','channel_row_deleted',"
+          : '';
       await customStatement(
         '''CREATE TRIGGER IF NOT EXISTS shared_sync_${operation.toLowerCase()}
         AFTER $operation ON channels WHEN (SELECT suppressed FROM shared_sync_control WHERE id=1)=0
         AND ${eligible.replaceAll('NEW.', '$owner.')} $changed BEGIN
         INSERT INTO shared_sync_outbox(id,coalesce_key,url,kind,payload)
         VALUES(lower(hex(randomblob(16))), '$kind:'||$owner.stream_url, $owner.stream_url,'$kind',
-        json_object('name',$owner.name,'group',COALESCE($owner.group_title,'其他'),'source',$owner.provider_id,'epgId',$owner.tvg_id,'logoUrl',$owner.tvg_logo))
+        json_object(${deleteReason}'name',$owner.name,'group',COALESCE($owner.group_title,'其他'),'source',$owner.provider_id,'epgId',$owner.tvg_id,'logoUrl',$owner.tvg_logo))
         ON CONFLICT(coalesce_key) DO UPDATE SET id=excluded.id,payload=excluded.payload;
         END''',
       );
     }
     for (final operation in ['INSERT', 'UPDATE']) {
       await customStatement(
+        'DROP TRIGGER IF EXISTS shared_sync_retire_${operation.toLowerCase()}',
+      );
+      await customStatement(
         '''CREATE TRIGGER IF NOT EXISTS shared_sync_retire_${operation.toLowerCase()}
-      AFTER $operation ON blocked_stream_routes WHEN NEW.reason NOT LIKE 'private:%' AND NEW.reason!='shared_catalog_retired'
+      AFTER $operation ON blocked_stream_routes WHEN NEW.reason NOT LIKE 'private:%' AND NEW.reason NOT IN ('shared_catalog_retired','static_advertising_frame')
       AND (SELECT suppressed FROM shared_sync_control WHERE id=1)=0 BEGIN
-      INSERT INTO shared_sync_outbox(id,coalesce_key,url,kind,payload) VALUES(lower(hex(randomblob(16))), 'retire:'||NEW.stream_url,NEW.stream_url,'retire','{}')
-      ON CONFLICT(coalesce_key) DO UPDATE SET id=excluded.id; END''',
+      INSERT INTO shared_sync_outbox(id,coalesce_key,url,kind,payload) VALUES(lower(hex(randomblob(16))), 'retire:'||NEW.stream_url,NEW.stream_url,'retire',json_object('reason',NEW.reason))
+      ON CONFLICT(coalesce_key) DO UPDATE SET id=excluded.id,payload=excluded.payload; END''',
       );
     }
     await customStatement(
@@ -1402,25 +1411,15 @@ class AppDatabase extends _$AppDatabase {
     return deleteChannelsByIds(matches.map((channel) => channel.id));
   }
 
-  Future<int> blockAndDeleteChannelRoute(
-    String channelId,
-    String streamUrl,
-  ) async {
-    final owner = await (select(
-      channels,
-    )..where((table) => table.id.equals(channelId))).getSingleOrNull();
-    if (owner == null) return 0;
-    return blockAndDeleteStreamUrl(
-      streamUrl,
-      reason: 'static_advertising_frame',
-    );
-  }
-
   /// Rejects one endpoint and all equivalent URL spellings across providers.
   Future<int> blockAndDeleteStreamUrl(
     String streamUrl, {
     required String reason,
   }) async {
+    if (reason == 'static_advertising_frame' ||
+        reason == 'private:static_advertising_frame') {
+      return 0;
+    }
     return transaction(() async {
       streamUrl = canonicalRouteUrl(streamUrl);
       // Legacy spellings are checked only during this explicit retirement action.
@@ -1476,9 +1475,10 @@ class AppDatabase extends _$AppDatabase {
       canonicalRouteUrl(route.streamUrl),
   };
 
-  Future<Set<String>> getSharedBlockedStreamUrls() async => {
+  Future<Set<String>> getSharedBlockedStreamUrls({String? reason}) async => {
     for (final route in await select(blockedStreamRoutes).get())
-      if (!route.reason.startsWith('private:'))
+      if (!route.reason.startsWith('private:') &&
+          (reason == null || route.reason == reason))
         canonicalRouteUrl(route.streamUrl),
   };
 

@@ -47,6 +47,9 @@ def test_receiver_rejects_drift_and_cleans_staging_after_activation(tmp_path, mo
     receiver.receive(BytesIO(packet.getvalue()), *args, scratch=scratch)
     assert len(launches) == 1
     assert list(scratch.iterdir()) == []
+    with pytest.raises(ValueError, match='release_commit_mismatch'):
+        receiver.receive(BytesIO(packet.getvalue()), 'b' * 40, *args[1:], scratch=scratch)
+    assert len(launches) == 1
     existing.write_text('unreviewed drift')
     with pytest.raises(ValueError, match='production_baseline_mismatch: website/epg_store.py'):
         receiver.receive(BytesIO(packet.getvalue()), *args, scratch=scratch)

@@ -6,7 +6,7 @@ import tarfile
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / 'deploy'))
-from activate_approved_backend import activate, digest
+from activate_approved_backend import EPG_OBSERVATION_FILES, activate, digest
 
 SITE_FILE = 'website/epg_store.py'
 SUBTITLE_FILE = 'tools/live_subtitles/discovery_worker.py'
@@ -118,3 +118,37 @@ def test_explicit_recovery_starts_expected_inactive_consumers(release):
     control = Interrupted()
     activate(*release, control=control, jobs=('active', 'inactive'), consumers=(SERVICE,), recover=True)
     assert control.actions[-3:] == [('start', SERVICE), ('is-active', SERVICE), ('start', 'active.timer')]
+
+
+@pytest.mark.parametrize('fault, expected', [
+    ('missing_plan_module', 'incomplete_epg_observation_release'),
+    ('missing_archive_module', 'approved_file_missing_from_archive'),
+    ('wrong_candidate_hash', 'archive_digest_mismatch'),
+    ('live_drift', 'live_digest_mismatch'),
+    ('absent_before', 'epg_observation_requires_existing_file'),
+])
+def test_epg_group_rejects_invalid_release_before_touching_units(release, fault, expected):
+    archive, _, roots = release
+    before = b'old = True\n'
+    contents = dict.fromkeys(sorted(EPG_OBSERVATION_FILES), b'new = True\n')
+    plan = {name: {'before': [digest(before)], 'after': digest(content)}
+            for name, content in contents.items()}
+    for name in plan:
+        (roots['website'] / Path(name).name).write_bytes(before)
+    first = min(plan)
+    if fault == 'missing_plan_module':
+        del plan[first]
+        del contents[first]
+    elif fault == 'missing_archive_module':
+        del contents[first]
+    elif fault == 'wrong_candidate_hash':
+        contents[first] = b'wrong commit\n'
+    elif fault == 'live_drift':
+        (roots['website'] / Path(first).name).write_bytes(b'live drift\n')
+    elif fault == 'absent_before':
+        plan[first]['before'].append(None)
+    bundle(archive, contents)
+    control = System()
+    with pytest.raises(ValueError, match=expected):
+        run((archive, plan, roots), control)
+    assert control.actions == []

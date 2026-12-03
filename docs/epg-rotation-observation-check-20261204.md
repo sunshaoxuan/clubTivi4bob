@@ -37,4 +37,12 @@ python tools/epg/package_observation_candidate.py "$(git rev-parse HEAD)" /works
 
 归档采用现有后端的 Git tar.gz 格式。打包工具校验 worker、identity search 和 rotation observer 三个文件均来自同一提交，解包后实际导入三个模块。仓库内的其他依赖来自同一提交的独立 Git 检出。归档、来源提交和逐文件 SHA-256 清单保留在输出目录中。
 
-这条离线路径只核验候选。现有正式 stage 和主机激活器共用的 SITE 白名单尚未纳入 identity search 和 rotation observer，主机审批和 before-hash 校验保持原有约束。代码回退基线为 `a530fdf215a7944c1d77e7afb764593fa8f9f565`。生产三文件前态、已批准的回退版本与生产上游响应仍未知。
+这条离线路径只核验候选。正式归档使用下方描述的工作流及主机审批。
+
+## 正式候选与主机准备
+
+PM 于 2026-12-03 22:41:06 UTC 只读核对三份生产源码，三份均逐字匹配 `a530fdf215a7944c1d77e7afb764593fa8f9f565`。前态摘要采用这次核验的 SHA-256。正式打包在任一组内文件入选时，从同一 Git 提交归档三份，并省去与记录前态一致的历史文件。主机仍按即将激活的提交和逐文件 before/after SHA-256 审批。
+
+生产发布由 PM 操作。先核验主机 receiver 和 activator 已同步本 PR 的代码，保持现有 root 所有权与入口限制。审批配置须以正式 stage 的 `source-commit` 为键，允许且仅允许归档清单中的文件。使用每个文件的已核 before 与该提交的 after；若合并产生新 SHA，以正式 stage 的提交及其测试结果为准。
+
+激活会暂停配置中的计时器和 worker，验收消费者后恢复原先运行的计时器。保留现有观测库、source research 库和 checkpoint；不重置轮次、不手动启动全库。PM 在自然批次边界核对轮次 ID、checkpoint 和新增覆盖。激活失败时使用现有内存恢复；独立回退须用批准的 GitHub 源码和精确哈希。

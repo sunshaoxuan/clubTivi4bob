@@ -1,0 +1,29 @@
+name: BobTV Visual Route Safety
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  flutter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Test low-motion playback and route synchronization
+        run: >-
+          flutter test --no-pub
+          test/static_frame_detector_test.dart
+          test/playback_stall_detector_test.dart
+          test/retired_route_guard_test.dart
+          test/channel_inventory_sync_service_test.dart

@@ -34,10 +34,5 @@ jobs:
         with:
           name: bobtv-resolved-pubspec-lock
           path: pubspec.lock
-      - name: Test low-motion playback and route safety
-        run: >-
-          flutter test test/static_frame_detector_test.dart
-          test/playback_stall_detector_test.dart
-          test/retired_route_guard_test.dart
       - run: flutter test
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings

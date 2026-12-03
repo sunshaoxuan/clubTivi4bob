@@ -378,7 +378,9 @@ class ChannelInventorySyncService {
       final categories = await ChannelCategoryAiService().cachedCategories();
       final manualCategories = await ManualChannelCategory.load();
       final countries = await ChannelCountryAiService().cachedCountries();
-      final blocked = await database.getSharedBlockedStreamUrls();
+      final blocked = await database.getSharedBlockedStreamUrls(
+        reason: 'user_reported_wrong_content',
+      );
       final eligibleProviders = {
         for (final provider in await database.getAllProviders())
           if (isSharedInventoryProvider(
@@ -451,6 +453,8 @@ class ChannelInventorySyncService {
                 ? null
                 : success.millisecondsSinceEpoch ~/ 1000,
             'blocked': blocked.contains(channel.streamUrl),
+            if (blocked.contains(channel.streamUrl))
+              'reason': 'user_reported_wrong_content',
           });
         }
         if (batch.isNotEmpty) {
@@ -495,6 +499,7 @@ class ChannelInventorySyncService {
                   'group': '其他',
                   'source': 'BobTV 用户淘汰',
                   'blocked': true,
+                  'reason': 'user_reported_wrong_content',
                 },
               )
               .toList(),
@@ -527,7 +532,10 @@ class ChannelInventorySyncService {
     if (UserSourcePolicy.enabled) return;
     if (_disposed || !BobTvApiClient.isPublicCatalogUrl(url)) return;
     try {
-      if (!(await database.getSharedBlockedStreamUrls()).contains(url)) return;
+      final reported = await database.getSharedBlockedStreamUrls(
+        reason: 'user_reported_wrong_content',
+      );
+      if (!reported.contains(url)) return;
       if (fingerprintOverride == null) {
         await ClientFingerprintService.instance.initialize();
       }
@@ -544,6 +552,7 @@ class ChannelInventorySyncService {
             'group': '其他',
             'source': 'BobTV 用户淘汰',
             'blocked': true,
+            'reason': 'user_reported_wrong_content',
           },
         ],
       );

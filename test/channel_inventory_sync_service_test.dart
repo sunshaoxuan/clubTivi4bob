@@ -216,7 +216,7 @@ void main() {
     );
     await database.blockAndDeleteStreamUrl(
       'https://media.example.org/0.m3u8',
-      reason: 'test',
+      reason: 'user_reported_wrong_content',
     );
     await service.sync();
     expect(service.state.value.error, isFalse);

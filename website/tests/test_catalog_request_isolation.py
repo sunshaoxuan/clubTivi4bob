@@ -15,7 +15,7 @@ import network_routes
 
 URL = 'https://media.example.org/fixture.m3u8'
 EVENT = {'schemaVersion': 1, 'fingerprint': 'a' * 64,
-    'events': [{'id': 'b' * 32, 'url': URL, 'kind': 'retire'}]}
+    'events': [{'id': 'b' * 32, 'url': URL, 'kind': 'retire', 'reason': 'user_reported_wrong_content'}]}
 
 
 def application(tmp_path, monkeypatch):
@@ -91,3 +91,36 @@ def test_busy_writer_queues_and_preserves_idempotent_retirement(tmp_path, monkey
     with inventory.database(tmp_path) as conn:
         assert conn.execute('SELECT count(*) FROM sync_receipts').fetchone()[0] == 1
         assert conn.execute('SELECT blocked FROM routes').fetchone()[0] == 1
+
+
+def test_legacy_visual_tombstones_cannot_remove_public_routes(tmp_path, monkeypatch):
+    app = application(tmp_path, monkeypatch)
+    client = TestClient(app)
+    body = {'schemaVersion': 1, 'fingerprint': 'a' * 64}
+    route = {'url': URL, 'name': 'Fixture', 'group': '其他', 'source': 'Fixture'}
+    assert client.post('/api/v1/channel-catalog/inventory',
+                       json={**body, 'routes': [{**route, 'blocked': False}]}).json()['accepted'] == 1
+    for reason in ({}, {'reason': 'static_advertising_frame'}):
+        assert client.post('/api/v1/channel-catalog/inventory',
+                           json={**body, 'routes': [{**route, 'blocked': True, **reason}]}).json()['skipped'] == 1
+    events = [
+        {'id': f'{i:032x}', 'kind': kind, 'url': URL, **reason}
+        for i, (kind, reason) in enumerate([
+            ('retire', {}), ('delete', {}), ('retire', {'reason': 'static_advertising_frame'}),
+            ('delete', {'reason': 'static_advertising_frame'}),
+        ], 1)
+    ]
+    response = client.post('/api/v1/channel-catalog/events', json={**body, 'events': events})
+    assert response.status_code == 202
+    assert [r['status'] for r in response.json()['receipts']] == ['rejected'] * 4
+    # Old inbox jobs use the same policy after the server is upgraded.
+    from catalog_event_queue import enqueue, drain
+    enqueue(tmp_path, dict(body, events=[{**event, 'id': 'f' + event['id']} for event in events[:2]]))
+    assert drain(tmp_path)['processed'] == 1
+    with inventory.database(tmp_path) as conn:
+        row = conn.execute('SELECT blocked,deleted,revision,failure_votes FROM routes').fetchone()
+        assert tuple(row) == (0, 0, 0, 0)
+    explicit = {'id': 'e' * 32, 'url': URL, 'kind': 'retire', 'reason': 'user_reported_wrong_content'}
+    response = client.post('/api/v1/channel-catalog/events', json={**body, 'events': [explicit]})
+    assert response.json()['receipts'][0]['status'] == 'applied'
+    assert client.get('/api/v1/channel-catalog/blocked').json()['urls'] == [URL]

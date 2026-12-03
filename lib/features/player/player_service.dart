@@ -65,6 +65,26 @@ class AlternativePreviewState {
   bool get ready => controller != null;
 }
 
+/// Reports one low-motion observation for a playback session.
+class LowMotionFrameSequence {
+  List<int>? _previous;
+  int _matches = 0;
+  bool _reported = false;
+
+  bool add(List<int> fingerprint) {
+    if (_reported || fingerprint.isEmpty) return false;
+    final previous = _previous;
+    _previous = fingerprint;
+    _matches = previous != null &&
+            PlayerService.framesAreNearlyIdentical(previous, fingerprint)
+        ? _matches + 1
+        : 0;
+    if (_matches < 3) return false;
+    _reported = true;
+    return true;
+  }
+}
+
 /// Manages video playback with stream failover support.
 class PlayerService {
   // Debug-only instrumentation is excluded from release builds.
@@ -414,8 +434,7 @@ class PlayerService {
   Timer? _qualityCheckTimer;
   Timer? _videoCheckTimer;
   Timer? _staticFrameTimer;
-  List<int>? _lastFrameFingerprint;
-  int _staticFrameMatches = 0;
+  LowMotionFrameSequence _lowMotionFrames = LowMotionFrameSequence();
   bool _staticFrameSampleBusy = false;
 
   /// Broadcast current stream URL changes (for UI like failover dialog).
@@ -607,11 +626,6 @@ class PlayerService {
   void Function(String channelName)? onSourcesExhausted;
   void Function(String? channelId, String url, bool playable)?
       onReviewedPlaybackVerdict;
-
-  /// Called after four matching frame samples show a route has displayed the
-  /// same picture for roughly one minute.
-  Future<int> Function(String channelId, String streamUrl)?
-  onStaticStreamDetected;
 
   /// The channel ID that failover most recently switched to, if available.
   String? lastFailoverChannelId;
@@ -2498,8 +2512,7 @@ class PlayerService {
   void _resetStaticFrameMonitor() {
     _staticFrameTimer?.cancel();
     _staticFrameTimer = null;
-    _lastFrameFingerprint = null;
-    _staticFrameMatches = 0;
+    _lowMotionFrames = LowMotionFrameSequence();
     _staticFrameSampleBusy = false;
   }
 
@@ -2518,39 +2531,22 @@ class PlayerService {
       _staticFrameSampleBusy = true;
       try {
         final pixels = await player.screenshot(format: null);
+        if (playGeneration != _playGeneration || _currentUrl != expectedUrl) {
+          return;
+        }
         if (pixels == null || pixels.isEmpty) return;
         final fingerprint = frameFingerprint(pixels, width, height);
-        if (fingerprint.isEmpty) return;
-        final previous = _lastFrameFingerprint;
-        _lastFrameFingerprint = fingerprint;
-        if (previous != null &&
-            framesAreNearlyIdentical(previous, fingerprint)) {
-          _staticFrameMatches++;
-        } else {
-          _staticFrameMatches = 0;
-        }
-        if (_staticFrameMatches < 3) return;
+        if (!_lowMotionFrames.add(fingerprint)) return;
 
         _staticFrameTimer?.cancel();
         _staticFrameTimer = null;
-        for (var i = 0; i < 4; i++) {
-          _healthTracker?.recordStall(expectedUrl);
-        }
-        AppDiagnostics.instance.log('static_stream_detected', {
+        // A countdown, test card, or still broadcast may make normal progress
+        // with nearly identical frames. This observation is diagnostic only.
+        AppDiagnostics.instance.log('low_motion_frame_observed', {
           'channel': _currentChannelName,
           'stream': AppDiagnostics.summarizeStreamUrl(expectedUrl),
           'sampleSeconds': 60,
         });
-        final channelId = _currentChannelId;
-        if (channelId != null && onStaticStreamDetected != null) {
-          final deleted = await onStaticStreamDetected!(channelId, expectedUrl);
-          AppDiagnostics.instance.log('static_stream_removed', {
-            'channel': _currentChannelName,
-            'deletedRoutes': deleted,
-          });
-        }
-        onFailover?.call('检测到长期静止画面，已移除该线路');
-        await _autoFailover();
       } catch (error, stackTrace) {
         AppDiagnostics.instance.recordError(
           'static_frame_monitor',
@@ -3511,7 +3507,6 @@ final playerServiceProvider = Provider<PlayerService>((ref) {
     final alternatives = ref.read(streamAlternativesProvider);
     final health = ref.read(streamHealthTrackerProvider);
     service.configureFailover(alternatives, health);
-    service.onStaticStreamDetected = database.blockAndDeleteChannelRoute;
     final community = ref.read(bobTvCommunityProvider);
     service.onReviewedPlaybackVerdict = (channelId, url, playable) {
       unawaited(community.reportPlayback(

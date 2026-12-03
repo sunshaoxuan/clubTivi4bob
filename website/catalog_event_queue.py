@@ -70,7 +70,7 @@ def drain(root, now=None):
     for job in jobs:
         try:
             payload = json.loads(job['body'])
-            ingest_events(payload['events'], payload['fingerprint'], root, busy_timeout=1)
+            ingest_events(payload['events'], payload['fingerprint'], root, busy_timeout=1, client_events=True)
         except (sqlite3.OperationalError, HTTPException) as error:
             if isinstance(error, HTTPException) and error.status_code in (413, 422):
                 # Invalid work cannot block valid following jobs. Clients still

@@ -112,7 +112,7 @@ def database(data_dir=None, *, timeout=30):
         conn.close()
 
 
-def ingest(rows, fingerprint, data_dir=None, *, busy_timeout=30):
+def ingest(rows, fingerprint, data_dir=None, *, busy_timeout=30, client_events=False):
     now = int(time.time())
     accepted = 0
     skipped = 0
@@ -127,6 +127,8 @@ def ingest(rows, fingerprint, data_dir=None, *, busy_timeout=30):
                        for value, limit in ((name, 128), (group, 192), (source, 128))):
                 raise ValueError()
             if type(row.get("blocked")) is not bool: raise ValueError()
+            if row["blocked"] and client_events and row.get("reason") != 'user_reported_wrong_content':
+                raise ValueError('Unverified client inventory tombstone')
             playable = row.get("playableAt")
             if playable is not None and (type(playable) is not int or playable > now + 300 or playable < 0): raise ValueError()
             epg = row.get("epgId")
@@ -178,13 +180,13 @@ async def inventory(request: Request):
         if not isinstance(rows, list) or not 1 <= len(rows) <= 200: raise ValueError()
     except (ValueError, TypeError):
         raise HTTPException(422, "Invalid inventory batch") from None
-    receipt = await run_in_threadpool(_bounded_write, ingest, rows, payload['fingerprint'])
+    receipt = await run_in_threadpool(_bounded_write, ingest, rows, payload['fingerprint'], client_events=True)
     return JSONResponse(receipt, status_code=202)
 
 
-def _bounded_write(operation, *args):
+def _bounded_write(operation, *args, **kwargs):
     try:
-        return operation(*args, busy_timeout=1)
+        return operation(*args, busy_timeout=1, **kwargs)
     except sqlite3.OperationalError as error:
         if getattr(error, 'sqlite_errorcode', 0) & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise HTTPException(503, 'Channel state temporarily busy', headers={'Retry-After': '1'}) from None
@@ -233,7 +235,7 @@ async def route_state(request: Request):
                          'checkedAt': int(time.time())}, headers={'Cache-Control': 'no-store'})
 
 
-def ingest_events(events, fingerprint, data_dir=None, *, busy_timeout=30):
+def ingest_events(events, fingerprint, data_dir=None, *, busy_timeout=30, client_events=False):
     reporter = hashlib.sha256(fingerprint.encode()).hexdigest()
     receipts = []
     with database(data_dir, timeout=busy_timeout) as conn:
@@ -259,6 +261,14 @@ def ingest_events(events, fingerprint, data_dir=None, *, busy_timeout=30):
             try:
                 url = validate_media_url(event.get('url'))
                 kind = event.get('kind')
+                if kind in ('delete', 'retire'):
+                    reason = event.get('reason')
+                    expected = 'channel_row_deleted' if kind == 'delete' else 'user_reported_wrong_content'
+                    # Legacy static-frame removal queued both an unlabelled
+                    # retire and an unlabelled delete. Neither proves intent.
+                    if reason in ('static_advertising_frame', 'private:static_advertising_frame') or (
+                            client_events and reason != expected):
+                        raise ValueError('Unverified destructive route change')
                 digest = hashlib.sha256(url.encode()).hexdigest()
                 row = conn.execute('SELECT * FROM routes WHERE digest=?', (digest,)).fetchone()
                 if kind in ('merge', 'transfer'):
@@ -448,7 +458,7 @@ async def sync_events(request: Request, background_tasks: BackgroundTasks):
     if receipt is not None:
         return JSONResponse(receipt, status_code=202)
     try:
-        receipt = await run_in_threadpool(_bounded_write, ingest_events, events, payload['fingerprint'])
+        receipt = await run_in_threadpool(_bounded_write, ingest_events, events, payload['fingerprint'], client_events=True)
     except HTTPException as error:
         if error.status_code != 503 or error.detail != 'Channel state temporarily busy':
             raise

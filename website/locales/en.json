@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-04",
+        "v1.4.10 · Playback route protection",
+        "Countdowns and still pictures no longer cause BobTV to remove a working stream or switch away. Playback recovery still responds if playback actually stalls."
+      ],
+      [
         "2026-12-01",
         "v1.4.9 · Programme guide and resource imports",
         "BobTV again syncs the guide for matching channels and keeps valid cached listings. An in-app shortcut opens resource package import."

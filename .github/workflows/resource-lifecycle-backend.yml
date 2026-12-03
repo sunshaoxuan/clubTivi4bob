@@ -67,19 +67,34 @@ jobs:
           stage="$RUNNER_TEMP/bobtv-backend"
           mkdir "$stage"
           python3 - "$GITHUB_SHA" "$stage" > "$stage/runtime-files" <<'PYTHON'
+          import hashlib
           import json
           from pathlib import Path
           import subprocess
           import sys
           sys.path.insert(0, "website/deploy")
-          from activate_approved_backend import SITE, SUBTITLES
+          from activate_approved_backend import DIGEST, EPG_OBSERVATION_FILES, SITE, SUBTITLES
           approved = {f"website/{name}" for name in SITE} | {f"tools/live_subtitles/{name}" for name in SUBTITLES}
           changed = subprocess.check_output([
               "git", "diff", "--name-only", "--diff-filter=AM",
               "707632fbad01de86fe1277b8c6ab6035073156e0", sys.argv[1],
           ], text=True).splitlines()
-          selected = sorted(approved.intersection(changed))
           observed = json.loads(Path("docs/resource-lifecycle-production-source-hashes-20261203.json").read_text())
+          selected = approved.intersection(changed)
+          if selected & EPG_OBSERVATION_FILES:
+              for name in EPG_OBSERVATION_FILES:
+                  before = observed[name]
+                  if not isinstance(before, str) or not DIGEST.fullmatch(before):
+                      raise ValueError(f"missing verified EPG production baseline: {name}")
+              selected.update(EPG_OBSERVATION_FILES)
+              # Avoid redeploying historical files that already match the recorded live bytes.
+              selected = {
+                  name for name in selected
+                  if name in EPG_OBSERVATION_FILES or observed[name] != hashlib.sha256(
+                      subprocess.check_output(["git", "show", f"{sys.argv[1]}:{name}"])
+                  ).hexdigest()
+              }
+          selected = sorted(selected)
           Path(sys.argv[2], "PRODUCTION-BASELINE.json").write_text(
               json.dumps({name: observed[name] for name in selected}, indent=2) + "\n")
           for name in selected:

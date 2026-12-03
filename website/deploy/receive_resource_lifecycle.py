@@ -12,7 +12,7 @@ import sys
 import tarfile
 import tempfile
 
-from activate_approved_backend import DIGEST, MAX_FILES, read_candidate, target_for
+from activate_approved_backend import DIGEST, EPG_OBSERVATION_FILES, MAX_FILES, read_candidate, target_for
 
 ENVELOPE = {'backend.tar.gz', 'source-commit', 'PRODUCTION-BASELINE.json', 'SHA256SUMS'}
 MAX_ENVELOPE_BYTES = 128 * 1024 * 1024
@@ -66,6 +66,8 @@ def receive(source, commit, roots, lock_path, activator, *, scratch=None):
         if not isinstance(baseline, dict) or not 0 < len(baseline) <= MAX_FILES:
             raise ValueError('invalid_production_baseline')
         for name, expected in baseline.items():
+            if name in EPG_OBSERVATION_FILES and expected is None:
+                raise ValueError('epg_observation_requires_existing_file: ' + name)
             if expected is not None and (not isinstance(expected, str) or not DIGEST.fullmatch(expected)):
                 raise ValueError('invalid_production_baseline_hash')
             path = target_for(name, roots)

@@ -186,7 +186,7 @@ def validate_settings(settings):
     request_body(settings.get('model'))
 
 
-def transport(settings, body):
+def transport(settings, body, *, observe_http=None, clock=time.time):
     """One request, no internal retry or model fallback. Budget is reserved by caller."""
     validate_settings(settings)
     from server_worker import LocalTlsHandler, NoRedirect
@@ -201,9 +201,14 @@ def transport(settings, body):
         raise TimeoutError('bounded_identity_search_deadline')
     prior = signal.signal(signal.SIGALRM, deadline)
     signal.alarm(45)
+    dispatched = None
     try:
         parser = ResponseStream()
-        with urllib.request.build_opener(*handlers).open(req, timeout=35) as response:
+        opener = urllib.request.build_opener(*handlers)
+        dispatched = int(clock()) if observe_http is not None else None
+        with opener.open(req, timeout=35) as response:
+            if observe_http is not None:
+                observe_http(dispatched, int(clock()))
             if response.geturl() != req.full_url or response.status != 200:
                 raise EpgError('identity_search_unexpected_response')
             if response.headers.get('Content-Encoding', 'identity').lower() != 'identity':
@@ -215,6 +220,8 @@ def transport(settings, body):
                 parser.feed(chunk)
         return parser.finish()
     except urllib.error.HTTPError as exc:
+        if dispatched is not None:
+            observe_http(dispatched, int(clock()))
         code = None
         try:
             payload = json.loads(exc.read(4097))

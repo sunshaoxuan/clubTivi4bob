@@ -16,6 +16,8 @@
   "website/channel_catalog.py": "e70639d86b848bcd847b76f0bf87cdded91afa46262740191f3edce8aed687d8",
   "website/epg_auto_search_worker.py": "ef22d3e86c204f901eedb47a8cda9d6e991a3f4d246ce2dfd850171f3c74fa83",
   "website/epg_catalog.py": "c386889d83872b6122fb77671d729028be679cdbdfa675c5c07850ac9e65e96b",
+  "website/epg_identity_search.py": "829843aa657b2cf321d9b93478a15faff1c5c402d151e180155a43f47189bf4a",
+  "website/epg_rotation_observation.py": "0972a7969084e14ec47e5ccd4cf0714b1d640eb0187b3621bf988ae95d406c6b",
   "website/epg_store.py": "58583a82cd23dbd9ac706c9ba091ad4e8443091dd20de4dcc8a69ccdd8ae55f2",
   "website/prune.py": "42d315d79ac0df0dc4b100e991731ce7260856f048e1285f93aa9a24b14662de",
   "website/publish_channel_catalog.py": "951d7caa904344ab0153de386db25eae4f22960b36fafab1abb46a9b06e3eed9",

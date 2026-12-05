@@ -1,0 +1,102 @@
+{
+  "version": "1.4.11+15",
+  "displayVersion": "1.4.11",
+  "sourceCommit": "43d67820f02d2baa7d263df536f60816b3039fd6",
+  "publishedAtUtc": "2026-12-05T14:12:20Z",
+  "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.11",
+  "windowsActionsRun": 47526137958,
+  "platforms": [
+    "windows-x64",
+    "windows-arm64",
+    "macos-x64",
+    "macos-arm64",
+    "android-arm",
+    "android-arm64",
+    "android-x64"
+  ],
+  "assetSha256": {
+    "BobTV-1.4.11-android-arm.apk": "fb4dc580f81276257fb43ae835c5f1b2db3a23b6e658e92b6f00f8df99edc1ca",
+    "BobTV-1.4.11-android-arm64.apk": "3244fe6376f76b0df44ac4a3b0bed51398afb326614cbbec0e6b1862f50124e9",
+    "BobTV-1.4.11-android-x64.apk": "dfe0ceaac827c4bf0d03a0876efd5afaac5f778600d2c843ddafc339736b1609",
+    "BobTV-1.4.11-macos-arm64.dmg": "7ec8d45b41e503ce2bdb5488f8e1a58f7edae4b18ebf612f97a3d9a2ca6e2276",
+    "BobTV-1.4.11-macos-arm64.zip": "9f45d31e9054ef37a19644e87948dd06d130bcfd1ae8c1c52f2425adb3805e2e",
+    "BobTV-1.4.11-macos-x64.dmg": "ff827d3ebdcedfb0c9480f3eee4537ef7611c606557c4ac9f731700721a0422e",
+    "BobTV-1.4.11-macos-x64.zip": "2bee380596e4939c3a482625462f091f20640e73b306853486672f0066dcc6f7",
+    "BobTV-1.4.11-windows-arm64-Setup.exe": "fe001a0c00d68d39b9b9755b3fa9ecde94799df19d8353b6dcbfb873a374b532",
+    "BobTV-1.4.11-windows-arm64-Updater.zip": "88362fa0f257e5d3f0e6546973915f3e1dc331d0bba9e7c9589c127b6ac89e10",
+    "BobTV-1.4.11-windows-arm64.zip": "15c0f045c8807c91c1dc17ed9f21377b6611cebfef9162b481c16cb5e3281d31",
+    "BobTV-1.4.11-windows-x64-Setup.exe": "fe3c1a2862256a84d64c8b0b7f5e1842fb63722bad5acb3c839ea44a34cf0a1e",
+    "BobTV-1.4.11-windows-x64-Updater.zip": "0d6a0ae5a64425d1ab74e82821948d68633387eddad88e30f540143dc9d06233",
+    "BobTV-1.4.11-windows-x64.zip": "6493218fcee851a92b08189a132366c2aab4d8d85ed49f3f5ade6f243bedae3a",
+    "BobTV-update-metadata.json": "2b0c2a6af0b2caf577149e6d86fcd659eab3f8f7b11028e923f21d3d42417097",
+    "SHA256SUMS.txt": "28859a0533b46909f2a94e172a8fe4d895f77b159ecc57761cdb72cbf86d8ce8"
+  },
+  "githubAssetsVerified": 15,
+  "releaseAlignment": "passed",
+  "androidOriginalReleaseSignerVerified": true,
+  "macDistributionProfile": "self-hosted",
+  "macX64PreviousWorkerUpgrade": {
+    "passed": true,
+    "previousVersion": "1.4.10+14",
+    "targetVersion": "1.4.11+15",
+    "platform": "macos-x64",
+    "phase": "installed",
+    "previousBundleBackedUp": true,
+    "playbackLaunched": false
+  },
+  "macArm64PhysicalUpgrade": "not_run_on_Intel_host",
+  "websiteActivation": {
+    "deployedAtUtc": "2026-12-05T14:17:03.241341+00:00",
+    "websiteContentFiles": 8,
+    "apiActive": true,
+    "persistentBackupsCreated": 0,
+    "searchWorkersRestarted": false,
+    "productionCodeChanged": false
+  },
+  "mirrorResult": "success",
+  "mirrorSevenFeedVersions": {
+    "windows-x64": "1.4.11+15",
+    "windows-arm64": "1.4.11+15",
+    "macos-x64": "1.4.11+15",
+    "macos-arm64": "1.4.11+15",
+    "android-arm": "1.4.11+15",
+    "android-arm64": "1.4.11+15",
+    "android-x64": "1.4.11+15"
+  },
+  "publicChecks": {
+    "checks": 76,
+    "public_feeds": 14,
+    "localized_pages": 42,
+    "manual_download_ranges": 18,
+    "localized_release_titles_verified": 14,
+    "all_passed": true,
+    "failures": []
+  },
+  "actualSubtitlePlaybackVerified": false,
+  "actualAdRecoveryVerified": false,
+  "sourceScope": "Client subtitle continuous capture, versioning and localized release notes; no EPG or subtitle backend code deployment",
+  "externalCompleteBodySamples": [
+    {
+      "node": "https://bobtv.briconbric.com",
+      "asset": "BobTV-1.4.11-android-arm64.apk",
+      "exit": 0,
+      "receivedBytes": 110143912,
+      "sha256": "3244fe6376f76b0df44ac4a3b0bed51398afb326614cbbec0e6b1862f50124e9",
+      "passed": true,
+      "elapsedSeconds": 24.94
+    },
+    {
+      "node": "https://cndrp.com/bobtv",
+      "asset": "BobTV-1.4.11-android-arm64.apk",
+      "exit": 28,
+      "receivedBytes": 46302575,
+      "sha256": "89bc1a6f230f70c26c92e2c01cec58fa4dfe76f775d78c7d5eee9c14e595df82",
+      "passed": false,
+      "elapsedSeconds": 120.04,
+      "receivedPrefixMatchesExpected": true,
+      "interpretation": "current-network complete-body sample exceeded 120 seconds; incomplete transfer, not a complete hash verification"
+    }
+  ],
+  "initialPublicProbeFailures": 15,
+  "initialPublicProbeFailuresRechecked": true
+}

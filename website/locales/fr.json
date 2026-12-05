@@ -202,6 +202,11 @@
     "history_title": "Modifications récentes",
     "history": [
       [
+        "2026-12-05",
+        "v1.4.11 · Capture audio continue pour les sous-titres",
+        "L’audio est conservé pendant le traitement ou le redémarrage de la reconnaissance vocale. Des fenêtres qui se chevauchent préservent les dialogues suivants, et la vérification des mots fiables réduit les recherches inutiles."
+      ],
+      [
         "2026-12-04",
         "v1.4.10 · Protection des sources de lecture",
         "Les comptes à rebours et les images fixes ne provoquent plus la suppression ni le changement d’un flux qui fonctionne. La récupération intervient toujours si la lecture se bloque réellement."

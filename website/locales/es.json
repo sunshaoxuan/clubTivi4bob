@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2026-12-05",
+        "v1.4.11 · Captura continua para los subtítulos",
+        "El audio se conserva mientras el reconocimiento está ocupado o reiniciándose. Las ventanas superpuestas preservan el diálogo posterior y la comprobación de palabras fiables reduce las coincidencias vacías o basadas solo en efectos."
+      ],
+      [
         "2026-12-04",
         "v1.4.10 · Protección de las rutas de reproducción",
         "Las cuentas atrás y las imágenes fijas ya no provocan que BobTV elimine una señal que funciona o cambie de ruta. La recuperación sigue actuando si la reproducción se detiene."

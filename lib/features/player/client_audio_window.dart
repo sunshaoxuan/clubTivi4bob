@@ -3,6 +3,28 @@ import 'dart:typed_data';
 
 typedef PcmChunk = ({double start, Uint8List bytes});
 
+/// Recognition can return empty, uncertain or non-dialogue annotations after
+/// effects. Retain word clocks and do not require neighbouring word positions.
+List<dynamic> reliableDialogueWords(List<dynamic> words) => words.where((word) {
+  if (word is! Map) return false;
+  final probability = word['probability'];
+  final start = word['start'], end = word['end'];
+  final text = word['word'];
+  return probability is num &&
+      probability.isFinite &&
+      probability >= .65 &&
+      probability <= 1 &&
+      start is num &&
+      start.isFinite &&
+      start >= 0 &&
+      end is num &&
+      end.isFinite &&
+      end > start &&
+      text is String &&
+      RegExp(r'\p{L}', unicode: true).hasMatch(text) &&
+      !RegExp(r'^\s*[\[(].*[\])]\s*$').hasMatch(text);
+}).toList();
+
 class PcmWindow {
   const PcmWindow(this.start, this.bytes, this.gapSeconds);
   final double start, gapSeconds;
@@ -17,11 +39,80 @@ void retainPcmContext(
   List<PcmChunk> chunks,
   double end, {
   required bool mobile,
+  double? historySeconds,
 }) {
-  final seconds = mobile ? 16.0 : 32.0;
+  final seconds = historySeconds ?? (mobile ? 16.0 : 32.0);
   chunks.removeWhere(
     (chunk) => chunk.start + chunk.bytes.length / 32000 < end - seconds,
   );
+}
+
+/// Consume overlapping windows in capture order, even while ASR is busy.
+/// The caller retains a bounded history; an overrun is explicit, never hidden
+/// by moving the timestamps of surviving samples.
+class ContinuousPcmWindows {
+  double? _nextStart, _lastEnd;
+
+  void reset() {
+    _nextStart = _lastEnd = null;
+  }
+
+  ({PcmWindow window, double droppedSeconds})? take(
+    List<PcmChunk> chunks, {
+    required double minimumSeconds,
+    required double minimumNewSeconds,
+    bool followLive = false,
+  }) {
+    if (chunks.isEmpty) return null;
+    final oldest = chunks.first.start;
+    final latest = chunks.last.start + chunks.last.bytes.length / 32000;
+    final wanted = followLive || _nextStart == null
+        ? math.max(oldest, latest - 16)
+        : _nextStart!;
+    var start = math.max(oldest, wanted);
+    for (final chunk in chunks) {
+      if (chunk.start + chunk.bytes.length / 32000 > start) {
+        start = math.max(start, chunk.start);
+        break;
+      }
+    }
+    if (_lastEnd != null) {
+      for (final chunk in chunks) {
+        if (chunk.start + chunk.bytes.length / 32000 > _lastEnd!) {
+          if (chunk.start >= start + 16) start = chunk.start;
+          break;
+        }
+      }
+    }
+    final end = math.min(latest, start + 16);
+    if (end - start < minimumSeconds ||
+        _lastEnd != null && end - _lastEnd! < minimumNewSeconds) {
+      return null;
+    }
+    final selected = <PcmChunk>[];
+    for (final chunk in chunks) {
+      final first = math.max(0, ((start - chunk.start) * 16000).round());
+      final last = math.min(
+        chunk.bytes.length ~/ 2,
+        ((end - chunk.start) * 16000).round(),
+      );
+      if (last > first) {
+        selected.add((
+          start: chunk.start + first / 16000,
+          bytes: Uint8List.sublistView(chunk.bytes, first * 2, last * 2),
+        ));
+      }
+    }
+    final window = buildPcmWindow(selected);
+    if (window == null ||
+        window.duration < minimumSeconds ||
+        _lastEnd != null && window.end - _lastEnd! < minimumNewSeconds) {
+      return null;
+    }
+    _lastEnd = window.end;
+    _nextStart = math.max(window.start, window.end - 8);
+    return (window: window, droppedSeconds: math.max(0, start - wanted));
+  }
 }
 
 /// Preserve the decoder's real sample timeline when a busy client misses a tap.

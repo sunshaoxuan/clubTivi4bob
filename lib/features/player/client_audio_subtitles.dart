@@ -77,7 +77,6 @@ class ClientAudioSubtitles {
   bool _audioLanguageSupported = false;
   final _systemAsrRetry = <String, DateTime>{};
   bool _recoveryTimedOut = false;
-  bool _referenceResourcesAvailable = false;
   bool _verifiedProgrammeClock = false;
   bool _coldRecognition = true, _waitingForPlaybackBuffer = false;
   double _lastClockObservation = -1;
@@ -86,6 +85,7 @@ class ClientAudioSubtitles {
   String? _asset;
   bool? _ad;
   double _lastEnd = -1, _lastAnalysisEnd = -1;
+  final _speechWindows = ContinuousPcmWindows();
   ({
     double start,
     double end,
@@ -286,10 +286,8 @@ class ClientAudioSubtitles {
         await _directory?.delete(recursive: true);
       } catch (_) {}
       _directory = null;
-      _chunks.clear();
-      _lastEnd = -1;
-      _lastAnalysisEnd = -1;
-      _sequence = -1;
+      // Decoder capture has its own lifetime. A recognition timeout must not
+      // discard dialogue captured while the ASR worker was restarting.
       try {
         await _launchWorker();
         if (_disposed || !_clockAvailable) {
@@ -367,6 +365,7 @@ class ClientAudioSubtitles {
     _timeline = null;
     _transportLocked = false;
     _lastAnalysisEnd = double.negativeInfinity;
+    _speechWindows.reset();
     phase = SubtitlePhase.synchronizing;
     render();
     unawaited(_refresh());
@@ -449,6 +448,7 @@ class ClientAudioSubtitles {
     _playerProgrammeStale = false;
     _epoch++;
     _chunks.clear();
+    _speechWindows.reset();
     _timeline = null;
     _asset = null;
     _lastEnd = -1;
@@ -485,6 +485,7 @@ class ClientAudioSubtitles {
     );
     if (awaitingSelection && !_variants.awaitingRefresh) {
       _lastAnalysisEnd = double.negativeInfinity;
+      _speechWindows.reset();
       final sample = _lastSpeech;
       if (_variants.pending &&
           sample != null &&
@@ -507,7 +508,6 @@ class ClientAudioSubtitles {
         );
       }
     }
-    _referenceResourcesAvailable = (status?['candidateCount'] as num? ?? 0) > 0;
     _transportLocked =
         variants.render && body['transportClockVerified'] == true;
     if (_transportLocked) _verifiedProgrammeClock = true;
@@ -649,11 +649,8 @@ class ClientAudioSubtitles {
       if (_usesPlayerGuide && phase == SubtitlePhase.programmeUnavailable) {
         return;
       }
-      // Keep polling for programme/resource changes without spending CPU on
-      // alignment when discovery has confirmed no usable reference subtitle.
-      if (phase == SubtitlePhase.unavailable && !_referenceResourcesAvailable) {
-        return;
-      }
+      // Capture continues while resources are being discovered. Recognition
+      // remains bounded by the measured playback budget and window scheduler.
       if (!player.state.playing || player.state.buffering) return;
       final raw = await native.getProperty('af-metadata/$label');
       if (_disposed || raw.isEmpty) return;
@@ -708,6 +705,7 @@ class ClientAudioSubtitles {
         _nativeEpoch = nativeEpoch;
         _audioTrackId = audioTrackId;
         _chunks.clear();
+        _speechWindows.reset();
         _lastEnd = end;
         _lastAnalysisEnd = -1;
         _lastClockObservation = -1;
@@ -749,7 +747,7 @@ class ClientAudioSubtitles {
           ),
         );
       }
-      if (ad || _workerFailed) return;
+      if (ad) return;
       final bytes = base64Decode(metadata['lavfi.bobtv_pcm.pcm'] as String);
       if (bytes.length > 64000 ||
           bytes.length.isOdd ||
@@ -777,21 +775,21 @@ class ClientAudioSubtitles {
         _chunks,
         end,
         mobile: Platform.isAndroid || Platform.isIOS,
+        historySeconds: 64,
       );
+      if (_workerFailed) return;
       final duration = _chunks.isEmpty ? 0.0 : end - _chunks.first.start;
       if (!_recognizing &&
           !_variants.awaitingRefresh &&
           duration >= (reacquiring ? 6 : 12) &&
-          end - _lastAnalysisEnd >=
-              (_transportLocked || phase == SubtitlePhase.unavailable
-                  ? 30
-                  : (reacquiring ? 2 : 6))) {
+          (!(_transportLocked || phase == SubtitlePhase.unavailable) ||
+              end - _lastAnalysisEnd >= 30)) {
         if (Platform.isAndroid || Platform.isIOS) {
           final buffered = double.tryParse(
             await native.getProperty('demuxer-cache-duration'),
           );
           final minimum = _playbackBudget.minimumSeconds(
-            duration,
+            math.min(16.0, duration),
             cold: _coldRecognition,
           );
           final ready =
@@ -806,8 +804,28 @@ class ClientAudioSubtitles {
           _waitingForPlaybackBuffer = !ready;
           if (!ready) return;
         }
+        final next = _speechWindows.take(
+          _chunks,
+          minimumSeconds: reacquiring ? 6 : 12,
+          minimumNewSeconds: reacquiring ? 2 : 4,
+          followLive: _transportLocked || phase == SubtitlePhase.unavailable,
+        );
+        if (next == null) return;
+        if (next.droppedSeconds > 0) {
+          AppDiagnostics.instance.log('client_asr_window_overrun', {
+            'epoch': _epoch,
+            'droppedSeconds': next.droppedSeconds,
+          });
+        }
         _lastAnalysisEnd = end;
-        unawaited(_recognize(_epoch, segment.asset, reacquiring: reacquiring));
+        unawaited(
+          _recognize(
+            _epoch,
+            segment.asset,
+            reacquiring: reacquiring,
+            window: next.window,
+          ),
+        );
       }
     } catch (error) {
       AppDiagnostics.instance.log('client_asr_sample_error', {
@@ -902,14 +920,12 @@ class ClientAudioSubtitles {
     int epoch,
     String asset, {
     required bool reacquiring,
+    required PcmWindow window,
   }) async {
     _recognizing = true;
     File? file;
     try {
-      final chunks = _chunks.toList();
-      if (chunks.isEmpty || _directory == null || _disposed) return;
-      final window = buildPcmWindow(chunks);
-      if (window == null || window.bytes.isEmpty) return;
+      if (_directory == null || _disposed || window.bytes.isEmpty) return;
       final start = window.start;
       final bytes = window.bytes;
       final directory = _directory!;
@@ -970,9 +986,11 @@ class ClientAudioSubtitles {
       if (response == null ||
           _disposed ||
           epoch != _epoch ||
-          player.state.track.audio.id != trackId)
+          player.state.track.audio.id != trackId) {
         return;
+      }
       final words = response['words'] as List? ?? [];
+      final dialogue = reliableDialogueWords(words);
       final seconds = response['processSeconds'];
       if (seconds is num) {
         _playbackBudget.record(window.duration, seconds.toDouble());
@@ -984,8 +1002,10 @@ class ClientAudioSubtitles {
         'start': start,
         'end': start + bytes.length / 32000,
         'words': words.length,
+        'reliableWords': dialogue.length,
         'processSeconds': response['processSeconds'],
         'captureGapSeconds': window.gapSeconds,
+        'pendingAudioSeconds': math.max(0, _lastEnd - window.end),
         'inputGain': input.gain,
         'error': response['error'],
         if (useCjkQa) 'detectedAudioLanguage': response['audioLanguage'],
@@ -1009,11 +1029,10 @@ class ClientAudioSubtitles {
               audioLanguage == 'en' ||
               (_audioLanguageSupported && audioLanguage != null))) {
         final end = start + bytes.length / 32000;
-        final reliableWords = words.where((word) {
-          final confidence = (word as Map)['probability'];
-          return confidence is num && confidence >= .65;
-        });
-        if (reliableWords.length >= 4 && _ad == false && asset == _asset) {
+        // Empty/effects-only windows consume capture time, never a text-match
+        // request. The next overlapping window keeps collecting dialogue.
+        if (dialogue.length < 4) return;
+        if (_ad == false && asset == _asset) {
           _lastSpeech = (
             start: start,
             end: end,

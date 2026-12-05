@@ -7,6 +7,171 @@ Uint8List samples(int count, int value) =>
 
 void main() {
   test(
+    'only credible timestamped dialogue enables a text alignment attempt',
+    () {
+      expect(reliableDialogueWords([]), isEmpty);
+      expect(
+        reliableDialogueWords([
+          {'word': '[MUSIC]', 'start': 0, 'end': 1, 'probability': .99},
+          {'word': '(explosion)', 'start': 1, 'end': 2, 'probability': .99},
+          {'word': 'guess', 'start': 2, 'end': 3, 'probability': .4},
+          {'word': 'bad clock', 'start': 4, 'end': 3, 'probability': .9},
+          {'word': '123', 'start': 4, 'end': 5, 'probability': .9},
+        ]),
+        isEmpty,
+      );
+      final words = [
+        {'word': 'where', 'start': .5, 'end': .8, 'probability': .8},
+        {'word': 'unclear', 'start': 1, 'end': 2, 'probability': .2},
+        {'word': 'going', 'start': 3.1, 'end': 3.5, 'probability': .9},
+        {'word': '帰ろう', 'start': 7, 'end': 7.7, 'probability': .85},
+        {'word': '现在', 'start': 10, 'end': 10.4, 'probability': .95},
+      ];
+      final result = reliableDialogueWords(words);
+      expect(result.map((w) => w['word']), ['where', 'going', '帰ろう', '现在']);
+      expect(result.last['start'], 10);
+      expect(words.length, 5);
+    },
+  );
+
+  test('busy ASR consumes pending dialogue in order after long effects', () {
+    final queue = ContinuousPcmWindows();
+    final chunks = <PcmChunk>[];
+    void capture(int begin, int end) {
+      for (var second = begin; second < end; second++) {
+        // Distinct sample values mark the brief speech at 34 to 38 seconds.
+        chunks.add((start: second.toDouble(), bytes: samples(16000, second)));
+        retainPcmContext(
+          chunks,
+          second + 1.0,
+          mobile: false,
+          historySeconds: 64,
+        );
+      }
+    }
+
+    capture(0, 12);
+    expect(
+      queue.take(chunks, minimumSeconds: 12, minimumNewSeconds: 4)!.window.end,
+      12,
+    );
+    // The initial effects-only recognition occupies the worker for 40 seconds.
+    capture(12, 52);
+    final windows = <PcmWindow>[];
+    while (true) {
+      final next = queue.take(chunks, minimumSeconds: 12, minimumNewSeconds: 4);
+      if (next == null) break;
+      expect(next.droppedSeconds, 0);
+      windows.add(next.window);
+    }
+    expect(windows.first.start, 4);
+    expect(windows.last.end, 52);
+    final speech = windows.firstWhere((w) => w.start <= 34 && w.end >= 38);
+    final pcm = speech.bytes.buffer.asInt16List();
+    expect(pcm[((34 - speech.start) * 16000).round()], 34);
+    expect(pcm[((37 - speech.start) * 16000).round()], 37);
+    for (var i = 1; i < windows.length; i++) {
+      expect(windows[i].start, lessThan(windows[i - 1].end));
+      expect(windows[i].end, greaterThan(windows[i - 1].end));
+    }
+  });
+
+  test(
+    'bounded overload reports dropped history without moving timestamps',
+    () {
+      final queue = ContinuousPcmWindows();
+      final chunks = [(start: 0.0, bytes: samples(12 * 16000, 1))];
+      queue.take(chunks, minimumSeconds: 12, minimumNewSeconds: 4);
+      chunks.clear();
+      for (var second = 12; second < 180; second++) {
+        chunks.add((start: second.toDouble(), bytes: samples(16000, second)));
+        retainPcmContext(
+          chunks,
+          second + 1.0,
+          mobile: true,
+          historySeconds: 64,
+        );
+      }
+      expect(
+        chunks.fold<int>(0, (sum, c) => sum + c.bytes.length),
+        lessThanOrEqualTo(65 * 32000),
+      );
+      final next = queue.take(
+        chunks,
+        minimumSeconds: 12,
+        minimumNewSeconds: 4,
+      )!;
+      expect(next.droppedSeconds, greaterThan(0));
+      expect(next.window.start, chunks.first.start);
+      expect(next.window.duration, 16);
+    },
+  );
+
+  test('ad or programme reset discards old windows and uses the new clock', () {
+    final queue = ContinuousPcmWindows();
+    queue.take(
+      [(start: 100.0, bytes: samples(16 * 16000, 1))],
+      minimumSeconds: 6,
+      minimumNewSeconds: 2,
+    );
+    queue.reset();
+    final next = queue.take(
+      [(start: 0.0, bytes: samples(6 * 16000, 2))],
+      minimumSeconds: 6,
+      minimumNewSeconds: 2,
+    )!;
+    expect(next.window.start, 0);
+    expect(next.window.end, 6);
+    expect(next.window.bytes.buffer.asInt16List(), everyElement(2));
+  });
+
+  test('capture gap cannot strand the pending recognition cursor', () {
+    final queue = ContinuousPcmWindows();
+    queue.take(
+      [(start: 0.0, bytes: samples(12 * 16000, 1))],
+      minimumSeconds: 12,
+      minimumNewSeconds: 4,
+    );
+    final next = queue.take(
+      [
+        (start: 0.0, bytes: samples(12 * 16000, 1)),
+        (start: 40.0, bytes: samples(16 * 16000, 2)),
+      ],
+      minimumSeconds: 12,
+      minimumNewSeconds: 4,
+    )!;
+    expect(next.window.start, 40);
+    expect(next.window.end, 56);
+    expect(next.droppedSeconds, 36);
+    expect(
+      queue.take(
+        [
+          (start: 0.0, bytes: samples(12 * 16000, 1)),
+          (start: 40.0, bytes: samples(16 * 16000, 2)),
+        ],
+        minimumSeconds: 12,
+        minimumNewSeconds: 4,
+      ),
+      isNull,
+    );
+  });
+
+  test(
+    'locked checks follow live audio without replaying the whole backlog',
+    () {
+      final queue = ContinuousPcmWindows();
+      final next = queue.take(
+        [(start: 0.0, bytes: samples(64 * 16000, 1))],
+        minimumSeconds: 12,
+        minimumNewSeconds: 4,
+        followLive: true,
+      )!;
+      expect(next.window.start, 48);
+      expect(next.window.end, 64);
+    },
+  );
+
+  test(
     'recognition input safely amplifies quiet PCM without moving samples',
     () {
       final quiet = Uint8List(16);

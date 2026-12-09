@@ -393,6 +393,13 @@ class LiveSubtitleSession {
   }
 
   void mediaClockUnavailable() {
+    final source = _source;
+    if (source != null && onRecoveryMediaReady != null) {
+      // Reuse the progress-driven, single-candidate recovery. The active
+      // decoder stays visible until a replacement has verified captions.
+      mediaUnavailable(source);
+      return;
+    }
     _localAudio?.clockUnavailable();
   }
 

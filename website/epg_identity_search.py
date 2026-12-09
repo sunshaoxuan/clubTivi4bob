@@ -234,6 +234,9 @@ def transport(settings, body, *, observe_http=None, clock=time.time):
             raise SearchDeferred('identity_search_upstream_auth_or_balance', requires_manual_action=True) from None
         if exc.code == 429:
             raise SearchDeferred('identity_search_upstream_rate_limit', _retry_after(exc.headers or {}, now)) from None
+        if 500 <= exc.code < 600:
+            raise SearchDeferred('identity_search_upstream_unavailable',
+                                 _retry_after(exc.headers or {}, now)) from None
         raise SearchDeferred('identity_search_proxy_protocol_unverified', now + 21600) from None
     except EpgError:
         raise

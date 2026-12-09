@@ -73,6 +73,41 @@ void main() {
     SubtitlePreferences.instance.initialize(null);
     SubtitlePreferences.instance.choose(AppLanguage.english);
   });
+  test('clock failure recovers after decoded playback advances', () async {
+    final player = _Player();
+    final selection = NativeSubtitleSelection(player);
+    final session = LiveSubtitleSession(
+      player,
+      selection,
+      serviceEndpoint: 'http://127.0.0.1/subtitles/',
+      client: MockClient((_) async => http.Response(jsonEncode(reply()), 200)),
+    );
+    await session.prepare('channel', monitorOnly: true);
+    fakeAsync((clock) {
+      var attempts = 0;
+      session.onRecoveryMediaReady = () async {
+        attempts++;
+        return true;
+      };
+      session.activate();
+      session.mediaClockUnavailable();
+      clock.elapse(const Duration(seconds: 2));
+      expect(attempts, 0);
+      for (var i = 2; i <= 4; i++) {
+        player.state = PlayerState(
+          playing: true,
+          position: Duration(seconds: i),
+        );
+        clock.elapse(const Duration(seconds: 1));
+      }
+      expect(attempts, 1);
+      clock.elapse(const Duration(seconds: 10));
+      expect(attempts, 1);
+      expect(player.state.position, const Duration(seconds: 4));
+    });
+    await session.dispose();
+    await selection.dispose();
+  });
   test('recovered playback arms only the background caption callback', () {
     fakeAsync((clock) {
       final player = _Player();

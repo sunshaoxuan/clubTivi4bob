@@ -1000,6 +1000,7 @@ def test_observer_distinguishes_legacy_claim_from_actual_http_failure(conn, tmp_
     import epg_identity_search as identity
     import epg_rotation_observation as observation
 
+    monkeypatch.setattr(identity.time, 'time', lambda: NOW)
     monkeypatch.setattr(observation, 'cached_capture', lambda *_: {
         'publishedIds': [], 'coverage': {'publishedSnapshotVerifiedLocally': True}})
     channels = targets()

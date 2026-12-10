@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-11",
+        "v1.4.12 · Automatic subtitle recovery",
+        "If the live subtitle clock is interrupted, BobTV matches dialogue again in the background. Captions return once they are synchronized."
+      ],
+      [
         "2026-12-05",
         "v1.4.11 · Continuous subtitle audio capture",
         "Playback audio is retained while speech recognition is busy or restarting. Overlapping windows preserve later dialogue, and credible-word checks reduce empty or effects-only subtitle matching."

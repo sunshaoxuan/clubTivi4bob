@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import ssl
+import unicodedata
 from threading import Lock
 from urllib.parse import urlencode, urljoin, urlsplit, quote
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
@@ -68,7 +69,8 @@ def page_links(node):
 
 
 def norm(text):
-    return re.findall(r"[a-z]+(?:'[a-z]+)?|[0-9]+", html.unescape(text).lower())
+    normalized = unicodedata.normalize('NFKC', html.unescape(text)).casefold()
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)?", normalized)
 
 
 def title_norm(text):

@@ -198,6 +198,13 @@ class LiveServiceTests(unittest.TestCase):
         self.assertEqual(title_norm("Tom Clancy's Without Remorse"),title_norm('Tom.Clancys.Without.Remorse'))
         self.assertEqual(title_norm('Tom Clancy’s Without Remorse'),title_norm('Tom.Clancys.Without.Remorse'))
         self.assertNotEqual(title_norm("Tom Clancy's Jack Ryan"),title_norm('Tom.Clancys.Without.Remorse'))
+    def test_multilingual_titles_keep_identity_and_year(self):
+        for title in ('警徽与背叛', '千と千尋の神隠し', '기생충', 'Amélie', 'El niño'):
+            self.assertTrue(matches_movie_title(f'{title}.2014.BluRay', title, 2014))
+            self.assertFalse(matches_movie_title(f'{title}.2015.BluRay', title, 2014))
+        self.assertNotEqual(title_norm('电影甲'), title_norm('电影乙'))
+        self.assertFalse(matches_movie_title('电影乙.2014.BluRay', '电影甲', 2014))
+        self.assertEqual(title_norm('Ａｍｅｌｉｅ'), title_norm('Amelie'))
     def test_transport_continuity_survives_independent_segment_muxes(self):
         def packet(pid,counter,control=1):
             return bytes([0x47,(pid>>8)&31,pid&255,(control<<4)|counter])+bytes([0xff])*184

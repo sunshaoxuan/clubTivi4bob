@@ -194,6 +194,9 @@ class PlayerService {
     final started = Stopwatch()..start();
     try {
       final controller = _createVideoController(candidate);
+      // The detached controller initializes in a post-frame callback.
+      // Schedule that frame even while the active video has no Flutter rebuild.
+      WidgetsBinding.instance.ensureVisualUpdate();
       await candidate.setVolume(0);
       final native = candidate.platform;
       if (native is native_player.NativePlayer) {

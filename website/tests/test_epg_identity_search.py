@@ -282,7 +282,7 @@ def test_actual_stream_transport_closes_on_extra_tool(monkeypatch):
     (429, 'insufficient_quota', 'identity_search_upstream_auth_or_balance', True),
     (429, None, 'identity_search_upstream_rate_limit', False),
     (400, 'unsupported_parameter', 'identity_search_proxy_protocol_unverified', False),
-    (503, None, 'identity_search_proxy_protocol_unverified', False)])
+    (503, None, 'identity_search_upstream_unavailable', False)])
 def test_transport_http_failure_safe_classification(monkeypatch, status, error_code, expected, manual):
     monkeypatch.setitem(sys.modules, 'server_worker', types.SimpleNamespace(
         LocalTlsHandler=lambda: object(), NoRedirect=lambda: object()))
@@ -295,6 +295,9 @@ def test_transport_http_failure_safe_classification(monkeypatch, status, error_c
         s.transport(settings(), s.request_body('gpt-6-sol'))
     assert error.value.code == expected and error.value.requires_manual_action is manual
     assert 'secret' not in str(error.value)
+    if status == 503:
+        assert error.value.retry_at is not None
+        assert 115 <= error.value.retry_at - s.time.time() <= 120
 
 
 def test_atomic_admission_concurrency_does_not_claim_changed_identity(conn):

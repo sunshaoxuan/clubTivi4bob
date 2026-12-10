@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2026-12-11",
+        "v1.4.12 · Recuperación automática de subtítulos",
+        "Si se interrumpe la sincronización de los subtítulos en directo, BobTV vuelve a cotejar el diálogo en segundo plano. Los subtítulos reaparecen cuando se sincronizan."
+      ],
+      [
         "2026-12-05",
         "v1.4.11 · Captura continua para los subtítulos",
         "El audio se conserva mientras el reconocimiento está ocupado o reiniciándose. Las ventanas superpuestas preservan el diálogo posterior y la comprobación de palabras fiables reduce las coincidencias vacías o basadas solo en efectos."

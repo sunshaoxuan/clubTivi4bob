@@ -696,7 +696,8 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
         except search.SearchDeferred as exc:
             error, retry, manual = exc.code, exc.retry_at, exc.requires_manual_action
             retry = now + 7 * 86400 if manual else retry
-            global_wait = manual or 'rate_limit' in error or 'protocol' in error
+            global_wait = (manual or 'rate_limit' in error or 'protocol' in error
+                           or error == 'identity_search_upstream_unavailable')
         except (OSError, TimeoutError):
             error, retry = 'auto_search_transport_unavailable', now + 3600
         except (ValueError, TypeError, KeyError):

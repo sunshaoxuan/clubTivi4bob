@@ -231,6 +231,22 @@
       "scope": "Continuous overlapping subtitle capture preserves dialogue during busy or restarting recognition; credible speech gates text alignment",
       "sourceCommit": "43d67820f02d2baa7d263df536f60816b3039fd6",
       "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.11"
+    },
+    {
+      "version": "1.4.12+16",
+      "displayVersion": "1.4.12",
+      "status": "reserved",
+      "date": "2026-12-11",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Automatic subtitle clock recovery, detached video controller initialization and recognition catch-up"
     }
   ]
 }

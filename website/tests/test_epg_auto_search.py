@@ -1000,6 +1000,7 @@ def test_observer_distinguishes_legacy_claim_from_actual_http_failure(conn, tmp_
     import epg_identity_search as identity
     import epg_rotation_observation as observation
 
+    monkeypatch.setattr(identity.time, 'time', lambda: NOW)
     monkeypatch.setattr(observation, 'cached_capture', lambda *_: {
         'publishedIds': [], 'coverage': {'publishedSnapshotVerifiedLocally': True}})
     channels = targets()
@@ -1016,7 +1017,9 @@ def test_observer_distinguishes_legacy_claim_from_actual_http_failure(conn, tmp_
     evidence = closed['processedChannels'][0]['queryObservation']
     assert evidence['state'] == 'failed'
     assert evidence['dispatchedAtUtc'] == evidence['responseAtUtc'] == NOW
-    assert closed['safeError'] == 'identity_search_proxy_protocol_unverified'
+    assert closed['safeError'] == 'identity_search_upstream_unavailable'
+    assert closed['state'] == 'waiting_upstream'
+    assert closed['admissionRetryAtUtc'] == NOW + 3600
     assert 'private fixture' not in repr(evidence) and 'fixture.invalid' not in repr(evidence)
     observation.finish(conn, tmp_path, rotation, closed, NOW)
     readback = observation.read(tmp_path / 'rotation-observation.sqlite3')

@@ -62,12 +62,13 @@ class ContinuousPcmWindows {
     required double minimumSeconds,
     required double minimumNewSeconds,
     bool followLive = false,
+    double maximumSeconds = 16,
   }) {
     if (chunks.isEmpty) return null;
     final oldest = chunks.first.start;
     final latest = chunks.last.start + chunks.last.bytes.length / 32000;
     final wanted = followLive || _nextStart == null
-        ? math.max(oldest, latest - 16)
+        ? math.max(oldest, latest - maximumSeconds)
         : _nextStart!;
     var start = math.max(oldest, wanted);
     for (final chunk in chunks) {
@@ -79,12 +80,12 @@ class ContinuousPcmWindows {
     if (_lastEnd != null) {
       for (final chunk in chunks) {
         if (chunk.start + chunk.bytes.length / 32000 > _lastEnd!) {
-          if (chunk.start >= start + 16) start = chunk.start;
+          if (chunk.start >= start + maximumSeconds) start = chunk.start;
           break;
         }
       }
     }
-    final end = math.min(latest, start + 16);
+    final end = math.min(latest, start + maximumSeconds);
     if (end - start < minimumSeconds ||
         _lastEnd != null && end - _lastEnd! < minimumNewSeconds) {
       return null;

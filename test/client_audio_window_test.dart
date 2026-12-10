@@ -107,6 +107,30 @@ void main() {
     },
   );
 
+  test(
+    'an expired match can catch up to recent dialogue on its original clock',
+    () {
+      final queue = ContinuousPcmWindows();
+      final old = (start: 0.0, bytes: samples(16 * 16000, 1));
+      queue.take([old], minimumSeconds: 12, minimumNewSeconds: 4);
+      final recent = (start: 16.0, bytes: samples(24 * 16000, 2));
+      final catchUp = queue.take(
+        [old, recent],
+        minimumSeconds: 8,
+        minimumNewSeconds: 4,
+        followLive: true,
+        maximumSeconds: 12,
+      )!;
+      expect(catchUp.window.start, 28);
+      expect(catchUp.window.end, 40);
+      expect(catchUp.window.bytes.buffer.asInt16List(), everyElement(2));
+      expect(
+        queue.take([old, recent], minimumSeconds: 8, minimumNewSeconds: 4),
+        isNull,
+      );
+    },
+  );
+
   test('ad or programme reset discards old windows and uses the new clock', () {
     final queue = ContinuousPcmWindows();
     queue.take(

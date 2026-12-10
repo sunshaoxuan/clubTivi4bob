@@ -804,13 +804,33 @@ class ClientAudioSubtitles {
           _waitingForPlaybackBuffer = !ready;
           if (!ready) return;
         }
+        final lastWindow = _timeline?.windows.lastOrNull;
+        final playbackPosition = player.state.position.inMicroseconds / 1e6;
+        // A proven match can arrive after its window has already passed. Keep
+        // the accrued anchors, but use recent dialogue to verify the live edge.
+        final expiredMatch =
+            lastWindow?['state'] == 'LOCKED' &&
+            lastWindow?['asset'] == segment.asset &&
+            (lastWindow!['end'] as num) <= playbackPosition;
         final next = _speechWindows.take(
           _chunks,
-          minimumSeconds: reacquiring ? 6 : 12,
+          minimumSeconds: expiredMatch ? 8 : (reacquiring ? 6 : 12),
           minimumNewSeconds: reacquiring ? 2 : 4,
-          followLive: _transportLocked || phase == SubtitlePhase.unavailable,
+          followLive:
+              expiredMatch ||
+              _transportLocked ||
+              phase == SubtitlePhase.unavailable,
+          maximumSeconds: expiredMatch ? 12 : 16,
         );
         if (next == null) return;
+        if (expiredMatch) {
+          AppDiagnostics.instance.log('client_asr_catch_up', {
+            'position': playbackPosition,
+            'expiredWindowEnd': lastWindow['end'],
+            'nextWindowStart': next.window.start,
+            'nextWindowEnd': next.window.end,
+          });
+        }
         if (next.droppedSeconds > 0) {
           AppDiagnostics.instance.log('client_asr_window_overrun', {
             'epoch': _epoch,

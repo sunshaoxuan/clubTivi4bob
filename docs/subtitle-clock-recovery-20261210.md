@@ -58,3 +58,23 @@ progress are logged, restore the helper. Require actual fresh sampling, alignmen
 and readable subtitles on the screen before the authorized all-platform release.
 Record failure, retry, first successful alignment and first displayed caption
 times. Do not replace these observations with the unit-test results.
+
+## Mac acceptance on 2026-12-11
+
+An independent Intel Mac QA window used an authored local HLS fixture, with the
+first manifest request returning HTTP 503 so playback continued on the original
+decoder while the subtitle clock started again. The fixture used the production
+video widget, player recovery, on-device speech recognizer and TextHub alignment.
+The QA entry point supplied only the local source, programme and cached captions.
+
+The warm candidate needed a Flutter frame to finish initialization. Scheduling
+that frame let it open in the background. Recognition also needed to catch up
+when its most recent matched window was already behind playback.
+
+After the failure, the first reliable recognition arrived in 23.992 s, the
+first acoustic match in 31.135 s, player handoff in 32.098 s and the first
+caption state in 33.310 s. The first caption was 0.468 s early against the
+authored fixture, with 0.1 s playback position resolution. A later caption
+was visible in the QA window after automatic realignment and its onset was
+0.332 s late against the authored fixture. Player volume was zero throughout
+the measured playback. The sample used local material and a startup clock fault.

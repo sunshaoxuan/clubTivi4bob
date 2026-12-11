@@ -235,7 +235,7 @@
     {
       "version": "1.4.12+16",
       "displayVersion": "1.4.12",
-      "status": "reserved",
+      "status": "published",
       "date": "2026-12-11",
       "platforms": [
         "windows-x64",
@@ -246,7 +246,9 @@
         "android-arm64",
         "android-x64"
       ],
-      "scope": "Automatic subtitle clock recovery, detached video controller initialization and recognition catch-up"
+      "scope": "Automatic subtitle clock recovery, detached video controller initialization and recognition catch-up",
+      "sourceCommit": "d274a3e0f80f4a253a626831e0e334d50850f695",
+      "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.12"
     }
   ]
 }

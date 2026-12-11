@@ -1,0 +1,72 @@
+{
+  "version": "1.4.12+16",
+  "sourceCommit": "d274a3e0f80f4a253a626831e0e334d50850f695",
+  "publishedAtUtc": "2026-12-10T23:57:58Z",
+  "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.12",
+  "windowsActionsRun": 48674099437,
+  "platforms": [
+    "windows-x64",
+    "windows-arm64",
+    "macos-x64",
+    "macos-arm64",
+    "android-arm64",
+    "android-arm",
+    "android-x64"
+  ],
+  "assetSha256": {
+    "BobTV-1.4.12-android-arm.apk": "1a4506e7fb364bc12fe059752dda9c39c2f2c30d1e6152ac7e393b6b2c6392ef",
+    "BobTV-1.4.12-android-arm64.apk": "618a771116144697c1598c810a5855503c9f7f33b6e6d35ef0f312aa98e92b50",
+    "BobTV-1.4.12-android-x64.apk": "02887019959b276fe740e5791da6de9c6925914ba32f2297ad28717c24a09812",
+    "BobTV-1.4.12-macos-arm64.dmg": "446ce40e9af69263b9f8db26d97061d87c564a9948307c918b247ecde1e7f52f",
+    "BobTV-1.4.12-macos-arm64.zip": "75b9b7a711ceb2687ce04ac45007852b9603ea93936747154af52a2f2a34d310",
+    "BobTV-1.4.12-macos-x64.dmg": "8f7554d384381b409a3a61a4152e867c3c37533848945e9b25f940ee5d02ca75",
+    "BobTV-1.4.12-macos-x64.zip": "4206a0a0bcdc78679b988e3e032bcd2b128d64f488c68ed1f4b0a87a7c76d6ce",
+    "BobTV-1.4.12-windows-arm64-Setup.exe": "5cc6170e6a2130f0627d1c8cf515c3c5385f6df13a9e5cb4aaf2dd427732d5ff",
+    "BobTV-1.4.12-windows-arm64-Updater.zip": "affada8efe66b88613903a687ba71cac854141f439b8e92afbc55c058846832f",
+    "BobTV-1.4.12-windows-arm64.zip": "0897e51a3d4190a3202cf62013b24a1338cd2c1d5089478b3bf641c9eea31f9f",
+    "BobTV-1.4.12-windows-x64-Setup.exe": "ac2aa5b51f6ec7f8307094eabb467a9005b89a6cce743912f9475f64fae9349f",
+    "BobTV-1.4.12-windows-x64-Updater.zip": "3f2107937f28441f514a5edce97f0619b5cc638731da2f542d78429720e0ef81",
+    "BobTV-1.4.12-windows-x64.zip": "0465debe00f9fecc381cfbfa825d1297f29f5baa8113fdefa7f8a9e0e04a03f2",
+    "BobTV-update-metadata.json": "d7a040cdd3f6f0809bc78caa82d583e7c513b97a7d941283d3e55a6cbba9242a",
+    "SHA256SUMS.txt": "aee81fd2c1f771c3d22e0344cb8c57ada116664755bc4c5db3f2e7af7434304a"
+  },
+  "macIntelPreviousWorkerUpgrade": "installed in isolated copy",
+  "androidOriginalReleaseSignerVerified": true,
+  "macQa": {
+    "fixture": "authored local HLS, one initial HTTP 503",
+    "muted": true,
+    "reliableSpeechSeconds": 23.992,
+    "firstAlignmentSeconds": 31.135,
+    "handoffSeconds": 32.098,
+    "firstCaptionStateSeconds": 33.31,
+    "firstCueSignedErrorSeconds": -0.468,
+    "laterVisibleCueSignedErrorSeconds": 0.332,
+    "laterCaptionVisible": true,
+    "temporaryPostHandoffResynchronization": true
+  },
+  "publicChecks": {
+    "version": "1.4.12+16",
+    "checks": 86,
+    "passed": 86,
+    "failures": []
+  },
+  "mirror": {
+    "unit": {
+      "Result": "success",
+      "ExecMainExitTimestamp": "Thu 2026-12-10 23:59:48 UTC",
+      "ActiveState": "inactive",
+      "SubState": "dead"
+    },
+    "versions": {
+      "windows-x64": "1.4.12+16",
+      "windows-arm64": "1.4.12+16",
+      "macos-x64": "1.4.12+16",
+      "macos-arm64": "1.4.12+16",
+      "android-arm": "1.4.12+16",
+      "android-arm64": "1.4.12+16",
+      "android-x64": "1.4.12+16"
+    },
+    "completion": "Published 398 mirrored releases"
+  },
+  "downloadVerificationScope": "Published asset sizes and SHA-256; origin and relay range responses verified."
+}

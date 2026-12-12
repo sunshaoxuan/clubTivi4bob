@@ -595,6 +595,9 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
                 except EpgError:
                     item = {'channelId': cid, 'stage': 'identity_review', 'state': 'stale_result_rejected',
                             'identityReviewed': False, 'safeError': 'auto_search_stale_claim'}
+            # Evidence review checks saved pages without sending a search query.
+            item['claimRecorded'] = True
+            item['queryObservation'] = {'state': 'not_sent', 'identityHash': claim['identity_hash']}
             result['processedChannels'].append(item)
             result['identitiesConfirmedThisRun'] += int(item['identityReviewed'])
             result.update(state='progressed', nextRetryAtUtc=item.get('nextRetryAtUtc'))

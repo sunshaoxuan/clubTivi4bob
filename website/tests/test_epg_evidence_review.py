@@ -594,3 +594,57 @@ def test_broadcast_hint_keeps_playable_and_jurisdiction_priorities(conn):
     with conn:
         conn.execute("UPDATE epg_channel_research_jobs SET priority=1 WHERE channel_id='radio-offline'")
     assert worker.choose(conn, {'version': 'fixture'}, [unplayable, playable], paths, set(), NOW, set())['channel_id'] == playable['id']
+
+
+@pytest.mark.parametrize('unobserved_source', [False, True])
+def test_identity_review_does_not_poison_source_search_timing(
+    conn, tmp_path, monkeypatch, unobserved_source
+):
+    import epg_rotation_observation as observation
+
+    seed(conn)
+    monkeypatch.setattr(observation, 'cached_capture', lambda *_: {
+        'publishedIds': [], 'coverage': {'publishedSnapshotVerifiedLocally': True}})
+    rotation = observation.start(conn, tmp_path, {'version': 'fixture-v1'}, NOW)
+    database_path = tmp_path / 'rotation-observation.sqlite3'
+    target = [channel()]
+
+    def record(batch, at):
+        observation.finish(conn, tmp_path, rotation, batch, at)
+        return observation.read(database_path)['searchCompletion']
+
+    reviewed = run(conn, target, max_channels=1, transport=lambda *_: result(),
+                   clock=lambda: NOW + 1)
+    assert reviewed['processedChannels'][0]['stage'] == 'identity_review'
+    assert reviewed['identitiesConfirmedThisRun'] == 1
+    before = record(reviewed, NOW + 1)
+    assert before['coverageComplete'] is False
+
+    at = NOW + 2
+    if unobserved_source:
+        unobserved = run(conn, target, max_channels=1, clock=lambda: at,
+                         transport=lambda _, body: response(body, [URL]))
+        assert unobserved['processedChannels'][0]['stage'] == 'xmltv'
+        assert unobserved['processedChannels'][0]['queryObservation']['state'] == 'unknown'
+        assert record(unobserved, at)['coverageComplete'] is False
+        at = rows(conn)['fixture-2']['next_retry'] + 1
+
+    def observed_transport(_, body, *, observe_http, clock):
+        observe_http(int(clock()), int(clock()))
+        return response(body, [URL])
+
+    monkeypatch.setattr(search, 'transport', observed_transport)
+    verified = run(conn, target, max_channels=1, clock=lambda: at,
+                   transport=search.transport)
+    assert verified['processedChannels'][0]['queryObservation']['state'] == 'valid'
+    assert verified['processedChannels'][0]['queryObservation']['sourceSearch'] is True
+    final = record(verified, at)
+    keys = ('coverageComplete', 'unknownAttempts', 'timingComplete')
+    print(json.dumps({'unobservedSource': unobserved_source,
+                      'afterReview': {k: before[k] for k in keys},
+                      'afterVerifiedSearch': {k: final[k] for k in keys}}))
+    assert final['coverageComplete'] is True
+    assert final['evidenceByChannelId']['fixture-2']['unknown'] == int(unobserved_source)
+    assert final['unknownAttempts'] == int(unobserved_source)
+    assert final['timingComplete'] is (not unobserved_source)
+    assert ('wallClockElapsedSeconds' in final) is (not unobserved_source)

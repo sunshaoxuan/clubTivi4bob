@@ -8,8 +8,7 @@ import 'account_service.dart';
 import 'regional_catalog_service.dart';
 
 class RegionalCatalogButton extends ConsumerWidget {
-  const RegionalCatalogButton({super.key, required this.onSignIn});
-  final VoidCallback onSignIn;
+  const RegionalCatalogButton({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => IconButton(
@@ -20,8 +19,8 @@ class RegionalCatalogButton extends ConsumerWidget {
       final service = ref.read(providerManagerProvider).regionalCatalog;
       await service.initialize();
       if (!context.mounted) return;
-      if (!AccountService.instance.loggedIn) {
-        onSignIn();
+      if (!AccountService.instance.loggedIn ||
+          AccountService.instance.packageSync != null) {
         return;
       }
       await showDialog<void>(
@@ -71,11 +70,12 @@ class _RegionDialogState extends State<_RegionDialog> {
       await widget.service.select(selected);
       if (mounted) Navigator.pop(context);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           loading = false;
           error = t('同步失败，已保留原有频道');
         });
+      }
     }
   }
 
@@ -106,11 +106,12 @@ class _RegionDialogState extends State<_RegionDialog> {
       await widget.service.disconnectDevice();
       if (mounted) Navigator.pop(context);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           loading = false;
           error = t('解除绑定失败，请稍后重试');
         });
+      }
     }
   }
 

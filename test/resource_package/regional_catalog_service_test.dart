@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:clubtivi/data/datasources/local/database.dart' as db;
 import 'package:clubtivi/features/account/account_service.dart';
+import 'package:clubtivi/data/resource_package/resource_package.dart';
+import 'package:clubtivi/data/resource_package/resource_package_store.dart';
+import 'resource_package_test.dart' show fixture;
 import 'package:clubtivi/features/account/regional_catalog_client.dart';
 import 'package:clubtivi/features/account/regional_catalog_service.dart';
 import 'package:crypto/crypto.dart';
@@ -35,6 +38,7 @@ class TestAccount extends AccountService {
     notifyListeners();
   }
 
+  @override
   Future<void> logout() async {
     signedIn = false;
     user = null;
@@ -138,6 +142,42 @@ void main() {
     account.dispose();
     await database.close();
   });
+
+  test(
+    'pure player removes managed lines and imports a private BobTV package',
+    () async {
+      await service.select({'JP'});
+      expect(
+        await database.getChannelsForProvider('bobtv-channel-catalog'),
+        isNotEmpty,
+      );
+      account.user = {'id': 'a' * 32, 'packageSync': 'no_packages'};
+      await service.refresh();
+      expect(service.canUseCatalog, isFalse);
+      expect(
+        await database.getChannelsForProvider('bobtv-channel-catalog'),
+        isEmpty,
+      );
+
+      final package = ResourcePackage.parse(jsonEncode(fixture()));
+      final count = await ResourcePackageStore(database).apply(
+        providerId: 'user-package',
+        package: package,
+        address: '',
+        create: true,
+      );
+      expect(count, greaterThan(0));
+      expect(
+        await database.getChannelsForProvider('user-package'),
+        hasLength(count),
+      );
+      await service.refresh();
+      expect(
+        await database.getChannelsForProvider('user-package'),
+        hasLength(count),
+      );
+    },
+  );
 
   test(
     'legacy upgrade keeps channels and favorites without account migration',

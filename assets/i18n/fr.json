@@ -1218,6 +1218,8 @@
   "账号已锁定，播放功能可继续使用": "Compte verrouillé. La lecture reste disponible",
   "解锁账号": "Déverrouiller le compte",
   "使用其他方式重新登录": "Se reconnecter autrement",
+  "已注册成功，等待数据包同步": "Inscription terminée. En attente de synchronisation des packs de données.",
+  "暂无可同步的数据包": "Aucun pack de données à synchroniser",
   "注册登录为可选，当前播放功能无需登录": "Inscription facultative. Aucun compte requis pour lire actuellement",
   "邮箱": "E-mail",
   "验证码": "Code de vérification",

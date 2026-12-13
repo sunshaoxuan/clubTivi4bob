@@ -222,3 +222,57 @@ def test_apple_refresh_encrypted_and_revoke_failure_preserves_account(env, monke
     assert c.delete('/api/v1/account/me', headers=headers).status_code == 200
     assert calls[0][0] == 'https://appleid.apple.com/auth/revoke'
     assert calls[0][1]['token'] == 'refresh-secret'
+
+def test_email_registration_approval_and_safe_profile_fields(env, monkeypatch):
+    from starlette.testclient import TestClient
+    import network_routes
+
+    c, sent, _ = env
+    client = TestClient(c.app, base_url=a.origin(), client=('8.8.8.8', 50000))
+    monkeypatch.setattr(network_routes, 'resolve_address', lambda address, _: {'countryCode': 'JP'})
+    email = 'new-member@example.com'
+    assert client.post('/api/v1/account/email/code', json={'email': email}).status_code == 200
+    assert c.get('/api/v1/account/me').status_code == 401
+    assert client.post('/api/v1/account/email/verify',
+                       json={'email': email, 'code': 'abcdef'}).status_code == 422
+    reply = client.post('/api/v1/account/email/verify',
+                        headers={'X-Forwarded-For': '1.1.1.1', 'CF-IPCountry': 'US'},
+                        json={'email': email, 'code': sent[-1][1]})
+    assert reply.status_code == 200
+    payload = reply.json()
+    user = payload['user']
+    assert user['packageSync'] == 'waiting'
+    assert not {'approval', 'registrationIp', 'registrationCountry', 'approvalRevision'} & user.keys()
+    headers = {'Authorization': 'Bearer ' + payload['token']}
+    target = '/api/v1/admin/users/' + user['id']
+    change = {'decision': 'player', 'revision': 0}
+    assert c.get(target, headers=headers).status_code == 403
+    assert c.put(target + '/approval', headers=headers, json=change).status_code == 403
+
+    _, admin = login(env, next(iter(a.ADMINS)))
+    detail = c.get(target, headers=admin).json()
+    assert (detail['username'], detail['nickname'], detail['registrationCountry'],
+            detail['registrationIp'], detail['approval']) == (email, '', 'JP', '8.8.8.8', 'pending')
+    assert all('registrationIp' not in row for row in c.get('/api/v1/admin/users', headers=admin).json()['users'])
+    approved = c.put(target + '/approval', headers=admin, json=change)
+    assert approved.status_code == 200 and approved.json()['approval'] == 'player'
+    assert c.get('/api/v1/account/me', headers=headers).json()['packageSync'] == 'no_packages'
+    assert c.put(target + '/approval', headers=admin, json={'decision': 'rejected', 'revision': 0}).status_code == 409
+    assert c.put(target + '/approval', headers=admin, json={'decision': 'rejected', 'revision': 1}).json()['approval'] == 'rejected'
+    assert c.get('/api/v1/account/me', headers=headers).json()['packageSync'] == 'no_packages'
+
+
+def test_manually_marked_verified_still_requires_mailbox_proof(env):
+    c, _, _ = env
+    _, admin = login(env, next(iter(a.ADMINS)))
+    email = 'provisioned@example.com'
+    created = c.post('/api/v1/admin/users', headers=admin,
+                     json={'email': email, 'name': '试用昵称', 'verified': True}).json()
+    assert created['nickname'] == '试用昵称' and not created['approvalEligible']
+    endpoint = '/api/v1/admin/users/' + created['id'] + '/approval'
+    change = {'decision': 'player', 'revision': 0}
+    assert c.put(endpoint, headers=admin, json=change).status_code == 409
+    session, _ = login(env, email)
+    assert session['user']['packageSync'] == 'waiting'
+    approved = c.put(endpoint, headers=admin, json=change)
+    assert approved.status_code == 200 and approved.json()['approvalEligible']

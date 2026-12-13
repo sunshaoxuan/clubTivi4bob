@@ -6,6 +6,7 @@ JSON file; passwords, codes and provider tokens are never returned or logged.
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -74,6 +75,10 @@ def database():
         id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
         verified INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0,
         created INTEGER NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS account_registration (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        decision TEXT NOT NULL DEFAULT 'pending' CHECK(decision IN ('pending','player','rejected')),
+        revision INTEGER NOT NULL DEFAULT 0, country TEXT, ip TEXT, email_proven INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS identities (
         provider TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         refresh TEXT, PRIMARY KEY(provider, subject));
@@ -109,10 +114,58 @@ def clean_email(value):
     return value
 
 
-def public_user(row):
-    return dict(id=row['id'], email=row['email'], name=row['name'],
-                verified=bool(row['verified']), disabled=bool(row['disabled']),
-                admin=row['email'] in ADMINS and bool(row['verified']), created=row['created'])
+def registration(db, uid):
+    return db.execute('SELECT * FROM account_registration WHERE user_id=?', (uid,)).fetchone()
+
+
+def record_registration(db, uid, request=None, *, email_proven=False):
+    existing = registration(db, uid)
+    if existing and (existing['email_proven'] or not email_proven):
+        return
+    address = country = None
+    if request is not None:
+        from source_candidates import _attribution
+        from resource_nodes import trusted_client
+        from network_routes import resolve_address
+        peer, edge_country = _attribution(request)
+        relayed = trusted_client(request)
+        try:
+            ip = ipaddress.ip_address(relayed or peer)
+            if ip.is_global:
+                address = str(ip)
+        except ValueError:
+            pass
+        if address:
+            country = resolve_address(address, Path(os.environ.get('BOBTV_DATA_DIR', BASE / 'data')))['countryCode']
+            if country == 'ZZ':
+                country = None if relayed else edge_country
+    db.execute('''INSERT INTO account_registration(user_id,country,ip,email_proven) VALUES (?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET country=excluded.country, ip=excluded.ip, email_proven=excluded.email_proven''',
+        (uid, country, address, int(email_proven)))
+
+
+def public_user(db, row):
+    result = dict(id=row['id'], email=row['email'], name=row['name'],
+                  verified=bool(row['verified']), disabled=bool(row['disabled']),
+                  admin=row['email'] in ADMINS and bool(row['verified']), created=row['created'])
+    record = registration(db, row['id'])
+    if record:
+        result['packageSync'] = 'waiting' if record['decision'] == 'pending' else 'no_packages'
+    return result
+
+
+def admin_user(db, row, *, details=False):
+    result = public_user(db, row)
+    record = registration(db, row['id'])
+    result.update(username=row['email'], nickname=row['name'],
+                  registrationCountry=record['country'] if record else None,
+                  approval=record['decision'] if record else 'legacy',
+                  approvalRevision=record['revision'] if record else 0,
+                  approvalEligible=bool(row['verified'] and not row['disabled'] and
+                                        (not record or record['email_proven'])))
+    if details:
+        result['registrationIp'] = record['ip'] if record else None
+    return result
 
 
 def throttle(key, maximum, seconds):
@@ -162,7 +215,7 @@ def issue_session(db, user_id):
     db.execute('DELETE FROM sessions WHERE expires < ?', (now,))
     token = secrets.token_urlsafe(48)
     db.execute('INSERT INTO sessions VALUES (?,?,?,?)', (digest(token), user_id, now, now + SESSION_SECONDS))
-    return {'token': token, 'expiresAt': now + SESSION_SECONDS, 'user': public_user(row)}
+    return {'token': token, 'expiresAt': now + SESSION_SECONDS, 'user': public_user(db, row)}
 
 
 def cookie(response, token):
@@ -266,6 +319,8 @@ def verify_code(body: CodeInput, request: Request, response: Response):
             db.execute('UPDATE users SET verified=1,updated=? WHERE id=?', (now, uid))
         else:
             db.execute('INSERT INTO users VALUES (?,?,?,1,0,?,?)', (uid, email, '', now, now))
+        if not row or registration(db, uid):
+            record_registration(db, uid, request, email_proven=True)
         result = issue_session(db, uid)
     response.headers['Cache-Control'] = 'no-store'
     # Cookies are set only for same-origin browser requests. Apps use bearer.
@@ -277,7 +332,9 @@ def verify_code(body: CodeInput, request: Request, response: Response):
 @router.get('/api/v1/account/me')
 def me(request: Request, response: Response):
     response.headers['Cache-Control'] = 'no-store'
-    return public_user(current(request))
+    user = current(request)
+    with database() as db:
+        return public_user(db, user)
 
 
 @router.post('/api/v1/account/logout')
@@ -350,7 +407,7 @@ def oauth_start(body: OAuthInput, request: Request):
     return JSONResponse({'ticket': ticket, 'url': endpoint + '?' + urlencode(params)}, headers={'Cache-Control': 'no-store'})
 
 
-def finish_oauth(provider, fields):
+def finish_oauth(provider, fields, request=None):
     state = fields.get('state', '')
     with database() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -398,6 +455,8 @@ def finish_oauth(provider, fields):
                 uid = secrets.token_hex(16)
                 now = int(time.time())
                 db.execute('INSERT INTO users VALUES (?,?,?,1,0,?,?)', (uid, email, str(claims.get('name', ''))[:100], now, now))
+            if (not identity and not existing) or registration(db, uid):
+                record_registration(db, uid, request, email_proven=True)
             refresh = cipher().encrypt(tokens['refresh_token'].encode()).decode() if tokens.get('refresh_token') and provider == 'apple' else None
             if provider == 'apple' and not refresh and not identity:
                 raise ValueError('missing_revocation_token')
@@ -415,7 +474,7 @@ def finish_oauth(provider, fields):
 
 @router.get('/api/v1/account/oauth/google/callback')
 def google_callback(request: Request):
-    return finish_oauth('google', dict(request.query_params))
+    return finish_oauth('google', dict(request.query_params), request)
 
 
 @router.post('/api/v1/account/oauth/apple/callback')
@@ -427,7 +486,7 @@ async def apple_callback(request: Request):
             raise HTTPException(413)
     fields = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
     from starlette.concurrency import run_in_threadpool
-    return await run_in_threadpool(finish_oauth, 'apple', fields)
+    return await run_in_threadpool(finish_oauth, 'apple', fields, request)
 
 
 @router.post('/api/v1/account/oauth/poll')
@@ -476,7 +535,7 @@ def list_users(request: Request, response: Response, q: str = '', offset: int = 
         raise HTTPException(422)
     with database() as db:
         rows = db.execute('SELECT * FROM users WHERE instr(email,?)>0 OR instr(name,?)>0 ORDER BY created DESC,id LIMIT 51 OFFSET ?', (q.lower(), q, offset)).fetchall()
-    return {'users': [public_user(row) for row in rows[:50]], 'hasMore': len(rows) > 50}
+        return {'users': [admin_user(db, row) for row in rows[:50]], 'hasMore': len(rows) > 50}
 
 
 def audit(db, actor, action, target):
@@ -491,8 +550,9 @@ def create_user(body: UserInput, request: Request):
     try:
         with database() as db:
             db.execute('INSERT INTO users VALUES (?,?,?,?,?,?,?)', (uid, email, body.name.strip(), int(body.verified), int(body.disabled), now, now))
+            record_registration(db, uid)
             audit(db, actor['id'], 'create', uid)
-            return public_user(db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone())
+            return admin_user(db, db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone())
     except sqlite3.IntegrityError:
         raise HTTPException(409, 'email_exists') from None
 
@@ -520,5 +580,50 @@ def update_user(uid: str, body: UserInput, request: Request):
         if body.disabled or email != old['email'] or body.verified != bool(old['verified']):
             db.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
             db.execute('DELETE FROM oauth WHERE user_id=?', (uid,))
+        if email != old['email'] or not body.verified:
+            db.execute('''UPDATE account_registration
+                SET decision='pending', revision=revision+1, email_proven=0, country=NULL, ip=NULL
+                WHERE user_id=? AND (email_proven=1 OR decision<>'pending')''', (uid,))
         audit(db, actor['id'], 'update', uid)
-        return public_user(db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone())
+        return admin_user(db, db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone())
+
+
+class ApprovalInput(BaseModel):
+    decision: str = Field(pattern=r'^(player|rejected)$')
+    revision: int = Field(ge=0, strict=True)
+
+
+@router.get('/api/v1/admin/users/{uid}')
+def user_details(uid: str, request: Request, response: Response):
+    current(request, admin=True)
+    response.headers['Cache-Control'] = 'no-store'
+    with database() as db:
+        row = db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'user_not_found')
+        return admin_user(db, row, details=True)
+
+
+@router.put('/api/v1/admin/users/{uid}/approval')
+def set_approval(uid: str, body: ApprovalInput, request: Request, response: Response):
+    actor = current(request, admin=True)
+    response.headers['Cache-Control'] = 'no-store'
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        user = db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone()
+        if not user:
+            raise HTTPException(404, 'user_not_found')
+        record = registration(db, uid)
+        if not user['verified'] or user['disabled'] or (record and not record['email_proven']):
+            raise HTTPException(409, 'verified_active_account_required')
+        revision = record['revision'] if record else 0
+        if body.revision != revision:
+            raise HTTPException(409, 'approval_changed')
+        previous = record['decision'] if record else 'legacy'
+        if previous != body.decision:
+            if not record:
+                record_registration(db, uid, email_proven=True)
+            db.execute('UPDATE account_registration SET decision=?, revision=revision+1 WHERE user_id=?',
+                       (body.decision, uid))
+            audit(db, actor['id'], f'approval:{previous}:{body.decision}', uid)
+        return admin_user(db, user, details=True)

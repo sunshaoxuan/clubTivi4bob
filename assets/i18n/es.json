@@ -1218,6 +1218,8 @@
   "账号已锁定，播放功能可继续使用": "Cuenta bloqueada. La reproducción sigue disponible",
   "解锁账号": "Desbloquear cuenta",
   "使用其他方式重新登录": "Volver a entrar con otro método",
+  "已注册成功，等待数据包同步": "Registro completado. Esperando la sincronización de paquetes de datos.",
+  "暂无可同步的数据包": "No hay paquetes de datos para sincronizar",
   "注册登录为可选，当前播放功能无需登录": "El registro es opcional. La reproducción actual no requiere cuenta",
   "邮箱": "Correo electrónico",
   "验证码": "Código de verificación",

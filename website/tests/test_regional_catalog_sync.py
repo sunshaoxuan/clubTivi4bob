@@ -58,6 +58,14 @@ def proof(client,publisher,headers,device,action,**scope):
     return dict(nonce=claim['nonce'],signature=sync.b64(device.sign(data)))
 
 
+def legacy_login(env, email='person@example.com'):
+    """Reproduce an account that predates the approval table."""
+    result, auth = login(env, email)
+    with sync.accounts.database() as db:
+        db.execute('DELETE FROM account_registration WHERE user_id=?', (result['user']['id'],))
+    return result, auth
+
+
 def test_guest_bootstrap_contains_no_catalog_and_all_sync_requires_login(regional):
     client,publisher,_=regional
     bootstrap=client.get(BASE+'/bootstrap.bobtv').json()
@@ -71,7 +79,7 @@ def test_guest_bootstrap_contains_no_catalog_and_all_sync_requires_login(regiona
 
 def test_device_revocation_invalidates_pending_proofs_without_affecting_another_device(regional):
     client,publisher,accounts_env=regional
-    _,auth=login(accounts_env)
+    _,auth=legacy_login(accounts_env)
     device=Ed25519PrivateKey.generate()
     other=Ed25519PrivateKey.generate()
     for key in [device,other]:
@@ -91,7 +99,7 @@ def test_device_revocation_invalidates_pending_proofs_without_affecting_another_
 
 def test_enrollment_signature_replay_isolation_and_revision(regional):
     client,publisher,accounts_env=regional
-    _, auth=login(accounts_env)
+    _, auth=legacy_login(accounts_env)
     _, other=login(accounts_env,'other@example.org')
     device=Ed25519PrivateKey.generate()
     public=sync.b64(device.public_key().public_bytes_raw())
@@ -115,3 +123,36 @@ def test_enrollment_signature_replay_isolation_and_revision(regional):
     signed=proof(client,publisher,auth,device,'sync',region='HK')
     assert accounts_env[0].post('/api/v1/account/logout',headers=auth).status_code==200
     assert client.post(BASE+'/complete',headers=auth,json=signed).status_code==401
+
+def test_pending_and_player_accounts_cannot_receive_managed_packages(regional):
+    client, publisher, account_env = regional
+    result, auth = login(account_env)
+    _, admin = login(account_env, next(iter(sync.accounts.ADMINS)))
+    device = Ed25519PrivateKey.generate()
+    opened(client.post(BASE+'/complete', headers=auth,
+                       json=proof(client, publisher, auth, device, 'enroll')), publisher)
+    public = sync.b64(device.public_key().public_bytes_raw())
+
+    def no_packages():
+        for query in [dict(action='regions'), dict(action='sync', region='JP')]:
+            reply = client.post(BASE+'/challenge', headers=auth, json=dict(publicKey=public, **query))
+            assert reply.status_code == 403 and reply.json() == {'detail': 'no_packages'}
+
+    no_packages()
+    url = '/api/v1/admin/users/' + result['user']['id'] + '/approval'
+    assert account_env[0].put(url, headers=admin, json={'decision': 'player', 'revision': 0}).status_code == 200
+    no_packages()
+
+
+def test_existing_challenge_cannot_download_after_admin_converts_to_player(regional):
+    client, publisher, account_env = regional
+    result, auth = legacy_login(account_env)
+    _, admin = login(account_env, next(iter(sync.accounts.ADMINS)))
+    device = Ed25519PrivateKey.generate()
+    opened(client.post(BASE+'/complete', headers=auth,
+                       json=proof(client, publisher, auth, device, 'enroll')), publisher)
+    ticket = proof(client, publisher, auth, device, 'sync', region='JP')
+    url = '/api/v1/admin/users/' + result['user']['id'] + '/approval'
+    assert account_env[0].put(url, headers=admin, json={'decision': 'player', 'revision': 0}).status_code == 200
+    response = client.post(BASE+'/complete', headers=auth, json=ticket)
+    assert response.status_code == 403 and response.json() == {'detail': 'no_packages'}

@@ -23,7 +23,8 @@ class RegionalCatalogService extends ChangeNotifier
        _clientOverride = catalogClient;
 
   final bool allowLegacyCatalog;
-  bool get canUseCatalog => allowLegacyCatalog || hasAccess;
+  bool get canUseCatalog =>
+      account.packageSync == null && (allowLegacyCatalog || hasAccess);
   final db.AppDatabase database;
   final AccountService account;
   final RegionalCatalogClient? _clientOverride;
@@ -42,12 +43,25 @@ class RegionalCatalogService extends ChangeNotifier
   RegionalCatalogBootstrap? _publisher;
 
   bool get hasAccess =>
-      !_closed && account.loggedIn && _owner == account.user?['id'];
+      !_closed &&
+      account.loggedIn &&
+      account.packageSync == null &&
+      _owner == account.user?['id'];
 
   Future<void> initialize() => _initializing ??= _initialize();
   Future<void> _initialize() async {
     prefs = await SharedPreferences.getInstance();
-    if (allowLegacyCatalog) return;
+    if (allowLegacyCatalog) {
+      await account.initialize();
+      if (_closed) return;
+      account.addListener(_accountChanged);
+      WidgetsBinding.instance.addObserver(this);
+      _timer = Timer.periodic(
+        const Duration(minutes: 5),
+        (_) => unawaited(_refreshAccountStatus()),
+      );
+      return;
+    }
     await database.customStatement(
       'CREATE TABLE IF NOT EXISTS regional_account_cache (slot TEXT PRIMARY KEY, payload TEXT NOT NULL)',
     );
@@ -60,7 +74,7 @@ class RegionalCatalogService extends ChangeNotifier
     WidgetsBinding.instance.addObserver(this);
     _timer = Timer.periodic(
       const Duration(minutes: 5),
-      (_) => unawaited(refresh()),
+      (_) => unawaited(_refreshAccountStatus()),
     );
     unawaited(refresh());
   }
@@ -74,7 +88,20 @@ class RegionalCatalogService extends ChangeNotifier
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(refresh());
+    if (state == AppLifecycleState.resumed) unawaited(_refreshAccountStatus());
+  }
+
+  Future<void> _refreshAccountStatus() async {
+    if (_closed) return;
+    try {
+      if (account.loggedIn) {
+        await account.refresh(); // Its listener schedules catalog refresh.
+      } else {
+        await refresh();
+      }
+    } catch (_) {
+      // Keep local user sources available when the account service is offline.
+    }
   }
 
   Future<void> _serial(Future<void> Function() action) {
@@ -189,9 +216,12 @@ class RegionalCatalogService extends ChangeNotifier
 
   Future<void> _switchAccount() async {
     if (allowLegacyCatalog) return;
-    final next = account.loggedIn ? (account.user?['id'] as String?) : null;
-    if (next == _owner && prefs.getBool('bobtv.regional.migrated') == true)
+    final next = account.loggedIn && account.packageSync == null
+        ? (account.user?['id'] as String?)
+        : null;
+    if (next == _owner && prefs.getBool('bobtv.regional.migrated') == true) {
       return;
+    }
     await database.withoutSharedReporting(() async {
       await _archive(_owner ?? 'legacy');
       final rows = await database.getChannelsForProvider(
@@ -309,8 +339,9 @@ class RegionalCatalogService extends ChangeNotifier
       );
       if (!hasAccess || _owner != owner) return;
       final snapshot = update ?? previous;
-      if (snapshot == null)
+      if (snapshot == null) {
         throw const FormatException('Missing regional cache');
+      }
       if (update != null) await _putCache(key, jsonEncode(update));
       snapshots.add(snapshot);
     }
@@ -341,8 +372,9 @@ class RegionalCatalogService extends ChangeNotifier
         'categories': categories.values.toList(),
         'channels': channels.values.toList(),
       });
-      if (!hasAccess || _owner != owner)
+      if (!hasAccess || _owner != owner) {
         throw const AccountException('login_required');
+      }
       await _restore(owner);
     });
     selected = Set.of(regions);

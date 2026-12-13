@@ -132,6 +132,8 @@ def issue_challenge(body: ChallengeRequest, request: Request):
         tables(db)
         db.execute('BEGIN IMMEDIATE')
         db.execute('DELETE FROM regional_challenges WHERE expires<=?',(now,))
+        if body.action in ('regions', 'sync') and accounts.registration(db, user['id']):
+            raise HTTPException(403, 'no_packages')
         if body.action!='enroll' and not db.execute(
                 'SELECT 1 FROM regional_devices WHERE user_id=? AND public_key=?',
                 (user['id'],body.publicKey)).fetchone():
@@ -158,6 +160,8 @@ def consume(request, proof):
             raise HTTPException(403,'invalid_or_used_catalog_challenge')
         raw=row['claims']
         claims=json.loads(raw)
+        if claims['action'] in ('regions', 'sync') and accounts.registration(db, user['id']):
+            raise HTTPException(403, 'no_packages')
         public_key=claims['publicKey']
         try:
             Ed25519PublicKey.from_public_bytes(unb64(public_key,32)).verify(signature,raw)

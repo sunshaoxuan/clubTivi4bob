@@ -11,14 +11,15 @@ import '../../core/i18n/app_language.dart';
 import 'account_service.dart';
 
 class AccountButton extends StatefulWidget {
-  const AccountButton({super.key, this.compact = false});
+  const AccountButton({super.key, this.compact = false, this.account});
+  final AccountService? account;
   final bool compact;
   @override
   State<AccountButton> createState() => _AccountButtonState();
 }
 
 class _AccountButtonState extends State<AccountButton> {
-  final account = AccountService.instance;
+  AccountService get account => widget.account ?? AccountService.instance;
   @override
   void initState() {
     super.initState();
@@ -29,13 +30,15 @@ class _AccountButtonState extends State<AccountButton> {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      if (!InstallationRegistrationPolicy.instance.legacyAccess)
-        RegionalCatalogButton(
-          onSignIn: () => showDialog<void>(
-            context: context,
-            builder: (_) => const _AccountDialog(),
-          ),
-        ),
+      ListenableBuilder(
+        listenable: account,
+        builder: (context, _) =>
+            account.loggedIn &&
+                account.packageSync == null &&
+                !InstallationRegistrationPolicy.instance.legacyAccess
+            ? const RegionalCatalogButton()
+            : const SizedBox.shrink(),
+      ),
       ListenableBuilder(
         listenable: account,
         builder: (context, _) => widget.compact
@@ -47,7 +50,7 @@ class _AccountButtonState extends State<AccountButton> {
                 ),
                 onPressed: () => showDialog<void>(
                   context: context,
-                  builder: (_) => const _AccountDialog(),
+                  builder: (_) => _AccountDialog(account: account),
                 ),
                 icon: Icon(
                   account.loggedIn
@@ -59,7 +62,7 @@ class _AccountButtonState extends State<AccountButton> {
                 key: const ValueKey('account-entry'),
                 onPressed: () => showDialog<void>(
                   context: context,
-                  builder: (_) => const _AccountDialog(),
+                  builder: (_) => _AccountDialog(account: account),
                 ),
                 icon: Icon(
                   account.loggedIn
@@ -80,13 +83,14 @@ class _AccountButtonState extends State<AccountButton> {
 }
 
 class _AccountDialog extends StatefulWidget {
-  const _AccountDialog();
+  const _AccountDialog({required this.account});
+  final AccountService account;
   @override
   State<_AccountDialog> createState() => _AccountDialogState();
 }
 
 class _AccountDialogState extends State<_AccountDialog> {
-  final account = AccountService.instance;
+  AccountService get account => widget.account;
   final email = TextEditingController();
   final code = TextEditingController();
   Map<String, dynamic>? configuration;
@@ -263,7 +267,13 @@ class _AccountDialogState extends State<_AccountDialog> {
                   key: const ValueKey('account-email'),
                 ),
                 const SizedBox(height: 8),
-                Text(t(account.user!['verified'] == true ? '邮箱已验证' : '邮箱未验证')),
+                Text(
+                  t(switch (account.packageSync) {
+                    'waiting' => '已注册成功，等待数据包同步',
+                    'no_packages' => '暂无可同步的数据包',
+                    _ => account.user!['verified'] == true ? '邮箱已验证' : '邮箱未验证',
+                  }),
+                ),
                 if (account.supportsBiometrics)
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,

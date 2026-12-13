@@ -61,6 +61,8 @@ class AccountService extends ChangeNotifier with WidgetsBindingObserver {
     super.dispose();
   }
 
+  String? get packageSync => user?['packageSync'] as String?;
+
   bool get loggedIn => user != null && _token != null && !locked;
   Map<String, String> get serviceHeaders =>
       loggedIn ? {'Authorization': 'Bearer $_token'} : const {};

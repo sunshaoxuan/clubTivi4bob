@@ -1218,6 +1218,8 @@
   "账号已锁定，播放功能可继续使用": "Account locked. Playback remains available",
   "解锁账号": "Unlock account",
   "使用其他方式重新登录": "Sign in again with another method",
+  "已注册成功，等待数据包同步": "Registration complete. Waiting for data package sync.",
+  "暂无可同步的数据包": "No data packages available to sync",
   "注册登录为可选，当前播放功能无需登录": "Registration is optional. Playback currently requires no account",
   "邮箱": "Email",
   "验证码": "Verification code",

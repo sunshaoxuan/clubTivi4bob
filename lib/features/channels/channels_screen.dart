@@ -83,6 +83,7 @@ import 'channel_debug_dialog.dart';
 import 'channel_list_identity.dart';
 import 'channel_startup_progress.dart';
 import 'channel_programme_preview.dart';
+import 'startup_live_board.dart';
 import 'channel_programme_status.dart';
 import 'channel_programme_strip.dart';
 import 'inline_expanded_channel_grid.dart';
@@ -112,6 +113,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
   Map<String, String> _presentationKeys = {};
   Map<String, List<String>> _catalogCategoryGroups = {};
   bool _initialLoadDone = false;
+  static bool _startupBoardChecked = false;
   bool _initialCategoryReady = false;
   bool _playerRouteOpen = false;
   late final ChannelProgrammePreview _inlineProgrammePreview;
@@ -830,7 +832,15 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       // Load EPG only for the active content category.
       setState(() => _epgLoading = true);
       await _loadEpgData(database, _allChannels, favChannelIds);
-      if (mounted) setState(() => _epgLoading = false);
+      if (mounted) {
+        setState(() => _epgLoading = false);
+        if (!_startupBoardChecked && _initialCategoryReady && _providers.isNotEmpty) {
+          _startupBoardChecked = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_showStartupBoard());
+          });
+        }
+      }
     } finally {
       _channelLoadInProgress = false;
       if (_channelReloadQueued && mounted) {
@@ -3868,6 +3878,33 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
   // ---------------------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------------------
+
+  Future<void> _showStartupBoard() async {
+    final catalog = ref.read(providerManagerProvider).regionalCatalog;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final allowShared = catalog.canUseCatalog && !UserSourcePolicy.enabled;
+    final generation = _channelSelectionGeneration;
+    final database = ref.read(databaseProvider);
+    final service = ref.read(playerServiceProvider);
+    bool active() =>
+        mounted && (!allowShared || catalog.canUseCatalog) &&
+        generation == _channelSelectionGeneration &&
+        !_playerRouteOpen &&
+        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+            AppLifecycleState.resumed;
+    final lineup = await loadLiveRecommendations(database,
+      allowSharedCatalog: allowShared,
+      resolveLocalEpg: (channel) => mounted ? _getEpgId(channel) : null,
+    );
+    if (!mounted || !active() || ModalRoute.of(context)?.isCurrent != true) return;
+    await showStartupLiveBoard(
+      context,
+      lineup,
+      active: active,
+      mainPlayer: service.player,
+      audioLevel: () => _volume.clamp(0.0, 35.0).toDouble(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

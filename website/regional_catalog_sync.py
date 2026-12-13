@@ -195,7 +195,7 @@ def region_key(channel):
 
 
 @lru_cache(maxsize=2)
-def index_snapshot(directory, digest):
+def index_snapshot(directory, digest, include_unclassified=False):
     path=Path(directory)/'snapshots'/f'{digest}.json.gz'
     with path.open('rb') as file:
         blob=file.read(8*1024*1024+1)
@@ -209,12 +209,13 @@ def index_snapshot(directory, digest):
     catalog=json.loads(body)
     groups={}
     for channel in catalog['channels']:
-        if region:=region_key(channel):
-            groups.setdefault(region,[]).append(channel)
+        region = region_key(channel)
+        if region or include_unclassified:
+            groups.setdefault(region or 'ZZ', []).append(channel)
     return catalog['version'],{c['id']:c for c in catalog['categories']},groups
 
 
-def latest():
+def latest(*, include_unclassified=False):
     directory=channel_catalog.DATA/channel_catalog.DIRECTORY
     try:
         with (directory/'manifest.json').open('rb') as file:
@@ -222,7 +223,7 @@ def latest():
         digest=manifest['sha256']
         if not HASH.fullmatch(digest):
             raise ValueError('catalog_hash')
-        version,categories,groups=index_snapshot(str(directory),digest)
+        version,categories,groups=index_snapshot(str(directory),digest,include_unclassified)
         if version!=manifest['version']:
             raise ValueError('catalog_version')
         return version,categories,groups

@@ -16,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 from contextlib import contextmanager
+from functools import lru_cache
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -256,6 +257,56 @@ def inventory_reader(data_dir):
         yield conn
     finally:
         conn.close()
+
+
+@lru_cache(maxsize=4)
+def _recent_playback_scores(data_dir, five_minute_bucket):
+    """Read only anonymous aggregates from the existing success evidence."""
+    cutoff_day = five_minute_bucket * 300 // 86400 - 6
+    with inventory_reader(data_dir) as db:
+        rows = db.execute("""
+            SELECT h.digest, SUM(h.playback_successes) AS plays,
+                   SUM(h.successes) AS successes, SUM(h.failures) AS failures
+            FROM route_network_health h JOIN routes r ON r.digest=h.digest
+            WHERE h.day>=? AND r.blocked=0 AND r.deleted=0
+            GROUP BY h.digest
+        """, (cutoff_day,)).fetchall()
+    return {r['digest']: (r['plays'], r['successes'], r['failures']) for r in rows}
+
+
+def rank_live_channels(channels, scores):
+    ranked = []
+    for channel in channels:
+        routes = []
+        seen = set()
+        for route in channel['routes']:
+            digest = hashlib.sha256(route['url'].encode()).hexdigest()
+            if digest not in scores or digest in seen:
+                continue
+            seen.add(digest)
+            plays, successes, failures = scores[digest]
+            reliability = (successes + 1) / (successes + failures + 2)
+            routes.append((route['id'], plays, reliability, digest))
+        total = sum(route[1] for route in routes)
+        if total > 0:
+            routes.sort(key=lambda route: (-route[2], -route[1], route[0]))
+            ranked.append((total, channel['id'], [{'id': r[0], 'digest': r[3]} for r in routes[:3]]))
+    ranked.sort(key=lambda row: (-row[0], row[1]))
+    return [{'channelId': uid, 'routes': routes} for _, uid, routes in ranked[:50]]
+
+
+@router.get('/live-recommendations')
+def live_recommendations():
+    from catalog_inventory import DATA
+    from regional_catalog_sync import latest
+    try:
+        version, _, groups = latest(include_unclassified=True)
+        scores = _recent_playback_scores(str(DATA), int(time.time()) // 300)
+        ranked = rank_live_channels((c for rows in groups.values() for c in rows), scores)
+    except (OSError, sqlite3.Error, HTTPException, ValueError, KeyError, TypeError):
+        return JSONResponse({'channels': []}, headers={'Cache-Control': 'no-store'})
+    return JSONResponse({'catalogVersion': version, 'channels': ranked},
+                        headers={'Cache-Control': 'public, max-age=60'})
 
 
 def _rate_limit(request, data_dir):

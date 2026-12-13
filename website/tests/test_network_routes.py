@@ -246,3 +246,53 @@ def test_probe_http_requires_registered_secret(tmp_path, monkeypatch):
     payload = {'schemaVersion': 1, 'nodeId': 'cn-node', 'results': [{'id': 'e' * 32, 'url': URL, 'success': False}]}
     assert client.post('/api/v1/channel-catalog/probe-results', json=payload).status_code == 401
     assert client.post('/api/v1/channel-catalog/probe-results', json=payload, headers=headers).status_code == 202
+
+
+def test_live_recommendations_ranks_channels_and_keeps_route_addresses_private(tmp_path, monkeypatch):
+    import regional_catalog_sync
+
+    seed(tmp_path)
+    monkeypatch.setattr(catalog_inventory, 'DATA', tmp_path)
+    monkeypatch.setattr(regional_catalog_sync, 'latest', lambda **_: ('v1', {}, {'US': [
+        {'id': 'movie', 'routes': [{'id': 'movie-route', 'url': URL}]},
+        {'id': 'news', 'routes': [{'id': 'news-route', 'url': OTHER}]},
+    ]}))
+    day = int(time.time()) // 86400
+    with database(tmp_path) as conn:
+        for url, plays in [(URL, 5), (OTHER, 12)]:
+            conn.execute(
+                '''INSERT INTO route_network_health
+                (digest,country,region,asn,day,reporter,successes,playback_successes)
+                VALUES (?,?,?,?,?,?,?,?)''',
+                (hashlib.sha256(url.encode()).hexdigest(), 'US', '', 0, day, 'fixture', plays, plays),
+            )
+        conn.execute('UPDATE routes SET blocked=1 WHERE url=?', (OTHER,))
+    app = FastAPI()
+    app.include_router(network.router)
+    network._recent_playback_scores.cache_clear()
+    response = TestClient(app).get('/api/v1/channel-catalog/live-recommendations')
+    assert response.status_code == 200
+    assert response.json() == {'catalogVersion': 'v1', 'channels': [
+        {'channelId': 'movie', 'routes': [
+            {'id': 'movie-route', 'digest': hashlib.sha256(URL.encode()).hexdigest()}
+        ]},
+    ]}
+    assert URL not in response.text and 'fixture' not in response.text
+
+
+def test_live_recommendation_shortlist_uses_decoded_playback_and_limits_fallbacks():
+    channels = []
+    scores = {}
+    for index in range(55):
+        routes = [
+            {'id': f'{index}-{route}', 'url': f'https://example.org/{index}/{route}.m3u8'}
+            for route in range(4)
+        ]
+        channels.append({'id': str(index), 'routes': routes})
+        for route, item in enumerate(routes):
+            digest = hashlib.sha256(item['url'].encode()).hexdigest()
+            scores[digest] = (index if route == 0 else 0, 20 - route * 2, route)
+    ranked = network.rank_live_channels(channels, scores)
+    assert len(ranked) == 50
+    assert [row['channelId'] for row in ranked] == list(map(str, range(54, 4, -1)))
+    assert [route['id'] for route in ranked[0]['routes']] == ['54-0', '54-1', '54-2']

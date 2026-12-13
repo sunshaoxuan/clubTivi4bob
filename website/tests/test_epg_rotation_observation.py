@@ -100,7 +100,10 @@ def test_existing_signed_read_auth_and_anonymous_denial(tmp_path, monkeypatch):
     client = TestClient(app)
     url = 'https://bobtv.briconbric.com/api/v1/epg/observation'
     headers = internal_epg_auth.headers_for(url)
-    assert client.get('/api/v1/epg/observation', headers=headers).json() == {'state': 'not_started'}
+    response = client.get('/api/v1/epg/observation', headers=headers).json()
+    assert response['state'] == 'not_started'
+    assert response['sourceExecutionDiagnostic']['state'] == 'missing'
+    assert 'sourceExecutionReadError' not in response
     assert not (tmp_path / 'rotation-observation.sqlite3').exists()
     assert client.get('/api/v1/epg/observation').status_code == 401
     assert not internal_epg_auth.authorized('POST', '/api/v1/epg/observation', headers)

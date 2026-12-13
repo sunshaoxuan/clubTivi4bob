@@ -122,11 +122,11 @@ def observation(request: Request, rotation: str = None):
     except (OSError, sqlite3.Error, ValueError, KeyError):
         return JSONResponse({'error': 'epg_observation_unavailable'}, status_code=503,
                             headers={'Cache-Control': 'private, no-store'})
-    from epg_rotation_observation import source_execution
-    try:
-        health = source_execution(DATABASE)
-        if health is not None:
-            value['sourceExecution'] = health
-    except (OSError, sqlite3.Error, ValueError):
+    from epg_rotation_observation import source_execution_diagnostic
+    health, diagnostic = source_execution_diagnostic(DATABASE)
+    value['sourceExecutionDiagnostic'] = diagnostic
+    if health is not None:
+        value['sourceExecution'] = health
+    if diagnostic['state'] in ('temporarily_unavailable', 'read_failed'):
         value['sourceExecutionReadError'] = True
     return JSONResponse(value, headers={'Cache-Control': 'private, no-store'})

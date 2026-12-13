@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import time
 import uuid
 
 GROUPS = ('mainland_official', 'mainland_other', 'non_mainland', 'country_unknown')
@@ -270,9 +271,43 @@ def source_execution(path):
         if row is None:
             return None
         value = json.loads(row[0])
+        if not isinstance(value, dict):
+            raise ValueError('Invalid execution checkpoint shape')
         allowed = ('checkedAtUtc', 'finishedAtUtc', 'state', 'safeError', 'errorPhase',
                    'errorFamily', 'sqliteCode', 'claimedChannels',
                    'observationRotationId', 'observationErrorType')
         return {key: value[key] for key in allowed if key in value}
     finally:
         db.close()
+
+
+def source_execution_diagnostic(path):
+    """Observe the optional checkpoint without exposing exception contents.
+
+    Numeric primary codes are stable SQLite identifiers. Older Python SQLite
+    bindings may omit error codes; preserve that uncertainty as SQLITE_UNKNOWN.
+    This classification never retries, sleeps or changes worker control state.
+    """
+    diagnostic = {'diagnosticVersion': 'source-execution-v1',
+                  'checkedAtUtc': int(time.time())}
+    health = None
+    try:
+        health = source_execution(path)
+        diagnostic['state'] = 'missing' if health is None else 'ok'
+    except sqlite3.Error as error:
+        code = getattr(error, 'sqlite_errorcode', None)
+        primary = code & 0xff if type(code) is int and code >= 0 else None
+        allowed = {1: 'SQLITE_ERROR', 3: 'SQLITE_PERM', 4: 'SQLITE_ABORT',
+                   5: 'SQLITE_BUSY', 6: 'SQLITE_LOCKED', 7: 'SQLITE_NOMEM',
+                   8: 'SQLITE_READONLY', 9: 'SQLITE_INTERRUPT', 10: 'SQLITE_IOERR',
+                   11: 'SQLITE_CORRUPT', 13: 'SQLITE_FULL', 14: 'SQLITE_CANTOPEN',
+                   17: 'SQLITE_SCHEMA', 18: 'SQLITE_TOOBIG', 19: 'SQLITE_CONSTRAINT',
+                   20: 'SQLITE_MISMATCH', 21: 'SQLITE_MISUSE', 23: 'SQLITE_AUTH',
+                   26: 'SQLITE_NOTADB'}
+        diagnostic.update(state='temporarily_unavailable' if primary in (5, 6) else 'read_failed',
+                          errorCategory='sqlite', sqliteCode=allowed.get(primary, 'SQLITE_UNKNOWN'))
+    except OSError:
+        diagnostic.update(state='read_failed', errorCategory='io')
+    except (ValueError, TypeError):
+        diagnostic.update(state='read_failed', errorCategory='invalid_checkpoint')
+    return health, diagnostic

@@ -99,14 +99,14 @@ def test_byte_probe_has_less_weight_than_decoded_playback(tmp_path):
     assert ranks(tmp_path, CN)[OTHER]['decodedPlayback'] == 1
 
 
-def test_manual_skip_lowers_regional_score_and_retirement_is_global(tmp_path):
+def test_manual_skip_preserves_regional_score_and_retirement_is_global(tmp_path):
     seed(tmp_path)
     observation(tmp_path, CN, 'b' * 64, 1, success=2)
     before = ranks(tmp_path, CN)[URL]['score']
     token = network.issue_profile(CN, tmp_path)['token']
     ingest_events([{'id': 'e' * 32, 'kind': 'health', 'url': URL, 'failure': 1,
                    'networkToken': token, 'observation': 'manual'}], 'b' * 64, tmp_path)
-    assert ranks(tmp_path, CN)[URL]['score'] < before
+    assert ranks(tmp_path, CN)[URL]['score'] == before
     ingest_events([{'id': 'f' * 32, 'kind': 'retire', 'url': URL}], 'b' * 64, tmp_path)
     assert URL not in ranks(tmp_path, CN)
     assert URL not in ranks(tmp_path, US)

@@ -323,7 +323,7 @@ def test_redirect_host_is_revalidated_and_rate_limit_floor_is_retained(monkeypat
     assert error.value.retry_at == 173800
 
 
-def test_channel_scoped_github_tree_search_is_cached_and_auditable(tmp_path):
+def test_registered_github_document_search_is_cached_and_auditable(tmp_path):
     calls = []
     def reader(url, **_):
         calls.append(url)
@@ -334,10 +334,139 @@ def test_channel_scoped_github_tree_search_is_cached_and_auditable(tmp_path):
             return b'#EXTM3U\n#EXTINF:-1,Astro AEC\nhttps://media.example.org/new.m3u8\n'
         return b'{"default_branch":"main"}'
     channel = {'name': 'Astro AEC', 'countryCode': 'MY'}
-    first = search.search_channel(channel, None, tmp_path, reader=reader)
+    profile = {'approvedDocuments':['https://raw.githubusercontent.com/approved/streams/main/my.m3u']}
+    first = search.search_channel(channel, profile, tmp_path, reader=reader)
     assert first['candidates'][0]['url'] == NEW
+    assert calls[1:] == profile['approvedDocuments']
+    assert calls[0].startswith('https://api.github.com/search/repositories?')
     assert any('Astro AEC' in q for q in first['queries'])
     assert all('checkedAt' in source for source in first['sources'])
-    again = search.search_channel(channel, None, tmp_path, reader=lambda *_a, **_k: pytest.fail('cached source redownload'))
+    again = search.search_channel(channel, profile, tmp_path, reader=lambda *_a, **_k: pytest.fail('cached source redownload'))
     assert again['candidates'] == first['candidates']
     assert all(source['state'] == 'cached' for source in again['sources'])
+
+
+def test_digest_report_to_rank_research_and_recovery_is_idempotent(tmp_path, target):
+    from catalog_inventory import ingest_events
+    import network_routes as network
+    digest = hashlib.sha256(OLD.encode()).hexdigest()
+    token = network.issue_profile({'countryCode': 'MY'}, tmp_path)['token']
+    event = {'id': '1'*32, 'kind': 'health', 'routeDigest': digest,
+             'observation': 'playback_failure', 'failureType': 'route',
+             'failure': 1, 'networkToken': token}
+    for _ in range(3):
+        assert ingest_events([event], 'a'*64, tmp_path)['receipts'][0]['status'] == 'applied'
+    with database(tmp_path) as conn:
+        row = conn.execute('SELECT * FROM routes WHERE digest=?', (digest,)).fetchone()
+        assert not row['deleted'] and not row['blocked']
+        assert network.rank_routes(conn, [OLD], {'countryCode': 'MY'})[0]['score'] < .5
+        assert conn.execute('SELECT count(*) FROM route_recovery_signals').fetchone()[0] == 1
+        assert conn.execute("SELECT count FROM route_playback_observations WHERE state='playback_failure' AND reason='route'").fetchone()[0] == 1
+    # Even fresh event IDs cannot create duplicate per-channel research jobs.
+    assert len(recovery.seed(tmp_path)) == 1
+    assert recovery.seed(tmp_path) == []
+    success = {**event, 'id': '2'*32, 'observation': 'playback', 'success': 2, 'failure': 0}
+    assert ingest_events([success], 'b'*64, tmp_path)['receipts'][0]['status'] == 'applied'
+    with database(tmp_path) as conn:
+        assert conn.execute('SELECT count(*) FROM route_recovery_signals').fetchone()[0] == 0
+        assert network.rank_routes(conn, [OLD], {'countryCode': 'MY'})[0]['score'] > .5
+
+
+@pytest.mark.parametrize('kind', ['network', 'timeout', 'restricted', 'unknown'])
+def test_non_route_failures_do_not_lower_rank_or_seed(tmp_path, target, kind):
+    from catalog_inventory import ingest_events
+    import network_routes as network
+    digest = hashlib.sha256(OLD.encode()).hexdigest()
+    event = {'id': '1'*32, 'kind': 'health', 'routeDigest': digest,
+             'observation': 'playback_failure', 'failureType': kind, 'failure': 1}
+    assert ingest_events([event], 'a'*64, tmp_path)['receipts'][0]['status'] == 'applied'
+    assert recovery.seed(tmp_path) == []
+    with database(tmp_path) as conn:
+        assert network.rank_routes(conn, [OLD], {})[0]['score'] == .5
+
+
+@pytest.mark.parametrize('changed', [{'name':'Different channel'}, {'countryCode':'US'}, {'decoded':False}])
+def test_wrong_channel_region_or_undecoded_candidate_never_admitted(tmp_path, target, changed):
+    _, payload = recovery.catalog(tmp_path)
+    result = recovery.admit(tmp_path, recovery.identity(payload, target), target['id'],
+                            [{**candidate(), **changed}], profile_for(tmp_path, target), 100)
+    assert result['added'] == 0
+
+
+def test_real_http_digest_events_do_not_accept_unknown_routes(tmp_path, target, monkeypatch):
+    import catalog_inventory
+    monkeypatch.setattr(catalog_inventory, 'DATA', tmp_path)
+    monkeypatch.setattr(catalog_inventory, '_publish_changes', lambda *a, **k: None)
+    app = FastAPI()
+    app.include_router(catalog_inventory.router)
+    body = {'schemaVersion': 1, 'fingerprint': 'c'*64, 'events': [
+        {'id':'1'*32, 'kind':'health','routeDigest':hashlib.sha256(OLD.encode()).hexdigest(),
+         'observation':'playback_failure','failureType':'route','failure':1},
+        {'id':'2'*32, 'kind':'health','routeDigest':'0'*64,
+         'observation':'playback_failure','failureType':'route','failure':1}]}
+    with TestClient(app) as client:
+        response=client.post('/api/v1/channel-catalog/events',json=body)
+    assert response.status_code == 202
+    assert [r['status'] for r in response.json()['receipts']] == ['applied','rejected']
+    assert len(recovery.seed(tmp_path)) == 1
+
+
+def test_no_documents_can_search_metadata_without_visiting_repositories(tmp_path):
+    calls=[]
+    def index(url, **kwargs):
+        calls.append(url)
+        assert kwargs['allowed_hosts'] == {'api.github.com'}
+        return b'{"items":[{"full_name":"fixture/channel","private":false}]}'
+    result = search.search_channel({'name':'Fixture','countryCode':'US'},None,tmp_path,reader=index)
+    assert len(calls)==1
+    assert result['research']['state']=='leads_found'
+    assert result['candidates']==[] and result['sources']==[]
+    again=search.search_channel({'name':'Fixture','countryCode':'US'},None,tmp_path,
+        reader=lambda *a,**k: pytest.fail('duplicate index request'))
+    assert again['research']['requestPerformed'] is False
+    assert again['research']['leads']==result['research']['leads']
+
+
+@pytest.mark.parametrize('response,state', [
+    ({'items': []}, 'no_hits'),
+    ({'items': [], 'incomplete_results':True}, 'incomplete'),
+    ({'items':[{'full_name':'fixture/channel','private':False}]}, 'leads_found'),
+    ({'not_items':[]}, 'failed'),
+])
+def test_index_states_are_distinct_without_media_candidates(tmp_path, response, state):
+    calls=[]
+    def index(url, **kwargs):
+        calls.append(url)
+        assert url.startswith('https://api.github.com/search/repositories?')
+        return json.dumps(response).encode()
+    result=search.repository_research({'name':'Fixture','countryCode':'US'},None,tmp_path,reader=index)
+    assert result['state']==state and result['requestPerformed'] is True
+    assert len(calls)==1
+    assert all(x['state']=='awaiting_review' and not x['mediaPermissionVerified'] for x in result['leads'])
+
+
+def test_unsearched_and_rate_limit_are_not_empty_results(tmp_path):
+    channel={'name':'Fixture','countryCode':'US'}
+    none=search.repository_research(channel,None,tmp_path,reader=None)
+    assert none['state']=='not_searched' and none['requestPerformed'] is False
+    def limited(*args, **kwargs): raise search.SearchDeferred('search_upstream_rate_limit',9999999999)
+    rate=search.repository_research(channel,None,tmp_path,reader=limited)
+    assert rate['state']=='rate_limited' and rate['nextRetryAt']==9999999999
+    assert rate['requestPerformed'] is True
+
+
+def test_worker_retains_index_leads_pending_without_decode_or_admission(tmp_path, target):
+    profile=profile_path(tmp_path, None)
+    # Empty registry keeps approved document/media access unavailable.
+    profile.write_text(json.dumps({'schemaVersion':1,'channels':[]}))
+    job=recovery.enqueue(target['id'],OLD,tmp_path,1000)
+    before=recovery.catalog(tmp_path)[0]
+    findings=search.search_channel({'name':target['name'],'countryCode':'MY'},None,tmp_path,
+        reader=lambda *a,**k: b'{"items":[{"full_name":"fixture/channel"}]}')
+    result=recovery.run(tmp_path,now=1000,profile_path=profile,search=lambda *args:findings,
+        decoder=lambda *args: pytest.fail('unregistered lead must not decode'))
+    assert result['jobs'][0]['state']=='needs_review'
+    assert result['jobs'][0]['added']==0
+    assert result['jobs'][0]['research']['leads'][0]['state']=='awaiting_review'
+    assert recovery.catalog(tmp_path)[0]==before
+    assert recovery.run(tmp_path,now=1001,profile_path=profile,search=lambda *a:pytest.fail('cooldown ignored'))['processed']==0

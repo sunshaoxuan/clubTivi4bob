@@ -41,7 +41,7 @@ def check(site, staging, data):
             'authorizationEvidenceUrls': ['https://example.org/test-only'],
             'approvedDocuments': ['https://example.org/test-only'], 'mediaHosts': ['media.example.org']}
         url = 'https://media.example.org/bobtv-route-recovery-test-only.m3u8'
-        candidate = {'url': url, 'source': 'https://example.org/test-only', 'countryCode': 'MY', 'decoded': True}
+        candidate = {'url': url, 'name': channel['name'], 'source': 'https://example.org/test-only', 'countryCode': 'MY', 'decoded': True}
         result = recovery.admit(target_dir, recovery.identity(payload, channel), channel['id'], [candidate], profile, int(time.time()))
         assert result['added'] == 1
         # Keep the complete published snapshot. Limit the isolated inventory's

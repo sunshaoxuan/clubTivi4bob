@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'route_identity.dart';
+import 'playback_failure.dart';
 
 /// Tracks per-stream health metrics for ranking failover alternatives.
 ///
@@ -107,16 +108,11 @@ class StreamHealthTracker {
   void recordAttempt(String url) => _observe(url, 0, 0, 'attempt');
 
   void recordPlaybackFailure(String url, Object error) {
-    final text = error.toString().toLowerCase();
-    final type = text.contains('403') || text.contains('451')
-        ? 'restricted'
-        : text.contains('timeout') || text.contains('timed out')
-        ? 'timeout'
-        : text.contains('network') || text.contains('socket') || text.contains('dns')
-        ? 'network'
-        : text.contains('404') || text.contains('410') || text.contains('decode')
-        ? 'route'
-        : 'unknown';
+    recordClassifiedFailure(url, classifyPlaybackFailure(error));
+  }
+
+  void recordClassifiedFailure(String url, PlaybackFailureType failure) {
+    final type = failure.name;
     if (type == 'route') {
       final m = _getOrCreate(url);
       m.failureCount++;

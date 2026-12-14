@@ -1,3 +1,4 @@
+import '../../data/services/playback_failure.dart';
 import 'dart:convert';
 import 'ios_native_media.dart';
 import 'package:flutter/widgets.dart';
@@ -1012,7 +1013,10 @@ class PlayerService {
           ),
         );
         var promoted = false;
-        Object? candidateFailure;
+        final failureObserver = PreviewFailureObserver(candidate.stream.error,
+          isCurrent: () => !_disposed && request == _channelSwitchGeneration && _routeAllowed(candidateUrl),
+          report: (type) => _healthTracker?.recordClassifiedFailure(candidateUrl, type),
+        );
         _healthTracker?.recordAttempt(candidateUrl);
         try {
           final native = candidate.platform;
@@ -1103,21 +1107,18 @@ class PlayerService {
             return true;
           }
         } catch (error) {
-          candidateFailure = error;
+          failureObserver.observe(error);
           AppDiagnostics.instance.log('channel_preload_candidate_failed', {
             'channel': channelName,
             'error': error.toString(),
           });
         } finally {
+          await failureObserver.finish(promoted: promoted || identical(_player, candidate));
           if (!promoted && !identical(_player, candidate)) {
             try {
               await candidate.dispose().timeout(const Duration(seconds: 2));
             } catch (_) {}
           }
-        }
-        if (_routeAllowed(candidateUrl) && request == _channelSwitchGeneration) {
-          _healthTracker?.recordPlaybackFailure(candidateUrl,
-              candidateFailure ?? TimeoutException('preview media did not become ready'));
         }
       }
       if (request == _channelSwitchGeneration) {

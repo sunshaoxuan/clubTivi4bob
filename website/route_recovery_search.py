@@ -189,62 +189,9 @@ def search_channel(channel, profile, directory, *, reader=read_public):
     country = channel.get('countryCode') or ''
     queries = [f'"{channel["name"]}" {country} official live stream',
                f'"{channel["name"]}" {country} IPTV github m3u']
-    # A public structured search request, no login, cookies or anti-bot bypass.
-    # Links remain research leads until the separate identity/rights gate passes.
-    for query in queries:
-        raw = document('https://www.bing.com/search?' + urlencode({'format': 'rss', 'q': query}), limit=65536)
-        if raw:
-            try:
-                tree = ET.fromstring(raw)
-                for item in tree.findall('./channel/item')[:5]:
-                    link = item.findtext('link') or ''
-                    try:
-                        public_url(link, document=True)
-                        sources.append({'url': link, 'state': 'search_lead_only'})
-                    except ValueError:
-                        pass
-            except ET.ParseError:
-                pass
-    repos = ['iptv-org/iptv', *(profile or {}).get('repositories', [])[:2]]
-    raw = document('https://api.github.com/search/repositories?' + urlencode({
-        'q': channel['name'] + ' IPTV ' + country, 'per_page': 2}))
-    if raw:
-        try:
-            repos.extend(item['full_name'] for item in json.loads(raw).get('items', [])[:2])
-        except (ValueError, KeyError, TypeError):
-            pass
+    # Discovery is confined to the channel's previously registered documents.
+    # A public repository index cannot authorize unrelated source requests.
     checked_documents = set()
-    for repo in list(dict.fromkeys(repos))[:3]:
-        if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo) or time.monotonic() >= deadline:
-            continue
-        metadata = document('https://api.github.com/repos/' + repo, age=21600)
-        try:
-            branch = json.loads(metadata or b'{}')['default_branch']
-            if not isinstance(branch, str) or len(branch) > 100:
-                continue
-        except (KeyError, ValueError, TypeError):
-            continue
-        raw = document('https://api.github.com/repos/' + repo + '/git/trees/' + quote(branch, safe='') + '?recursive=1', limit=1024 * 1024)
-        try:
-            nodes = json.loads(raw or b'{}').get('tree', [])
-            paths = [n['path'] for n in nodes[:4000] if n.get('type') == 'blob'
-                     and n.get('size', 0) <= 256 * 1024 and n.get('path', '').lower().endswith(('.m3u', '.m3u8', '.txt'))]
-        except (ValueError, TypeError, KeyError):
-            continue
-        exact_country = [p for p in paths if country and Path(p).stem.casefold() == country.casefold()]
-        named = [p for p in paths if folded(channel['name']).replace(' ', '') in folded(Path(p).stem).replace(' ', '')]
-        # Actual tree paths only. No guessed URL templates or whole-repo crawl.
-        for path in list(dict.fromkeys(exact_country + named))[:2]:
-            if len(checked_documents) >= 4 or time.monotonic() >= deadline:
-                break
-            url = 'https://raw.githubusercontent.com/' + repo + '/' + quote(branch, safe='') + '/' + quote(path, safe='/')
-            if url in checked_documents:
-                continue
-            checked_documents.add(url)
-            body = document(url, limit=256 * 1024)
-            if body:
-                candidates.extend(parse_candidates(body.decode('utf-8-sig', errors='replace'), url,
-                    channel, profile, country_context=country if path in exact_country else None))
     for url in (profile or {}).get('approvedDocuments', [])[:3]:
         if time.monotonic() >= deadline:
             break

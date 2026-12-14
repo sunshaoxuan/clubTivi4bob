@@ -323,7 +323,7 @@ def test_redirect_host_is_revalidated_and_rate_limit_floor_is_retained(monkeypat
     assert error.value.retry_at == 173800
 
 
-def test_channel_scoped_github_tree_search_is_cached_and_auditable(tmp_path):
+def test_registered_github_document_search_is_cached_and_auditable(tmp_path):
     calls = []
     def reader(url, **_):
         calls.append(url)
@@ -334,11 +334,13 @@ def test_channel_scoped_github_tree_search_is_cached_and_auditable(tmp_path):
             return b'#EXTM3U\n#EXTINF:-1,Astro AEC\nhttps://media.example.org/new.m3u8\n'
         return b'{"default_branch":"main"}'
     channel = {'name': 'Astro AEC', 'countryCode': 'MY'}
-    first = search.search_channel(channel, None, tmp_path, reader=reader)
+    profile = {'approvedDocuments':['https://raw.githubusercontent.com/approved/streams/main/my.m3u']}
+    first = search.search_channel(channel, profile, tmp_path, reader=reader)
     assert first['candidates'][0]['url'] == NEW
+    assert calls == profile['approvedDocuments']
     assert any('Astro AEC' in q for q in first['queries'])
     assert all('checkedAt' in source for source in first['sources'])
-    again = search.search_channel(channel, None, tmp_path, reader=lambda *_a, **_k: pytest.fail('cached source redownload'))
+    again = search.search_channel(channel, profile, tmp_path, reader=lambda *_a, **_k: pytest.fail('cached source redownload'))
     assert again['candidates'] == first['candidates']
     assert all(source['state'] == 'cached' for source in again['sources'])
 
@@ -406,3 +408,9 @@ def test_real_http_digest_events_do_not_accept_unknown_routes(tmp_path, target, 
     assert response.status_code == 202
     assert [r['status'] for r in response.json()['receipts']] == ['applied','rejected']
     assert len(recovery.seed(tmp_path)) == 1
+
+
+def test_no_registered_document_never_contacts_external_sources(tmp_path):
+    result = search.search_channel({'name':'Fixture','countryCode':'US'},None,tmp_path,
+        reader=lambda *a,**k: pytest.fail('unregistered outbound source'))
+    assert result['candidates'] == [] and result['sources'] == []

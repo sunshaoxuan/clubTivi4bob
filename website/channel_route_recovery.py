@@ -410,8 +410,8 @@ def run(directory=DATA, *, now=None, search=None, decoder=None, profile_path=PRO
                             elif index_state in ('failed', 'incomplete', 'rate_limited'):
                                 outcome.update(state='deferred', errorCode=research.get('errorCode') or 'research_index_incomplete')
                             code = outcome.get('errorCode')
-                            if research.get('nextRetryAt'):
-                                retry = max(now + 300, research['nextRetryAt'])
+                        if not outcome.get('added') and research.get('nextRetryAt'):
+                            retry = max(now + 300, research['nextRetryAt'])
                     outcome.update({k: findings.get(k, []) for k in ('queries', 'sources', 'candidates')})
                     outcome['decisions'] = decisions
                     outcome['identityConfirmed'] = bool(profile and profile.get('identityVerified'))

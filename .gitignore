@@ -51,3 +51,6 @@ app.*.map.json
 flutter_02.png
 __pycache__/
 *.pyc
+
+/.task-tmp/migu-ipv4-20261023/
+/.task-tmp/yang-public-catalog-20261023/

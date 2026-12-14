@@ -68,12 +68,13 @@ def test_default_cli_selection_matches_previous_workflow_algorithm(tmp_path):
 
 
 def test_pr_candidate_has_no_activation_and_production_conditions_remain():
-    import yaml
     root = Path(__file__).parents[2]
-    workflow = yaml.safe_load((root/'.github/workflows/resource-lifecycle-backend.yml').read_text())
-    jobs = workflow['jobs']
-    assert jobs['candidate-package']['if'] == "github.event_name == 'pull_request'"
-    assert 'environment' not in jobs['candidate-package']
-    assert jobs['stage']['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
-    assert jobs['activate']['if'] == "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.activate"
-    assert jobs['activate']['environment'] == 'bobtv-production'
+    workflow = (root/'.github/workflows/resource-lifecycle-backend.yml').read_text()
+    candidate = workflow.split('  candidate-package:', 1)[1].split('  stage:', 1)[0]
+    assert "if: github.event_name == 'pull_request'" in candidate
+    assert 'environment:' not in candidate and 'secrets.' not in candidate
+    stage = workflow.split('  stage:', 1)[1].split('  activate:', 1)[0]
+    activate = workflow.split('  activate:', 1)[1]
+    assert "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" in stage
+    assert "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.activate" in activate
+    assert 'environment: bobtv-production' in activate

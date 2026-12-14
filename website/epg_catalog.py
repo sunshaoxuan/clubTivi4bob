@@ -119,12 +119,11 @@ def observation(request: Request, rotation: str = None):
     if rotation is not None and not re.fullmatch(r'[a-f0-9]{32}', rotation):
         raise HTTPException(400, 'invalid_rotation_id')
     try:
-        from epg_rotation_observation import read
+        from epg_rotation_observation import read, source_execution_diagnostic
         value = read(DATABASE.parent / 'rotation-observation.sqlite3', rotation)
-    except (OSError, sqlite3.Error, ValueError, KeyError):
+    except (ImportError, OSError, sqlite3.Error, ValueError, KeyError):
         return JSONResponse({'error': 'epg_observation_unavailable'}, status_code=503,
                             headers={'Cache-Control': 'private, no-store'})
-    from epg_rotation_observation import source_execution_diagnostic
     health, diagnostic = source_execution_diagnostic(DATABASE)
     value['sourceExecutionDiagnostic'] = diagnostic
     if health is not None:

@@ -74,7 +74,7 @@ def test_observation_requires_path_bound_proof(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, 'key', lambda: secret)
     monkeypatch.setitem(sys.modules, 'epg_rotation_observation', SimpleNamespace(
         read=lambda path, rotation: {'rotation': rotation},
-        source_execution=lambda path: {'fixture': True},
+        source_execution_diagnostic=lambda path: ({'fixture': True}, {'state': 'ok'}),
     ))
     app = FastAPI()
     app.include_router(epg_catalog.router)

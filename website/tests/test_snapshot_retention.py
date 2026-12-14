@@ -74,7 +74,7 @@ def test_observation_requires_path_bound_proof(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, 'key', lambda: secret)
     monkeypatch.setitem(sys.modules, 'epg_rotation_observation', SimpleNamespace(
         read=lambda path, rotation: {'rotation': rotation},
-        source_execution=lambda path: {'fixture': True},
+        source_execution_diagnostic=lambda path: ({'fixture': True}, {'state': 'ok'}),
     ))
     app = FastAPI()
     app.include_router(epg_catalog.router)
@@ -89,3 +89,22 @@ def test_observation_requires_path_bound_proof(tmp_path, monkeypatch):
         assert response.status_code == 200
         assert response.json()['sourceExecution'] == {'fixture': True}
         assert response.headers['Cache-Control'] == 'private, no-store'
+
+
+def test_observation_missing_diagnostic_module_returns_safe_503(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import epg_catalog
+    import internal_epg_auth as auth
+
+    monkeypatch.setattr(auth, 'authorized', lambda *args: True)
+    monkeypatch.setitem(sys.modules, 'epg_rotation_observation',
+                        SimpleNamespace(read=lambda *args: {'private': 'never returned'}))
+    app = FastAPI()
+    app.include_router(epg_catalog.router)
+    response = TestClient(app).get('/api/v1/epg/observation')
+    assert response.status_code == 503
+    assert response.json() == {'error': 'epg_observation_unavailable'}
+    assert response.headers['Cache-Control'] == 'private, no-store'

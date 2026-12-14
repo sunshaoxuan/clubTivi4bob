@@ -1,5 +1,6 @@
 """Persistent public channel inventory contributed by BobTV installations."""
 import hashlib
+import importlib
 import ipaddress
 import json
 import os
@@ -78,6 +79,25 @@ def _migrate_route_identity(conn):
     conn.execute("INSERT INTO catalog_migrations VALUES ('route_identity_v1')")
 
 
+def _market_hold_hook(conn, name, *args):
+    """Retain installed production guards, with optional standalone fixtures."""
+    try:
+        module = importlib.import_module('market_review_hold')
+    except ModuleNotFoundError as exc:
+        if exc.name != 'market_review_hold':
+            raise RuntimeError('Market review dependency unavailable') from exc
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='catalog_market_review_holds'").fetchone():
+            raise RuntimeError('Market review guard unavailable') from exc
+        return
+    try:
+        getattr(module, name)(conn, *args)
+    except Exception as exc:
+        # Event validation handles ValueError/TypeError as rejected input.
+        # Guard failures must instead abort and roll back the entire write.
+        raise RuntimeError('Market review guard failed') from exc
+
+
 @contextmanager
 def database(data_dir=None, *, timeout=30):
     directory = Path(data_dir or DATA)
@@ -107,6 +127,10 @@ def database(data_dir=None, *, timeout=30):
         with conn:
             _migrate_route_identity(conn)
             conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS routes_url_unique ON routes(url)')
+            _market_hold_hook(conn, 'refresh_holds', directory)
+        # Callers acquire BEGIN IMMEDIATE before reading inventory state.
+        # Setup and hold refresh must be committed before that transaction.
+        with conn:
             yield conn
     finally:
         conn.close()
@@ -322,6 +346,7 @@ def ingest_events(events, fingerprint, data_dir=None, *, busy_timeout=30, client
                     if type(base) is not int or base != revision:
                         receipt.update(status='conflict', revision=revision)
                     else:
+                        _market_hold_hook(conn, 'manual_category_override', digest, group, str(event_id))
                         conn.execute('UPDATE routes SET group_name=?,manual_category=1,revision=revision+1 WHERE digest=?', (group,digest))
                         receipt.update(status='applied', revision=revision+1)
                 elif kind == 'health':

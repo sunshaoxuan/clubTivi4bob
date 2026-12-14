@@ -337,7 +337,8 @@ def test_registered_github_document_search_is_cached_and_auditable(tmp_path):
     profile = {'approvedDocuments':['https://raw.githubusercontent.com/approved/streams/main/my.m3u']}
     first = search.search_channel(channel, profile, tmp_path, reader=reader)
     assert first['candidates'][0]['url'] == NEW
-    assert calls == profile['approvedDocuments']
+    assert calls[1:] == profile['approvedDocuments']
+    assert calls[0].startswith('https://api.github.com/search/repositories?')
     assert any('Astro AEC' in q for q in first['queries'])
     assert all('checkedAt' in source for source in first['sources'])
     again = search.search_channel(channel, profile, tmp_path, reader=lambda *_a, **_k: pytest.fail('cached source redownload'))
@@ -410,7 +411,62 @@ def test_real_http_digest_events_do_not_accept_unknown_routes(tmp_path, target, 
     assert len(recovery.seed(tmp_path)) == 1
 
 
-def test_no_registered_document_never_contacts_external_sources(tmp_path):
-    result = search.search_channel({'name':'Fixture','countryCode':'US'},None,tmp_path,
-        reader=lambda *a,**k: pytest.fail('unregistered outbound source'))
-    assert result['candidates'] == [] and result['sources'] == []
+def test_no_documents_can_search_metadata_without_visiting_repositories(tmp_path):
+    calls=[]
+    def index(url, **kwargs):
+        calls.append(url)
+        assert kwargs['allowed_hosts'] == {'api.github.com'}
+        return b'{"items":[{"full_name":"fixture/channel","private":false}]}'
+    result = search.search_channel({'name':'Fixture','countryCode':'US'},None,tmp_path,reader=index)
+    assert len(calls)==1
+    assert result['research']['state']=='leads_found'
+    assert result['candidates']==[] and result['sources']==[]
+    again=search.search_channel({'name':'Fixture','countryCode':'US'},None,tmp_path,
+        reader=lambda *a,**k: pytest.fail('duplicate index request'))
+    assert again['research']['requestPerformed'] is False
+    assert again['research']['leads']==result['research']['leads']
+
+
+@pytest.mark.parametrize('response,state', [
+    ({'items': []}, 'no_hits'),
+    ({'items': [], 'incomplete_results':True}, 'incomplete'),
+    ({'items':[{'full_name':'fixture/channel','private':False}]}, 'leads_found'),
+    ({'not_items':[]}, 'failed'),
+])
+def test_index_states_are_distinct_without_media_candidates(tmp_path, response, state):
+    calls=[]
+    def index(url, **kwargs):
+        calls.append(url)
+        assert url.startswith('https://api.github.com/search/repositories?')
+        return json.dumps(response).encode()
+    result=search.repository_research({'name':'Fixture','countryCode':'US'},None,tmp_path,reader=index)
+    assert result['state']==state and result['requestPerformed'] is True
+    assert len(calls)==1
+    assert all(x['state']=='awaiting_review' and not x['mediaPermissionVerified'] for x in result['leads'])
+
+
+def test_unsearched_and_rate_limit_are_not_empty_results(tmp_path):
+    channel={'name':'Fixture','countryCode':'US'}
+    none=search.repository_research(channel,None,tmp_path,reader=None)
+    assert none['state']=='not_searched' and none['requestPerformed'] is False
+    def limited(*args, **kwargs): raise search.SearchDeferred('search_upstream_rate_limit',9999999999)
+    rate=search.repository_research(channel,None,tmp_path,reader=limited)
+    assert rate['state']=='rate_limited' and rate['nextRetryAt']==9999999999
+    assert rate['requestPerformed'] is True
+
+
+def test_worker_retains_index_leads_pending_without_decode_or_admission(tmp_path, target):
+    profile=profile_path(tmp_path, None)
+    # Empty registry keeps approved document/media access unavailable.
+    profile.write_text(json.dumps({'schemaVersion':1,'channels':[]}))
+    job=recovery.enqueue(target['id'],OLD,tmp_path,1000)
+    before=recovery.catalog(tmp_path)[0]
+    findings=search.search_channel({'name':target['name'],'countryCode':'MY'},None,tmp_path,
+        reader=lambda *a,**k: b'{"items":[{"full_name":"fixture/channel"}]}')
+    result=recovery.run(tmp_path,now=1000,profile_path=profile,search=lambda *args:findings,
+        decoder=lambda *args: pytest.fail('unregistered lead must not decode'))
+    assert result['jobs'][0]['state']=='needs_review'
+    assert result['jobs'][0]['added']==0
+    assert result['jobs'][0]['research']['leads'][0]['state']=='awaiting_review'
+    assert recovery.catalog(tmp_path)[0]==before
+    assert recovery.run(tmp_path,now=1001,profile_path=profile,search=lambda *a:pytest.fail('cooldown ignored'))['processed']==0

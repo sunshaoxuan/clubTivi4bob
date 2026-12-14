@@ -396,11 +396,27 @@ def run(directory=DATA, *, now=None, search=None, decoder=None, profile_path=PRO
                         if findings.get('sources') and not any(s.get('state') in ('checked', 'cached') for s in findings['sources']):
                             outcome = {'state': 'deferred', 'added': 0, 'errorCode': 'search_sources_unavailable'}
                             code = 'search_sources_unavailable'
+                    research = findings.get('research')
+                    if research is not None:
+                        outcome['research'] = research
+                        if not outcome.get('added') and not findings.get('candidates'):
+                            index_state = research.get('state')
+                            if index_state == 'leads_found':
+                                outcome.update(state='needs_review', errorCode='research_leads_awaiting_review')
+                            elif index_state == 'no_hits':
+                                outcome.update(state='no_index_hits')
+                            elif index_state == 'not_searched':
+                                outcome.update(state='not_searched', errorCode=research.get('reason'))
+                            elif index_state in ('failed', 'incomplete', 'rate_limited'):
+                                outcome.update(state='deferred', errorCode=research.get('errorCode') or 'research_index_incomplete')
+                            code = outcome.get('errorCode')
+                            if research.get('nextRetryAt'):
+                                retry = max(now + 300, research['nextRetryAt'])
                     outcome.update({k: findings.get(k, []) for k in ('queries', 'sources', 'candidates')})
                     outcome['decisions'] = decisions
                     outcome['identityConfirmed'] = bool(profile and profile.get('identityVerified'))
                     if not outcome.get('added'):
-                        retry = now + min(86400, 1800 * 2 ** min(job['attempts'] - 1, 6))
+                        retry = max(retry or 0, now + min(86400, 1800 * 2 ** min(job['attempts'] - 1, 6)))
             except SearchDeferred as error:
                 code, retry = error.code, max(now + 300, error.retry_at)
                 outcome = {'state': 'deferred', 'added': 0, 'errorCode': code}

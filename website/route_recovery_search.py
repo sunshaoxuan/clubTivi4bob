@@ -145,6 +145,58 @@ def parse_candidates(text, source, channel, profile=None, *, country_context=Non
     return list({c['url']: c for c in output}.values())[:5]
 
 
+def repository_research(channel, profile, directory, *, reader=read_public):
+    """One public index request. Returned repositories are never followed."""
+    def words(value, limit):
+        return ' '.join(re.findall(r'[^\W_]+', str(value or ''), re.UNICODE))[:limit].strip()
+    name = words(channel.get('name'), 64)
+    country = channel.get('countryCode') or (profile or {}).get('countryCode')
+    country = country if isinstance(country, str) and re.fullmatch(r'[A-Z]{2}', country) else ''
+    operator = words((profile or {}).get('operator'), 24)
+    if reader is None:
+        return {'state': 'not_searched', 'reason': 'research_connector_unavailable', 'requestPerformed': False, 'leads': []}
+    if not name or not (country or operator):
+        return {'state': 'not_searched', 'reason': 'identity_context_required', 'requestPerformed': False, 'leads': []}
+    query = f'"{name}" {country} {operator} IPTV in:name,description,readme fork:false archived:false'
+    url = 'https://api.github.com/search/repositories?' + urlencode({'q': query, 'per_page': 5})
+    cache = Path(directory) / 'route-recovery-cache'
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / hashlib.sha256(url.encode()).hexdigest()
+    now = int(time.time())
+    if path.is_file() and not path.is_symlink() and path.stat().st_size <= 65536 and 0 <= time.time()-path.stat().st_mtime < 3600:
+        try:
+            saved = json.loads(path.read_bytes())
+            if saved.get('schemaVersion') == 1 and saved.get('state') in ('leads_found', 'no_hits', 'incomplete'):
+                return {**saved, 'cached': True, 'requestPerformed': False}
+        except (ValueError, AttributeError):
+            pass
+    try:
+        raw = reader(url, limit=65536, deadline=time.monotonic()+12, allowed_hosts={'api.github.com'})
+        if len(raw) > 65536:
+            raise ValueError('index_response_limit')
+        value = json.loads(raw)
+        if not isinstance(value, dict) or not isinstance(value.get('items'), list):
+            raise ValueError('invalid_index_response')
+        leads = {}
+        for item in value['items'][:5]:
+            repo = item.get('full_name') if isinstance(item, dict) else None
+            if isinstance(repo, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}', repo) and item.get('private') is not True:
+                leads[repo] = {'repository': repo, 'url': 'https://github.com/'+repo,
+                               'state': 'awaiting_review', 'mediaPermissionVerified': False}
+        result = {'schemaVersion': 1, 'state': 'leads_found' if leads else 'incomplete' if value.get('incomplete_results') else 'no_hits',
+                  'checkedAt': now, 'query': query, 'index': 'github_repository_search',
+                  'requestPerformed': True, 'cached': False, 'leads': list(leads.values())}
+        from publish_channel_catalog import _atomic_write
+        _atomic_write(path, json.dumps(result, sort_keys=True).encode())
+        return result
+    except SearchDeferred as error:
+        return {'state': 'rate_limited', 'errorCode': error.code, 'nextRetryAt': error.retry_at,
+                'checkedAt': now, 'query': query, 'requestPerformed': True, 'leads': []}
+    except (OSError, ValueError, TypeError):
+        return {'state': 'failed', 'errorCode': 'research_index_response_failed',
+                'checkedAt': now, 'query': query, 'requestPerformed': True, 'leads': []}
+
+
 def search_channel(channel, profile, directory, *, reader=read_public):
     deadline = time.monotonic() + 45
     cache = Path(directory) / 'route-recovery-cache'
@@ -187,10 +239,11 @@ def search_channel(channel, profile, directory, *, reader=read_public):
         return body
 
     country = channel.get('countryCode') or ''
-    queries = [f'"{channel["name"]}" {country} official live stream',
-               f'"{channel["name"]}" {country} IPTV github m3u']
+    queries = []
     # Discovery is confined to the channel's previously registered documents.
     # A public repository index cannot authorize unrelated source requests.
+    research = repository_research(channel, profile, directory, reader=reader)
+    queries = [research['query']] if research.get('query') else []
     checked_documents = set()
     for url in (profile or {}).get('approvedDocuments', [])[:3]:
         if time.monotonic() >= deadline:
@@ -202,7 +255,7 @@ def search_channel(channel, profile, directory, *, reader=read_public):
         if body:
             candidates.extend(parse_candidates(body.decode('utf-8-sig', errors='replace'), url,
                                                channel, profile, country_context=country))
-    return {'queries': queries, 'sources': sources,
+    return {'queries': queries, 'sources': sources, 'research': research,
             'candidates': list({c['url']: c for c in candidates}.values())[:5]}
 
 

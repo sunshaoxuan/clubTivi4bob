@@ -470,3 +470,19 @@ def test_worker_retains_index_leads_pending_without_decode_or_admission(tmp_path
     assert result['jobs'][0]['research']['leads'][0]['state']=='awaiting_review'
     assert recovery.catalog(tmp_path)[0]==before
     assert recovery.run(tmp_path,now=1001,profile_path=profile,search=lambda *a:pytest.fail('cooldown ignored'))['processed']==0
+
+
+@pytest.mark.parametrize('rejected', ['existing', 'unlicensed', 'decode_failed'])
+def test_index_rate_floor_survives_rejected_document_candidates(tmp_path, target, rejected):
+    profile=profile_for(tmp_path,target)
+    path=profile_path(tmp_path,profile)
+    recovery.enqueue(target['id'],OLD,tmp_path,1000)
+    item=candidate(OLD) if rejected=='existing' else candidate()
+    if rejected=='unlicensed':item['countryCode']='US'
+    findings={'candidates':[item], 'sources':[{'state':'checked','url':SOURCE}],
+              'research':{'state':'rate_limited','errorCode':'search_upstream_rate_limit','nextRetryAt':10000,'leads':[]}}
+    result=recovery.run(tmp_path,now=1000,profile_path=path,search=lambda *a:findings,decoder=lambda *a:False)
+    assert result['jobs'][0]['added']==0
+    assert result['jobs'][0]['nextRetryAt']>=10000
+    with server_jobs.database(tmp_path) as conn:
+        assert conn.execute("SELECT next_attempt FROM jobs WHERE kind='recover'").fetchone()[0]>=10000

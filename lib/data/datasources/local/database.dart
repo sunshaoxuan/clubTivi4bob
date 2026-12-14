@@ -441,7 +441,18 @@ class AppDatabase extends _$AppDatabase {
         ))
           p.id,
     };
-    if (!owners.any((c) => eligible.contains(c.providerId))) return;
+    if (owners.isEmpty || (kind != 'health' &&
+        !owners.any((c) => eligible.contains(c.providerId)))) return;
+    if (kind == 'health') {
+      // Coalesce unsent observations and keep the local health outbox bounded.
+      await customStatement(
+        "DELETE FROM shared_sync_outbox WHERE url=? AND kind='health' AND json_extract(payload,'\$.observation')=? AND coalesce(json_extract(payload,'\$.failureType'),'')=?",
+        [url, payload['observation'], payload['failureType'] ?? ''],
+      );
+      await customStatement(
+        "DELETE FROM shared_sync_outbox WHERE id IN (SELECT id FROM shared_sync_outbox WHERE kind='health' ORDER BY rowid DESC LIMIT -1 OFFSET 499)",
+      );
+    }
     if (kind == 'classify')
       await customStatement(
         "DELETE FROM shared_sync_outbox WHERE url=? AND kind='classify'",
@@ -455,11 +466,12 @@ class AppDatabase extends _$AppDatabase {
 
   Future<List<Map<String, Object?>>> pendingSharedEvents({
     int limit = 100,
+    bool healthOnly = false,
     Set<String> excludedIds = const {},
   }) async {
     final rows = await customSelect(
-      "SELECT id,url,kind,payload FROM shared_sync_outbox WHERE id NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE kind WHEN 'retire' THEN 0 WHEN 'delete' THEN 1 WHEN 'upsert' THEN 2 WHEN 'classify' THEN 3 WHEN 'merge' THEN 3 WHEN 'transfer' THEN 3 ELSE 4 END,rowid LIMIT ?",
-      variables: [Variable(jsonEncode(excludedIds.toList())), Variable(limit)],
+      "SELECT id,url,kind,payload FROM shared_sync_outbox WHERE (?=0 OR kind='health') AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY CASE kind WHEN 'retire' THEN 0 WHEN 'delete' THEN 1 WHEN 'upsert' THEN 2 WHEN 'classify' THEN 3 WHEN 'merge' THEN 3 WHEN 'transfer' THEN 3 ELSE 4 END,rowid LIMIT ?",
+      variables: [Variable(healthOnly ? 1 : 0), Variable(jsonEncode(excludedIds.toList())), Variable(limit)],
     ).get();
     return [
       for (final row in rows)

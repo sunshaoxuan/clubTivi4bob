@@ -1,3 +1,4 @@
+import '../../data/services/playback_failure.dart';
 import 'dart:convert';
 import 'ios_native_media.dart';
 import 'package:flutter/widgets.dart';
@@ -1012,6 +1013,11 @@ class PlayerService {
           ),
         );
         var promoted = false;
+        final failureObserver = PreviewFailureObserver(candidate.stream.error,
+          isCurrent: () => !_disposed && request == _channelSwitchGeneration && _routeAllowed(candidateUrl),
+          report: (type) => _healthTracker?.recordClassifiedFailure(candidateUrl, type),
+        );
+        _healthTracker?.recordAttempt(candidateUrl);
         try {
           final native = candidate.platform;
           if (native is native_player.NativePlayer) {
@@ -1101,18 +1107,19 @@ class PlayerService {
             return true;
           }
         } catch (error) {
+          failureObserver.observe(error);
           AppDiagnostics.instance.log('channel_preload_candidate_failed', {
             'channel': channelName,
             'error': error.toString(),
           });
         } finally {
+          await failureObserver.finish(promoted: promoted || identical(_player, candidate));
           if (!promoted && !identical(_player, candidate)) {
             try {
               await candidate.dispose().timeout(const Duration(seconds: 2));
             } catch (_) {}
           }
         }
-        if (_routeAllowed(candidateUrl)) _healthTracker?.recordProbeFailure(candidateUrl);
       }
       if (request == _channelSwitchGeneration) {
         AppDiagnostics.instance.log('channel_preload_failed', {
@@ -1491,6 +1498,7 @@ class PlayerService {
     _player = candidate;
     _videoController = controller;
     _currentUrl = url;
+    _healthTracker?.recordAttempt(url);
     _currentChannelId = channelId;
     _currentEpgChannelId = epgChannelId;
     _currentTvgId = tvgId;
@@ -1600,6 +1608,7 @@ class PlayerService {
     _alternativeRetryNotBefore = null;
     _failedFailoverUrls.clear();
     _currentUrl = url;
+    _healthTracker?.recordAttempt(url);
     _currentChannelId = channelId;
     _currentEpgChannelId = epgChannelId;
     _currentTvgId = tvgId;
@@ -1723,7 +1732,7 @@ class PlayerService {
     );
     if (!opened) {
       _failedFailoverUrls.add(activeUrl);
-      _healthTracker?.recordProbeFailure(activeUrl);
+      // The opening step already reported a classified failure.
       if (_getFailoverAlternatives().isNotEmpty) {
         unawaited(_autoFailover());
       } else {
@@ -1850,6 +1859,10 @@ class PlayerService {
         'error': error.toString(),
       });
       if (!continueOnError) {
+        if (generation == _playGeneration && _currentUrl != null &&
+            (step == 'open_media' || step == 'restore_requested_media')) {
+          _healthTracker?.recordPlaybackFailure(_currentUrl!, error);
+        }
         AppDiagnostics.instance.recordError('player_$step', error, stackTrace);
         if (error is! TimeoutException &&
             generation == _playGeneration && _currentUrl != null &&

@@ -259,8 +259,17 @@ def ingest_events(events, fingerprint, data_dir=None, *, busy_timeout=30, client
                 continue
             receipt = {'id': event_id, 'status': 'rejected', 'revision': 0}
             try:
-                url = validate_media_url(event.get('url'))
                 kind = event.get('kind')
+                if kind == 'health' and 'routeDigest' in event:
+                    value = event['routeDigest']
+                    if not isinstance(value, str) or not re.fullmatch(r'[a-f0-9]{64}', value):
+                        raise ValueError('Invalid route digest')
+                    known = conn.execute('SELECT url FROM routes WHERE digest=?', (value,)).fetchone()
+                    if known is None:
+                        raise ValueError('Unknown route digest')
+                    url = known['url']
+                else:
+                    url = validate_media_url(event.get('url'))
                 if kind in ('delete', 'retire'):
                     reason = event.get('reason')
                     expected = 'channel_row_deleted' if kind == 'delete' else 'user_reported_wrong_content'
@@ -317,12 +326,12 @@ def ingest_events(events, fingerprint, data_dir=None, *, busy_timeout=30, client
                         receipt.update(status='applied', revision=revision+1)
                 elif kind == 'health':
                     success, failure = event.get('success',0), event.get('failure',0)
-                    if not all(type(v) is int and 0 <= v <= 10 for v in (success,failure)) or not success+failure: raise ValueError('Invalid health observation')
+                    if not all(type(v) is int and 0 <= v <= 10 for v in (success,failure)) or (not success+failure and event.get('observation') != 'attempt'): raise ValueError('Invalid health observation')
                     from network_routes import record_health
                     record_health(conn, digest, reporter, event, Path(data_dir or DATA))
                     from channel_route_recovery import record_failure_signal
                     record_failure_signal(conn, row, event, int(time.time()))
-                    if not event.get('networkToken'):
+                    if not event.get('networkToken') and event.get('observation') not in ('attempt', 'manual', 'playback_failure'):
                         # Preserve legacy accounting without exporting newly
                         # attributed regional failures into the global score.
                         conn.execute('UPDATE routes SET success_votes=success_votes+?,failure_votes=failure_votes+? WHERE digest=?', (success,failure,digest))

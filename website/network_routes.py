@@ -158,10 +158,30 @@ def record_health(conn, digest, reporter, event, data_dir, now=None):
     now = int(time.time()) if now is None else now
     profile = verify_token(event['networkToken'], data_dir, now) if event.get('networkToken') else normalize_profile({})
     success, failure = event.get('success', 0), event.get('failure', 0)
-    if not all(type(v) is int and 0 <= v <= 10 for v in (success, failure)) or not success + failure:
-        raise ValueError('Invalid health observation')
     kind = event.get('observation', 'legacy')
-    if kind not in ('legacy', 'probe', 'playback', 'stall', 'manual'): raise ValueError('Invalid observation kind')
+    if kind not in ('legacy', 'probe', 'playback', 'stall', 'manual', 'attempt', 'playback_failure'):
+        raise ValueError('Invalid observation kind')
+    if not all(type(v) is int and 0 <= v <= 10 for v in (success, failure)):
+        raise ValueError('Invalid health observation')
+    if kind == 'attempt':
+        if success or failure:
+            raise ValueError('Attempt is not a playback verdict')
+    elif not success + failure:
+        raise ValueError('Invalid health observation')
+    reason = event.get('failureType', '') if kind == 'playback_failure' else ''
+    if kind == 'playback_failure' and reason not in ('route', 'network', 'timeout', 'restricted', 'unknown'):
+        raise ValueError('Invalid playback failure type')
+    if kind in ('attempt', 'playback', 'playback_failure'):
+        conn.execute("""CREATE TABLE IF NOT EXISTS route_playback_observations (
+            digest TEXT NOT NULL, state TEXT NOT NULL, reason TEXT NOT NULL,
+            day INTEGER NOT NULL, count INTEGER NOT NULL,
+            PRIMARY KEY(digest,state,reason,day))""")
+        conn.execute('DELETE FROM route_playback_observations WHERE day<?', (now // 86400 - RETENTION_DAYS,))
+        conn.execute("""INSERT INTO route_playback_observations VALUES(?,?,?,?,1)
+            ON CONFLICT(digest,state,reason,day) DO UPDATE SET count=min(count+1,10000)""",
+            (digest, kind, reason, now // 86400))
+    if kind in ('attempt', 'manual') or (kind == 'playback_failure' and reason != 'route'):
+        return
     metrics = {}
     for field, upper in [('firstByteMs', 120000), ('bytesPerSecond', 1000000000)]:
         value = event.get(field)

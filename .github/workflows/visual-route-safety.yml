@@ -27,3 +27,12 @@ jobs:
           test/playback_stall_detector_test.dart
           test/retired_route_guard_test.dart
           test/channel_inventory_sync_service_test.dart
+
+      - name: Test health feedback and recovery in user-source mode
+        run: >-
+          flutter test --no-pub
+          test/preview_failure_observer_test.dart
+          test/route_health_feedback_test.dart
+          test/route_health_outbox_test.dart
+          test/regional_route_service_test.dart
+          test/channel_route_recovery_service_test.dart

@@ -76,10 +76,15 @@ def binding_schema(conn):
 
 
 def record_failure_signal(conn, row, event, now):
-    if (row['blocked'] or row['deleted'] or event.get('failure', 0) <= 0
-            or event.get('observation') not in ('probe', 'stall')):
-        return
     conn.execute('CREATE TABLE IF NOT EXISTS route_recovery_signals (digest TEXT PRIMARY KEY,failed_at INTEGER NOT NULL)')
+    if event.get('success', 0) > 0 and event.get('observation') == 'playback':
+        conn.execute('DELETE FROM route_recovery_signals WHERE digest=?', (row['digest'],))
+        return
+    if (row['blocked'] or row['deleted'] or event.get('failure', 0) <= 0
+            or event.get('observation') not in ('probe', 'stall', 'playback_failure')):
+        return
+    if event.get('observation') == 'playback_failure' and event.get('failureType') != 'route':
+        return
     conn.execute('INSERT INTO route_recovery_signals VALUES(?,?) ON CONFLICT(digest) DO UPDATE SET failed_at=excluded.failed_at',
                  (row['digest'], now))
 
@@ -174,6 +179,13 @@ def matching_profile(payload, channel, entries):
     expected = identity(payload, channel, include_routes=False)
     return next((p for p in entries if p.get('channelId') == channel['id']
                  and p.get('metadataHash') == expected), None)
+
+
+def same_channel(channel, candidate):
+    from route_recovery_search import folded
+    return (bool(candidate.get('name')) and
+            folded(candidate['name']) == folded(channel.get('name', '')) and
+            (not channel.get('countryCode') or candidate.get('countryCode') == channel['countryCode']))
 
 
 def can_publish(profile, candidate):
@@ -275,7 +287,7 @@ def admit(directory, target_hash, channel_id, candidates, profile, now):
                 binding_schema(conn)
                 for candidate in candidates:
                     url = validate_media_url(candidate['url'])
-                    if url in known or not can_publish(profile, candidate) or candidate.get('decoded') is not True:
+                    if url in known or not same_channel(channel, candidate) or not can_publish(profile, candidate) or candidate.get('decoded') is not True:
                         continue
                     digest = hashlib.sha256(url.encode()).hexdigest()
                     row = conn.execute('SELECT blocked,deleted FROM routes WHERE digest=?', (digest,)).fetchone()
@@ -360,7 +372,7 @@ def run(directory=DATA, *, now=None, search=None, decoder=None, profile_path=PRO
                         if candidate['url'] in existing:
                             decisions.append({**decision, 'decision': 'existing_route'})
                             continue
-                        if not can_publish(profile, candidate):
+                        if not same_channel(channel, candidate) or not can_publish(profile, candidate):
                             decisions.append({**decision, 'decision': 'identity_or_media_permission_unverified'})
                             continue
                         if media_checks >= 2:

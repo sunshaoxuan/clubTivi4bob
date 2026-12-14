@@ -84,7 +84,11 @@ class SourceMaintenanceCoordinator {
       (_) => unawaited(manager.refreshResourcePackagesDue()),
     );
     unawaited(manager.refreshResourcePackagesDue());
-    if (UserSourcePolicy.enabled) return;
+    if (UserSourcePolicy.enabled) {
+      unawaited(_initialization = regionalRoutes?.initialize() ?? Future<void>.value());
+      _changesTimer = Timer.periodic(const Duration(seconds: 15), (_) => unawaited(inventory.flushEvents()));
+      return;
+    }
     if (useRegionalCatalog) {
       unawaited(manager.regionalCatalog.initialize());
       return;

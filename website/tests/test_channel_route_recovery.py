@@ -341,3 +341,68 @@ def test_channel_scoped_github_tree_search_is_cached_and_auditable(tmp_path):
     again = search.search_channel(channel, None, tmp_path, reader=lambda *_a, **_k: pytest.fail('cached source redownload'))
     assert again['candidates'] == first['candidates']
     assert all(source['state'] == 'cached' for source in again['sources'])
+
+
+def test_digest_report_to_rank_research_and_recovery_is_idempotent(tmp_path, target):
+    from catalog_inventory import ingest_events
+    import network_routes as network
+    digest = hashlib.sha256(OLD.encode()).hexdigest()
+    token = network.issue_profile({'countryCode': 'MY'}, tmp_path)['token']
+    event = {'id': '1'*32, 'kind': 'health', 'routeDigest': digest,
+             'observation': 'playback_failure', 'failureType': 'route',
+             'failure': 1, 'networkToken': token}
+    for _ in range(3):
+        assert ingest_events([event], 'a'*64, tmp_path)['receipts'][0]['status'] == 'applied'
+    with database(tmp_path) as conn:
+        row = conn.execute('SELECT * FROM routes WHERE digest=?', (digest,)).fetchone()
+        assert not row['deleted'] and not row['blocked']
+        assert network.rank_routes(conn, [OLD], {'countryCode': 'MY'})[0]['score'] < .5
+        assert conn.execute('SELECT count(*) FROM route_recovery_signals').fetchone()[0] == 1
+        assert conn.execute("SELECT count FROM route_playback_observations WHERE state='playback_failure' AND reason='route'").fetchone()[0] == 1
+    # Even fresh event IDs cannot create duplicate per-channel research jobs.
+    assert len(recovery.seed(tmp_path)) == 1
+    assert recovery.seed(tmp_path) == []
+    success = {**event, 'id': '2'*32, 'observation': 'playback', 'success': 2, 'failure': 0}
+    assert ingest_events([success], 'b'*64, tmp_path)['receipts'][0]['status'] == 'applied'
+    with database(tmp_path) as conn:
+        assert conn.execute('SELECT count(*) FROM route_recovery_signals').fetchone()[0] == 0
+        assert network.rank_routes(conn, [OLD], {'countryCode': 'MY'})[0]['score'] > .5
+
+
+@pytest.mark.parametrize('kind', ['network', 'timeout', 'restricted', 'unknown'])
+def test_non_route_failures_do_not_lower_rank_or_seed(tmp_path, target, kind):
+    from catalog_inventory import ingest_events
+    import network_routes as network
+    digest = hashlib.sha256(OLD.encode()).hexdigest()
+    event = {'id': '1'*32, 'kind': 'health', 'routeDigest': digest,
+             'observation': 'playback_failure', 'failureType': kind, 'failure': 1}
+    assert ingest_events([event], 'a'*64, tmp_path)['receipts'][0]['status'] == 'applied'
+    assert recovery.seed(tmp_path) == []
+    with database(tmp_path) as conn:
+        assert network.rank_routes(conn, [OLD], {})[0]['score'] == .5
+
+
+@pytest.mark.parametrize('changed', [{'name':'Different channel'}, {'countryCode':'US'}, {'decoded':False}])
+def test_wrong_channel_region_or_undecoded_candidate_never_admitted(tmp_path, target, changed):
+    _, payload = recovery.catalog(tmp_path)
+    result = recovery.admit(tmp_path, recovery.identity(payload, target), target['id'],
+                            [{**candidate(), **changed}], profile_for(tmp_path, target), 100)
+    assert result['added'] == 0
+
+
+def test_real_http_digest_events_do_not_accept_unknown_routes(tmp_path, target, monkeypatch):
+    import catalog_inventory
+    monkeypatch.setattr(catalog_inventory, 'DATA', tmp_path)
+    monkeypatch.setattr(catalog_inventory, '_publish_changes', lambda *a, **k: None)
+    app = FastAPI()
+    app.include_router(catalog_inventory.router)
+    body = {'schemaVersion': 1, 'fingerprint': 'c'*64, 'events': [
+        {'id':'1'*32, 'kind':'health','routeDigest':hashlib.sha256(OLD.encode()).hexdigest(),
+         'observation':'playback_failure','failureType':'route','failure':1},
+        {'id':'2'*32, 'kind':'health','routeDigest':'0'*64,
+         'observation':'playback_failure','failureType':'route','failure':1}]}
+    with TestClient(app) as client:
+        response=client.post('/api/v1/channel-catalog/events',json=body)
+    assert response.status_code == 202
+    assert [r['status'] for r in response.json()['receipts']] == ['applied','rejected']
+    assert len(recovery.seed(tmp_path)) == 1

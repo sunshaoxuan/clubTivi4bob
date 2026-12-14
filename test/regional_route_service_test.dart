@@ -250,10 +250,9 @@ void main() {
     expect(observations.map((e) => e['observation']), [
       'probe',
       'playback',
-      'manual',
       'stall',
     ]);
     expect(observations.first['bytesPerSecond'], 900000);
-    expect(observations[2]['failure'], 1);
+    expect(observations[2]['failure'], 2);
   });
 }

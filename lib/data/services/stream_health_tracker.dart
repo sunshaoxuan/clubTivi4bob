@@ -22,6 +22,7 @@ class StreamHealthTracker {
   static const _decayDays = 7;
 
   Map<String, _StreamMetrics> _metrics = {};
+  final Map<String, DateTime> _observed = {};
   bool _loaded = false;
   Future<void>? _loading;
 
@@ -98,15 +99,32 @@ class StreamHealthTracker {
     _scheduleSave();
   }
 
-  /// A viewer intentionally left this route. This is one negative vote,
-  /// lighter than a measured playback stall.
+  /// A viewer intentionally leaving supplies no failure evidence.
   void recordManualSkip(String url) {
-    final m = _getOrCreate(url);
-    m.failureCount++;
-    m.currentWindow.recordFailure();
-    m.lastUpdated = DateTime.now();
-    _observe(url, 0, 1, 'manual');
-    _scheduleSave();
+    // Leaving a programme says nothing about route health.
+  }
+
+  void recordAttempt(String url) => _observe(url, 0, 0, 'attempt');
+
+  void recordPlaybackFailure(String url, Object error) {
+    final text = error.toString().toLowerCase();
+    final type = text.contains('403') || text.contains('451')
+        ? 'restricted'
+        : text.contains('timeout') || text.contains('timed out')
+        ? 'timeout'
+        : text.contains('network') || text.contains('socket') || text.contains('dns')
+        ? 'network'
+        : text.contains('404') || text.contains('410') || text.contains('decode')
+        ? 'route'
+        : 'unknown';
+    if (type == 'route') {
+      final m = _getOrCreate(url);
+      m.failureCount++;
+      m.currentWindow.recordFailure();
+      m.lastUpdated = DateTime.now();
+      _scheduleSave();
+    }
+    _observe(url, 0, 1, 'playback_failure', failureType: type);
   }
 
   /// Reward a route only after the player has decoded moving media.
@@ -212,12 +230,20 @@ class StreamHealthTracker {
     String kind, {
     int? firstByteMs,
     double? bytesPerSecond,
+    String? failureType,
   }) {
+    final now = DateTime.now();
+    final key = '${canonicalRouteUrl(url)}|$kind|$failureType';
+    final previous = _observed[key];
+    if (previous != null && now.difference(previous) < const Duration(minutes: 1)) return;
+    if (_observed.length >= 300) _observed.remove(_observed.keys.first);
+    _observed[key] = now;
     onSharedObservation?.call(url, success, failure);
     onRegionalObservation?.call(url, {
       'success': success,
       'failure': failure,
       'observation': kind,
+      if (failureType != null) 'failureType': failureType,
       if (firstByteMs != null) 'firstByteMs': firstByteMs,
       if (bytesPerSecond != null && bytesPerSecond.isFinite)
         'bytesPerSecond': bytesPerSecond,

@@ -11,6 +11,7 @@ import 'channel_category_ai_service.dart';
 import 'channel_country_ai_service.dart';
 import 'client_fingerprint_service.dart';
 import 'public_inventory_policy.dart';
+import 'route_identity.dart';
 import 'website_channel_catalog_service.dart';
 import 'manual_channel_category.dart';
 
@@ -77,7 +78,7 @@ class ChannelInventorySyncService {
     _legacyComplete = true;
   }
 
-  Future<int> flushEvents() => UserSourcePolicy.enabled ? Future.value(0) : _eventsRunning ??= _flushEvents().whenComplete(
+  Future<int> flushEvents() => _eventsRunning ??= _flushEvents().whenComplete(
     () => _eventsRunning = null,
   );
 
@@ -108,11 +109,16 @@ class ChannelInventorySyncService {
       final attempted = <String>{};
       for (var page = 0; page < 20 && !_disposed; page++) {
         final pending = await database.pendingSharedEvents(
+          healthOnly: UserSourcePolicy.enabled,
           excludedIds: attempted,
         );
         if (pending.isEmpty) break;
         final batch = <Map<String, Object?>>[];
         for (final row in pending) {
+          if (UserSourcePolicy.enabled && row['kind'] != 'health') {
+            attempted.add(row['id'] as String);
+            continue;
+          }
           // A merge has a multi-route revision vector. Serialize it after
           // earlier metadata and before another merge, then re-read the queue.
           if (batch.any((e) => ['merge', 'transfer'].contains(e['kind'])) ||
@@ -146,7 +152,10 @@ class ChannelInventorySyncService {
           }
           batch.add({
             'id': row['id'],
-            'url': url,
+            if (row['kind'] == 'health')
+              'routeDigest': sha256.convert(utf8.encode(canonicalRouteUrl(url))).toString()
+            else
+              'url': url,
             'kind': row['kind'],
             if (row['kind'] == 'upsert') ...{
               'metadata': payload,
@@ -228,10 +237,12 @@ class ChannelInventorySyncService {
                 receipt['revision'] as int,
               );
             }
-            await database.setSharedRouteState(
-              event['url'] as String,
-              receipt['revision'] as int,
-            );
+            if (event['kind'] != 'health') {
+              await database.setSharedRouteState(
+                event['url'] as String,
+                receipt['revision'] as int,
+              );
+            }
             if (event['kind'] == 'merge') {
               for (final route in receipt['routes'] as List? ?? []) {
                 await database.setSharedRouteState(

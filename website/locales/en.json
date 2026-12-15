@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-15",
+        "v1.4.13 · Private Xtream catalog support",
+        "Improve movie and series catalog support for Xtream sources. Local caches stay isolated by source, are cleared when an account changes or a source is removed, and keep private information on the device."
+      ],
+      [
         "2026-12-11",
         "v1.4.12 · Automatic subtitle recovery",
         "If the live subtitle clock is interrupted, BobTV matches dialogue again in the background. Captions return once they are synchronized."

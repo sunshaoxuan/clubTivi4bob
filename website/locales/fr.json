@@ -202,6 +202,11 @@
     "history_title": "Modifications récentes",
     "history": [
       [
+        "2026-12-15",
+        "v1.4.13 · Catalogues Xtream privés",
+        "Amélioration de la prise en charge des catalogues de films et de séries Xtream. Les caches locaux sont séparés par source et effacés après un changement de compte ou la suppression de la source. Les informations privées restent sur l’appareil."
+      ],
+      [
         "2026-12-11",
         "v1.4.12 · Rétablissement automatique des sous-titres",
         "Si la synchronisation des sous-titres en direct est interrompue, BobTV recherche à nouveau les dialogues en arrière-plan. Les sous-titres réapparaissent une fois synchronisés."

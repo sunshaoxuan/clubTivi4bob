@@ -24,11 +24,13 @@ configuration in `/etc/bobtv/ai.json` (root owned, bobtv group, mode 0640):
 `baseUrl`, `apiKey`, `model`; optional `repositories` and
 `approvedRepositories`. Do not commit this file or expose its fields to clients.
 AI endpoints must use HTTPS, including server-local calls. TLS certificate
-verification is required; HTTP downgrade and redirects are rejected. The ccnode
-public TLS entry is port 49530; calls originating on ccnode use its TLS listener
-on port 49531 with the same certificate hostname.
-For ccnode-local execution only, `localTls: true` selects the loopback TLS
-connection while retaining ccnode SNI and full hostname/certificate validation.
+verification is required; HTTP downgrade and redirects are rejected. The AI
+endpoint is the ccnode public TLS entry, `https://ccnode.briconbric.com:49530/v1`.
+For ccnode-local execution only, `localTls: true` with
+`https://ccnode.briconbric.com:49531/v1` selects the loopback TLS listener
+(127.0.0.1:49531) while retaining ccnode SNI and full hostname/certificate
+validation. EPG identity search accepts exactly these two combinations: 49530
+without `localTls`, or 49531 with `localTls: true`.
 Configured repositories are refreshed every six hours without fixed playlist
 path templates. Existing inventory verification and publication timers continue.
 Anonymous jobs have bounded input/body/queue sizes, per-origin rate limits and

@@ -137,7 +137,7 @@ def test_data_is_named_integration_only_and_auth_not_url(client, monkeypatch):
     assert client.post('/api/v1/egress/data', json=payload).status_code == 200
     assert seen[0][1] == {'authorization': 'Bearer test-secret'}
     for url in ('http://api.themoviedb.org/3/tv/1', 'https://api.github.com/repos/a/b',
-                'https://ccnode.briconbric.com:49531/v1/models', 'http://127.0.0.1:80/'):
+                'https://ccnode.briconbric.com:49530/v1/models', 'http://127.0.0.1:80/'):
         assert client.post('/api/v1/egress/data', json={**payload, 'url': url}).status_code == 403
     assert len(seen) == 1
 

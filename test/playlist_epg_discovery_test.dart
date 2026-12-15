@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:clubtivi/data/datasources/local/database.dart' as db;
 import 'package:clubtivi/data/services/epg_refresh_service.dart';
+import 'package:clubtivi/data/models/private_media.dart';
 import 'package:clubtivi/features/providers/provider_manager.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +37,15 @@ void main() {
       switch (request.uri.path) {
         case '/account/player_api.php':
           request.response.headers.contentType = ContentType.json;
+          final action = request.uri.queryParameters['action'];
+          if (action != 'get_live_streams') {
+            request.response.write(
+              action == 'get_vod_streams'
+                  ? '[{"stream_id":1,"name":"Private movie"}]'
+                  : '[]',
+            );
+            break;
+          }
           request.response.write(
             jsonEncode([
               {
@@ -74,10 +84,31 @@ void main() {
       password: password,
     );
     await pending;
-    expect(requests.map((uri) => uri.path), [
-      '/account/player_api.php',
-      '/account/xmltv.php',
-    ]);
+    while (manager.privateCatalog.refreshing('account-source')) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(requests.where((uri) => uri.path == '/account/xmltv.php').length, 1);
+    expect(
+      requests
+          .where((uri) => uri.path == '/account/player_api.php')
+          .map((uri) => uri.queryParameters['action']),
+      [
+        'get_live_streams',
+        'get_vod_categories',
+        'get_vod_streams',
+        'get_series_categories',
+        'get_series',
+      ],
+    );
+    expect(requests.length, 6);
+    expect(
+      (await manager.privateCatalog.browse(MediaKind.movie)).single.title,
+      'Private movie',
+    );
+    expect(
+      await database.getChannelsForProvider('account-source'),
+      hasLength(2),
+    );
     for (final uri in requests) {
       expect(uri.queryParameters['username'], 'viewer');
       expect(uri.queryParameters['password'], password);
@@ -98,6 +129,7 @@ void main() {
     await expectLater(guide.refreshSource(source.id), throwsStateError);
     expect((await database.select(database.epgProgrammes).get()).length, 2);
     await manager.deleteProvider('account-source');
+    expect(await manager.privateCatalog.browse(MediaKind.movie), isEmpty);
     expect(await database.getAllMappings(), isEmpty);
     expect(await database.getAllEpgSources(), isEmpty);
     expect(await database.getChannelsForProvider('account-source'), isEmpty);

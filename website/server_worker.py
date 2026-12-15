@@ -135,13 +135,20 @@ def refresh_ai_readiness(settings, log):
         log.warning('ai_readiness_failed error=%s', error_code(exc))
 
 
+def ai_endpoint_allowed(settings):
+    """HTTPS anywhere, or plain HTTP to the literal loopback address only."""
+    endpoint = urlsplit(settings['baseUrl'])
+    loopback_http = (endpoint.scheme == 'http' and endpoint.hostname == '127.0.0.1'
+                     and not settings.get('localTls'))
+    return bool((endpoint.scheme == 'https' or loopback_http) and endpoint.hostname and not (
+        endpoint.username or endpoint.password or endpoint.query or endpoint.fragment))
+
+
 def ai(content, task, settings):
     if not all(settings.get(k) for k in ('baseUrl', 'apiKey', 'model')):
         raise RuntimeError('AI configuration unavailable')
-    endpoint = urlsplit(settings['baseUrl'])
-    if (endpoint.scheme != 'https' or not endpoint.hostname or
-            endpoint.username or endpoint.password or endpoint.query or endpoint.fragment):
-        raise ValueError('AI endpoint must use HTTPS without URL credentials')
+    if not ai_endpoint_allowed(settings):
+        raise ValueError('AI endpoint must use HTTPS or loopback HTTP without URL credentials')
     # Request availability follows the configured upstream service. Historical
     # request counters must never become an invented hourly or daily quota.
     # Endpoint is administrator-controlled; never accepted from public requests.
@@ -335,7 +342,7 @@ def run(limit=8, lane='all'):
         except BlockingIOError: return
         try:
             settings = config()
-            available = all(settings.get(k) for k in ('baseUrl','apiKey','model')) and urlsplit(settings['baseUrl']).scheme == 'https'
+            available = all(settings.get(k) for k in ('baseUrl','apiKey','model')) and ai_endpoint_allowed(settings)
         except (OSError, ValueError, TypeError):
             settings, available = {}, False
         active, stopped = {}, threading.Event()

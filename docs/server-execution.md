@@ -23,12 +23,16 @@ Deploy the worker service and timer. Store the existing OpenAI-compatible
 configuration in `/etc/bobtv/ai.json` (root owned, bobtv group, mode 0640):
 `baseUrl`, `apiKey`, `model`; optional `repositories` and
 `approvedRepositories`. Do not commit this file or expose its fields to clients.
-AI endpoints must use HTTPS, including server-local calls. TLS certificate
-verification is required; HTTP downgrade and redirects are rejected. The
+AI endpoints must use HTTPS with certificate verification; HTTP downgrade and
+redirects are rejected. The only exception is plain HTTP to the literal address
+`127.0.0.1` without `localTls`, because that traffic never leaves the host;
+`localhost`, private addresses and other names still require HTTPS. The
 endpoint host, port and path come only from `baseUrl` in this file; the code
-does not pin them. The current endpoint is
-`https://ccnode.briconbric.com:49530/v1`, access-controlled by `apiKey`.
-Code still enforces HTTPS, no credentials, query or fragment in the URL, no
+does not pin them. Programs on ccnode use `http://127.0.0.1:49530/v1`. The
+public `https://ccnode.briconbric.com:49530/v1` entry works only from other
+hosts, because the TLS redirect does not apply to connections made on ccnode
+itself. Both are access-controlled by `apiKey`.
+Code still enforces HTTPS outside loopback, no credentials, query or fragment in the URL, no
 redirects, no environment proxy and certificate validation.
 Optional `localTls: true` keeps the configured hostname for SNI and certificate
 validation but connects to 127.0.0.1 on the configured port; use it only when

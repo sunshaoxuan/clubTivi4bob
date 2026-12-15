@@ -106,7 +106,10 @@ def protected_transport(settings, body, database_factory, now, *, fetch=None):
     if not isinstance(base, str) or not isinstance(key, str) or not key:
         raise EpgError('search_protected_configuration_required')
     parsed = urlsplit(base)
-    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
+    loopback_http = (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1'
+                     and not settings.get('localTls'))
+    if (not (parsed.scheme == 'https' or loopback_http) or not parsed.hostname
+            or parsed.username or parsed.password
             or parsed.query or parsed.fragment or len(base) > 2048):
         raise EpgError('search_unsafe_api_endpoint')
     reserve_shared_budget(database_factory, now)

@@ -85,10 +85,26 @@ def test_ai_rejects_http_before_sending_credentials(monkeypatch):
         raise AssertionError('No request may be sent')
     monkeypatch.setattr(worker, 'fetch', forbidden_fetch)
     for endpoint in ('http://ccnode.briconbric.com:49530/v1',
-                     'http://127.0.0.1:49530/v1',
+                     'http://localhost:49530/v1',
+                     'http://10.77.30.3:49530/v1',
+                     'http://user:password@127.0.0.1:49530/v1',
                      'https://user:password@ccnode.briconbric.com/v1'):
         with pytest.raises(ValueError, match='HTTPS'):
             worker.ai([], 'test', {'baseUrl':endpoint,'apiKey':'hidden','model':'test'})
+    with pytest.raises(ValueError, match='HTTPS'):
+        worker.ai([], 'test', {'baseUrl':'http://127.0.0.1:49530/v1','apiKey':'hidden','model':'test','localTls':True})
+
+
+def test_ai_accepts_literal_loopback_http(tmp_path, monkeypatch):
+    client(tmp_path, monkeypatch)
+    seen = []
+    def fetch(url, *args, **kwargs):
+        seen.append((url, kwargs['local_tls']))
+        return json.dumps({'choices':[{'message':{'content':'{"ok":true}'}}]}).encode()
+    monkeypatch.setattr(worker, 'fetch', fetch)
+    settings = {'baseUrl':'http://127.0.0.1:49530/v1','apiKey':'hidden','model':'test'}
+    assert worker.ai([], 'test', settings) == {'ok':True}
+    assert seen == [('http://127.0.0.1:49530/v1/chat/completions', False)]
 
 
 def test_github_tree_selection_and_exact_url_extraction(tmp_path, monkeypatch):

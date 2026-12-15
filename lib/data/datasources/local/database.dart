@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart' show compute;
 
+import 'private_media_schema.dart';
 import '../../services/channel_category_classifier.dart';
 import '../../services/public_inventory_policy.dart';
 import '../../services/route_identity.dart';
@@ -80,7 +81,10 @@ class AppDatabase extends _$AppDatabase {
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-    beforeOpen: (_) => _initializeSharedSync(),
+    beforeOpen: (_) async {
+      await _initializeSharedSync();
+      await ensurePrivateMediaSchema(this);
+    },
     onCreate: (m) => m.createAll(),
     onUpgrade: (m, from, to) async {
       if (from < 2) {

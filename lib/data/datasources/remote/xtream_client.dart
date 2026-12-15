@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../../../core/server_egress.dart';
 import 'package:dio/dio.dart';
 import '../../models/channel.dart';
@@ -121,6 +122,25 @@ class XtreamClient {
       final json = e as Map<String, dynamic>;
       return _seriesFromXtream(json, providerId);
     }).toList();
+  }
+
+  /// Fetch private catalog metadata without exposing the authenticated URL in errors.
+  Future<Object?> catalogData(String action, {int? seriesId}) async {
+    try {
+      final response = await _dio.get(
+        _apiBase,
+        queryParameters: {
+          ..._authParams,
+          'action': action,
+          'series_id': ?seriesId,
+        },
+        options: Options(followRedirects: false),
+      );
+      final data = response.data;
+      return data is String ? jsonDecode(data) : data;
+    } catch (_) {
+      throw StateError('Xtream catalog request failed');
+    }
   }
 
   /// Get short EPG for a specific stream (current + next few programs).

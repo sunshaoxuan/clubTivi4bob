@@ -20,6 +20,7 @@ import '../../data/services/logo_resolver_service.dart';
 import '../../data/services/channel_category_classifier.dart';
 import '../../data/services/epg_refresh_service.dart';
 import '../../data/services/playlist_epg_sources.dart';
+import '../../data/services/xtream_catalog.dart';
 import '../../core/feature_gate.dart';
 import '../../core/user_source_policy.dart';
 import 'package:dio/dio.dart';
@@ -339,6 +340,11 @@ class ProviderManager {
       }
     }
 
+    if (provider.type == 'xtream' && provider.enabled) {
+      // Metadata only. Never delay live TV or send private titles to shared sync.
+      privateCatalog.refresh(providerId).ignore();
+    }
+
     // Resolve missing logos in background
     _resolveChannelLogos(channels).catchError((_) {});
 
@@ -391,18 +397,24 @@ class ProviderManager {
     }
   }
 
-  Future<List<Channel>> _refreshXtream(db.Provider provider) async {
+  late final privateCatalog = XtreamCatalog(_db, _xtreamClient);
+
+  XtreamClient _xtreamClient(db.Provider provider) {
     final base = ResourcePackage.url(provider.url, 'Xtream URL');
     final dio = Dio(BaseOptions(followRedirects: false))
       ..httpClientAdapter = IOHttpClientAdapter(
         createHttpClient: ServerEgress.createUserSourceClient,
       );
-    final client = XtreamClient(
+    return XtreamClient(
       baseUrl: base.toString(),
       username: provider.username!,
       password: provider.password!,
       dio: dio,
     );
+  }
+
+  Future<List<Channel>> _refreshXtream(db.Provider provider) async {
+    final client = _xtreamClient(provider);
     try {
       return await client.getLiveStreams(providerId: provider.id);
     } finally {

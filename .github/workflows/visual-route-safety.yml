@@ -27,3 +27,12 @@ jobs:
           test/playback_stall_detector_test.dart
           test/retired_route_guard_test.dart
           test/channel_inventory_sync_service_test.dart
+      - name: Test private Xtream source boundaries and EPG
+        run: >-
+          flutter test --no-pub
+          test/xtream_private_catalog_test.dart
+          test/playlist_epg_discovery_test.dart
+      - name: Test shared event privacy in existing public-catalog fixture mode
+        run: >-
+          flutter test --no-pub --dart-define=BOBTV_USER_SOURCES_ONLY=false
+          test/shared_catalog_events_test.dart

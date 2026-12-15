@@ -139,11 +139,17 @@ def save_checkpoint(conn, result):
     return result
 
 
-def control(conn, now, error, retry_at=None, manual=False):
+def control(conn, now, error, retry_at=None, manual=False, upstream_status=None):
     value = read_checkpoint(conn, CONTROL)
+    previous_since = value.get('pausedSinceUtc') if value.get('safeError') == error else None
     value = {'safeError': error, 'checkedAtUtc': now,
              'requiresManualAction': manual or value.get('requiresManualAction', False),
-             'retryAtUtc': max(value.get('retryAtUtc') or 0, retry_at or now + 3600)}
+             'retryAtUtc': max(value.get('retryAtUtc') or 0, retry_at or now + 3600),
+             # Keep the first time this same pause was seen, so a stuck
+             # upstream is visible as one long pause rather than fresh retries.
+             'pausedSinceUtc': previous_since if type(previous_since) is int else now}
+    if type(upstream_status) is int:
+        value['upstreamHttpStatus'] = upstream_status
     with conn:
         conn.execute('INSERT OR REPLACE INTO epg_checkpoints(name,value) VALUES(?,?)', (CONTROL, queue.encoded(value)))
 
@@ -522,6 +528,8 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
             'state': 'waiting_manual_action' if pause.get('requiresManualAction') else 'waiting_shared_admission',
             'requiresManualAction': pause.get('requiresManualAction', False),
             'safeError': pause.get('safeError'), 'admissionRetryAtUtc': pause.get('retryAtUtc'),
+            'upstreamHttpStatus': pause.get('upstreamHttpStatus'),
+            'pausedSinceUtc': pause.get('pausedSinceUtc'),
             'nextRetryAtUtc': pause.get('retryAtUtc')})
     handled = set()
     playback_slot_used = False
@@ -562,7 +570,7 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
                 claim = review.claim_review(conn, task, now, protected_ids(conn, now),
                     admit=lambda: reserve(shared_database, now))
             except search.SearchDeferred as exc:
-                control(conn, now, exc.code, exc.retry_at, exc.requires_manual_action)
+                control(conn, now, exc.code, exc.retry_at, exc.requires_manual_action, getattr(exc, 'upstream_status', None))
                 result.update(state='waiting_shared_admission', safeError=exc.code, nextRetryAtUtc=exc.retry_at)
                 break
             except (OSError, ValueError, KeyError, TypeError):
@@ -586,7 +594,7 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
                 item = review.finish_review(conn, claim, task, response, int(clock()))
             except search.SearchDeferred as exc:
                 error, retry = exc.code, exc.retry_at
-                control(conn, int(clock()), error, retry, exc.requires_manual_action)
+                control(conn, int(clock()), error, retry, exc.requires_manual_action, getattr(exc, 'upstream_status', None))
                 item = review.finish_review(conn, claim, task, None, int(clock()), error=error, retry_at=retry)
             except (OSError, ValueError, KeyError, TypeError):
                 try:
@@ -642,7 +650,7 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
                 request['body']['model'] = settings['model']
                 claim = claim_target(conn, row, now, admit=lambda: reserve(shared_database, now))
         except search.SearchDeferred as exc:
-            control(conn, now, exc.code, exc.retry_at, exc.requires_manual_action)
+            control(conn, now, exc.code, exc.retry_at, exc.requires_manual_action, getattr(exc, 'upstream_status', None))
             result.update(state='waiting_shared_admission', safeError=exc.code, nextRetryAtUtc=exc.retry_at)
             break
         except (OSError, ValueError, KeyError, TypeError):
@@ -659,7 +667,7 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
                                      responseAtUtc=received)
 
         evidence, error, retry, manual = None, None, None, False
-        global_wait = False
+        global_wait, upstream_status = False, None
         try:
             if urls:
                 from epg_official_directory import add_candidates
@@ -698,6 +706,7 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
             result['programmeResponsesRead'] += bodies if request['stage'] != 'identity' else 0
         except search.SearchDeferred as exc:
             error, retry, manual = exc.code, exc.retry_at, exc.requires_manual_action
+            upstream_status = getattr(exc, 'upstream_status', None)
             retry = now + 7 * 86400 if manual else retry
             global_wait = (manual or 'rate_limit' in error or 'protocol' in error
                            or error == 'identity_search_upstream_unavailable')
@@ -762,9 +771,10 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
         # The selector excludes protected mappings and expires stale hints.
         result.update(state='progressed', nextRetryAtUtc=item.get('nextRetryAtUtc'))
         if global_wait:
-            control(conn, int(clock()), error, retry, manual)
+            control(conn, int(clock()), error, retry, manual, upstream_status)
             result.update(state='waiting_manual_action' if manual else 'waiting_upstream', safeError=error,
-                          requiresManualAction=manual, admissionRetryAtUtc=retry)
+                          requiresManualAction=manual, admissionRetryAtUtc=retry,
+                          upstreamHttpStatus=upstream_status)
             break
     result.update(activeJobs=conn.execute('SELECT count(*) FROM epg_channel_research_jobs WHERE active=1').fetchone()[0],
                   finishedAtUtc=int(clock()))

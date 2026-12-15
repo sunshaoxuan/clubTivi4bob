@@ -174,6 +174,15 @@ def decode(result, now):
             'newProgrammeRows': 0, 'published': False}
 
 
+def _deferred(code, retry_at=None, *, status, manual=False):
+    # Bare HTTP status only, never a response body. A persistent proxy 4xx
+    # otherwise collapses into one opaque deferral code. Set as an attribute so
+    # this module stays compatible with the deployed epg_channel_search.
+    error = SearchDeferred(code, retry_at, requires_manual_action=manual)
+    error.upstream_status = status if type(status) is int and 100 <= status <= 599 else None
+    return error
+
+
 def validate_settings(settings):
     base, key = settings.get('baseUrl'), settings.get('apiKey')
     if not isinstance(base, str) or not isinstance(key, str) or not key or len(base) > 2048:
@@ -230,14 +239,16 @@ def transport(settings, body, *, observe_http=None, clock=time.time):
         except (ValueError, OSError, TypeError):
             pass
         now = int(time.time())
+        status = exc.code
         if exc.code in (401, 402, 403) or code in {'insufficient_quota', 'billing_hard_limit_reached'}:
-            raise SearchDeferred('identity_search_upstream_auth_or_balance', requires_manual_action=True) from None
+            raise _deferred('identity_search_upstream_auth_or_balance', status=status, manual=True) from None
         if exc.code == 429:
-            raise SearchDeferred('identity_search_upstream_rate_limit', _retry_after(exc.headers or {}, now)) from None
+            raise _deferred('identity_search_upstream_rate_limit', _retry_after(exc.headers or {}, now),
+                            status=status) from None
         if 500 <= exc.code < 600:
-            raise SearchDeferred('identity_search_upstream_unavailable',
-                                 _retry_after(exc.headers or {}, now)) from None
-        raise SearchDeferred('identity_search_proxy_protocol_unverified', now + 21600) from None
+            raise _deferred('identity_search_upstream_unavailable', _retry_after(exc.headers or {}, now),
+                            status=status) from None
+        raise _deferred('identity_search_proxy_protocol_unverified', now + 21600, status=status) from None
     except EpgError:
         raise
     except (OSError, TimeoutError, ValueError):

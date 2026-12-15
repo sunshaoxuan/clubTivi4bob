@@ -22,6 +22,11 @@ from internal_epg_auth import ReadAuthHandler
 
 WORKERS = {'validator': 600, 'discovery': 600, 'schedules': 600,
            'publisher': 600, 'source-discovery': 1200, 'provider-discovery': 600}
+# A paused search or a flat public coverage count is "idle but green" from
+# systemd's point of view. These thresholds make an unproductive loop visible.
+SEARCH_PAUSE_ALERT_SECONDS = 24 * 3600
+COVERAGE_STAGNANT_ALERT_SECONDS = 7 * 86400
+AUTO_SEARCH_CONTROL = 'channel_auto_search_control'
 PROPERTIES = ('Id', 'ActiveState', 'UnitFileState', 'Result', 'ExecMainStatus',
               'ExecMainStartTimestampMonotonic', 'ExecMainExitTimestampMonotonic')
 
@@ -76,6 +81,58 @@ def read_node(node):
     return data
 
 
+def _checkpoint(db, name):
+    try:
+        row = db.execute('SELECT value FROM epg_checkpoints WHERE name=?', (name,)).fetchone()
+    except sqlite3.Error:
+        return {}
+    try:
+        value = json.loads(row[0]) if row else {}
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def productivity(db, now):
+    """Read-only output indicators for the automatic discovery loops."""
+    out, issues = {}, []
+    pause = _checkpoint(db, AUTO_SEARCH_CONTROL)
+    paused = bool(pause.get('requiresManualAction')) or (type(pause.get('retryAtUtc')) is int and pause['retryAtUtc'] > now)
+    error = pause.get('safeError') if isinstance(pause.get('safeError'), str) and re.fullmatch(r'[a-z0-9_]{1,100}', pause['safeError']) else None
+    status = pause.get('upstreamHttpStatus') if type(pause.get('upstreamHttpStatus')) is int else None
+    since = pause.get('pausedSinceUtc') if type(pause.get('pausedSinceUtc')) is int else pause.get('checkedAtUtc')
+    out['autoSearch'] = {'paused': paused, 'safeError': error if paused else None,
+                         'upstreamHttpStatus': status if paused else None,
+                         'pausedSinceUtc': since if paused and type(since) is int else None,
+                         'retryAtUtc': pause.get('retryAtUtc') if paused else None,
+                         'requiresManualAction': bool(pause.get('requiresManualAction'))}
+    if paused and (pause.get('requiresManualAction') or (type(since) is int and now - since >= SEARCH_PAUSE_ALERT_SECONDS)):
+        issues.append({'code': 'auto_search_paused', 'safeError': error, 'upstreamHttpStatus': status})
+    try:
+        rows = db.execute("SELECT json_extract(evidence,'$.automaticAdmission') AS policy,count(*) AS n "
+                          'FROM epg_mapping_approvals WHERE revoked=0 GROUP BY policy').fetchall()
+        out['approvedMappings'] = {(r['policy'] or 'manual_review'): r['n'] for r in rows}
+    except sqlite3.Error:
+        out['approvedMappings'] = None
+    try:
+        rows = db.execute('SELECT state,coalesce(last_error,\'\') AS error,count(*) AS n FROM epg_provider_auto_jobs '
+                          'GROUP BY state,error ORDER BY n DESC LIMIT 20').fetchall()
+        out['providerAutoJobs'] = [{'state': r['state'], 'lastError': r['error'] if re.fullmatch(r'[a-z0-9_:-]{0,100}', r['error']) else 'redacted',
+                                    'count': r['n']} for r in rows]
+    except sqlite3.Error:
+        out['providerAutoJobs'] = None
+    return out, issues
+
+
+def coverage_high_water(previous, count, now):
+    """Carry the highest observed coverage and when it last increased."""
+    old = previous.get('coverageHighWater') if isinstance(previous, dict) else None
+    if (isinstance(old, dict) and type(old.get('count')) is int and type(old.get('sinceUtc')) is int
+            and old['count'] >= count and 0 <= now - old['sinceUtc']):
+        return old
+    return {'count': count, 'sinceUtc': now}
+
+
 def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=read_node, previous=None):
     now = int(time.time() if now is None else now)
     uptime = time.monotonic() if uptime is None else uptime
@@ -97,6 +154,8 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
                 db.execute('BEGIN')
                 expected = active_manifest(db)
                 out['coverage'] = summarize(db, now, Path(directory) / 'public')
+                out['productivity'], productive_issues = productivity(db, now)
+                out['issues'].extend(productive_issues)
                 out['sources'] = [dict(row) for row in db.execute('''SELECT id,state,last_success,last_failure,next_retry,last_error,failures
                   FROM source_health WHERE id IN (SELECT source_id FROM epg_data_grants WHERE revoked=0)
                   AND id IN (SELECT a.source_id FROM epg_mapping_approvals a
@@ -121,6 +180,10 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
             count = coverage['publishedCurrentAndFutureChannels']
             if count == 0:
                 out['issues'].append({'code': 'no_current_and_future_public_coverage'})
+            out['coverageHighWater'] = coverage_high_water(previous, count, now)
+            if now - out['coverageHighWater']['sinceUtc'] >= COVERAGE_STAGNANT_ALERT_SECONDS:
+                out['issues'].append({'code': 'public_coverage_not_growing',
+                                      'count': count, 'sinceUtc': out['coverageHighWater']['sinceUtc']})
             if (isinstance(previous, dict) and type(previous.get('checkedAtUtc')) is int
                     and isinstance(previous.get('coverage'), dict)
                     and 0 <= now - previous['checkedAtUtc'] <= 3600):

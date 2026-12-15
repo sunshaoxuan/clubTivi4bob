@@ -295,6 +295,8 @@ def test_transport_http_failure_safe_classification(monkeypatch, status, error_c
         s.transport(settings(), s.request_body('gpt-6-sol'))
     assert error.value.code == expected and error.value.requires_manual_action is manual
     assert 'secret' not in str(error.value)
+    # Only the bare status survives, so a persistent proxy 4xx is diagnosable.
+    assert error.value.upstream_status == status
     if status == 503:
         assert error.value.retry_at is not None
         assert 115 <= error.value.retry_at - s.time.time() <= 120

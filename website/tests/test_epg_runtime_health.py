@@ -177,3 +177,51 @@ def test_manifest_fetch_is_bounded_and_bypasses_cache(monkeypatch, oversized):
 def test_manifest_fetch_rejects_arbitrary_host():
     with pytest.raises(ValueError, match='unapproved_node'):
         health.read_node('http://127.0.0.1')
+
+
+def test_paused_auto_search_is_reported_with_upstream_status(live):
+    import epg_auto_search_worker as auto
+    directory, _ = live
+    with database(directory) as conn:
+        auto.migrate(conn)
+        auto.control(conn, NOW - 2 * 86400, 'identity_search_proxy_protocol_unverified',
+                     NOW + 3600, upstream_status=404)
+        # A repeat of the same pause keeps its original start time.
+        auto.control(conn, NOW - 3600, 'identity_search_proxy_protocol_unverified',
+                     NOW + 3600, upstream_status=404)
+    report = inspect(live)
+    assert report['productivity']['autoSearch']['pausedSinceUtc'] == NOW - 2 * 86400
+    assert {'code': 'auto_search_paused', 'safeError': 'identity_search_proxy_protocol_unverified',
+            'upstreamHttpStatus': 404} in report['issues']
+    assert report['state'] == 'degraded'
+
+
+def test_short_auto_search_backoff_is_not_an_issue(live):
+    import epg_auto_search_worker as auto
+    directory, _ = live
+    with database(directory) as conn:
+        auto.migrate(conn)
+        auto.control(conn, NOW - 60, 'identity_search_upstream_rate_limit', NOW + 600, upstream_status=429)
+    report = inspect(live)
+    assert report['productivity']['autoSearch']['paused'] is True
+    assert not any(x['code'] == 'auto_search_paused' for x in report['issues'])
+
+
+def test_flat_public_coverage_for_a_week_is_visible(live):
+    first = inspect(live)
+    assert first['coverageHighWater'] == {'count': 1, 'sinceUtc': NOW}
+    later = inspect(live, previous={**first, 'coverageHighWater': {'count': 1, 'sinceUtc': NOW - 8 * 86400}})
+    assert later['coverageHighWater']['sinceUtc'] == NOW - 8 * 86400
+    assert any(x['code'] == 'public_coverage_not_growing' for x in later['issues'])
+
+
+def test_coverage_growth_resets_the_stagnation_clock(live):
+    report = inspect(live, previous={'coverageHighWater': {'count': 0, 'sinceUtc': NOW - 30 * 86400}})
+    assert report['coverageHighWater'] == {'count': 1, 'sinceUtc': NOW}
+    assert not any(x['code'] == 'public_coverage_not_growing' for x in report['issues'])
+
+
+def test_approved_mappings_are_counted_by_admission_policy(live):
+    report = inspect(live)
+    mappings = report['productivity']['approvedMappings']
+    assert isinstance(mappings, dict) and sum(mappings.values()) >= 1

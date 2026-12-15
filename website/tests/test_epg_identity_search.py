@@ -246,26 +246,17 @@ def test_existing_longer_floor_and_exponential_identity_backoff(conn):
 
 
 @pytest.mark.parametrize('base', ['http://ccnode.briconbric.com:49530/v1',
-    'https://127.0.0.1:49530/v1', 'https://ccnode.briconbric.com:49530/v1?key=secret',
-    'https://ccnode.briconbric.com:443/v1', 'https://user:pass@ccnode.briconbric.com:49530/v1',
-    'https://ccnode.briconbric.com:49530/other',
-    # The loopback listener is only valid through the local TLS transport.
-    'https://ccnode.briconbric.com:49531/v1'])
-def test_endpoint_is_fixed_reviewed_https_no_credentials_or_redirect_origin(base):
+    'https://ccnode.briconbric.com:49530/v1?key=secret', 'https://user:pass@ccnode.briconbric.com:49530/v1',
+    'https://ccnode.briconbric.com:49530/v1#frag', 'https://ccnode.briconbric.com:notaport/v1', 'https:///v1'])
+def test_endpoint_requires_https_without_url_credentials(base):
     with pytest.raises(EpgError):
         s.validate_settings({**settings(), 'baseUrl': base, 'localTls': False})
 
 
-def test_public_entry_and_local_tls_listener_are_the_only_ports():
-    public = {**settings(), 'baseUrl': 'https://ccnode.briconbric.com:49530/v1'}
-    public.pop('localTls')
-    s.validate_settings(public)
-    s.validate_settings({**public, 'localTls': False})
-    s.validate_settings(settings())  # ccnode loopback listener: 49531 with localTls
-    with pytest.raises(EpgError):
-        s.validate_settings({**public, 'localTls': True})  # 127.0.0.1:49530 is not the reviewed listener
-    with pytest.raises(EpgError):
-        s.validate_settings({**settings(), 'localTls': False})
+@pytest.mark.parametrize('base', ['https://ccnode.briconbric.com:49530/v1',
+    'https://ccnode.briconbric.com:49531/v1', 'https://ai.example.com/v1'])
+def test_endpoint_host_and_port_come_from_configuration(base):
+    s.validate_settings({**settings(), 'baseUrl': base, 'localTls': False})
 
 
 def test_actual_stream_transport_closes_on_extra_tool(monkeypatch):

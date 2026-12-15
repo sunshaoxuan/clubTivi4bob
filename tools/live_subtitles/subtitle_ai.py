@@ -42,7 +42,7 @@ def transport_handlers(base):
     handlers = [NoRedirect()]
     if os.environ.get('BOBTV_SUBTITLE_AI_LOCAL_TLS') == '1':
         parsed = urlsplit(base)
-        if parsed.scheme != 'https' or parsed.hostname != 'ccnode.briconbric.com' or parsed.port != 49531:
+        if parsed.scheme != 'https' or not parsed.hostname:
             raise ValueError('subtitle_ai_local_tls_endpoint_rejected')
         handlers.extend([ProxyHandler({}), LocalTlsHandler()])
     return handlers

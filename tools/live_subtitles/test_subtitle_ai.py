@@ -10,12 +10,12 @@ from client_clock import TextHub
 
 
 class SubtitleAITest(unittest.TestCase):
-    def test_local_gateway_requires_the_reviewed_tls_endpoint(self):
+    def test_local_gateway_requires_https_and_uses_configured_endpoint(self):
         with patch.dict('os.environ', {'BOBTV_SUBTITLE_AI_LOCAL_TLS':'1'}):
-            handlers=transport_handlers('https://ccnode.briconbric.com:49531/v1')
-            self.assertTrue(any(isinstance(handler,LocalTlsHandler) for handler in handlers))
-            for base in ['https://other.example:49531/v1','http://ccnode.briconbric.com:49531/v1',
-                         'https://ccnode.briconbric.com/v1']:
+            for base in ['https://ccnode.briconbric.com:49530/v1','https://ccnode.briconbric.com:49531/v1']:
+                handlers=transport_handlers(base)
+                self.assertTrue(any(isinstance(handler,LocalTlsHandler) for handler in handlers))
+            for base in ['http://ccnode.briconbric.com:49530/v1','https:///v1']:
                 with self.assertRaises(ValueError):transport_handlers(base)
 
     def english(self):

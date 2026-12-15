@@ -26,9 +26,6 @@ ROUTE_SHA256 = 'a1c9e55d87ccdb77a70ae5401f0c55c663d817910837c20200a96dc76d32d068
 # licensed refresh workers are independent and do not expire with this policy.
 POLICY_EXPIRES = 1792843200  # 2026-10-24T12:00:00Z
 LIMIT = 262144
-# ccnode's public TLS entry. Its loopback TLS listener (49531) is reachable only
-# through the reviewed localTls transport, which connects to 127.0.0.1.
-PUBLIC_PORT, LOCAL_TLS_PORT = 49530, 49531
 
 
 def target_payload(channel, category_path):
@@ -190,11 +187,16 @@ def validate_settings(settings):
     base, key = settings.get('baseUrl'), settings.get('apiKey')
     if not isinstance(base, str) or not isinstance(key, str) or not key or len(base) > 2048:
         raise EpgError('identity_search_protected_configuration_required')
-    parsed = urlsplit(base)
-    expected_port = LOCAL_TLS_PORT if settings.get('localTls') is True else PUBLIC_PORT
-    if (parsed.scheme != 'https' or parsed.hostname != 'ccnode.briconbric.com'
-            or parsed.port != expected_port or parsed.username or parsed.password
-            or parsed.query or parsed.fragment or parsed.path not in ('/v1', '/v1/')):
+    # The endpoint (host, port and path) comes from the protected operator
+    # configuration and is access-controlled by its API key. Only basic
+    # transport safety is enforced: HTTPS, no URL credentials, query or fragment.
+    try:
+        parsed = urlsplit(base)
+        parsed.port
+    except ValueError:
+        raise EpgError('identity_search_endpoint_review_required') from None
+    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
+            or parsed.query or parsed.fragment):
         raise EpgError('identity_search_endpoint_review_required')
     request_body(settings.get('model'))
 

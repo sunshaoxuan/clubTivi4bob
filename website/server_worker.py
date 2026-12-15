@@ -89,8 +89,10 @@ def fetch(url, body=None, headers=None, limit=1024 * 1024, local_tls=False):
     handlers = [urllib.request.ProxyHandler({}), NoRedirect()]
     if local_tls:
         parsed = urlsplit(url)
-        if parsed.scheme != 'https' or parsed.hostname != 'ccnode.briconbric.com' or parsed.port != 49531:
-            raise ValueError('Local TLS is restricted to the ccnode TLS listener')
+        # The configured host keeps SNI and certificate validation; only the
+        # socket goes to loopback on the configured port.
+        if parsed.scheme != 'https' or not parsed.hostname:
+            raise ValueError('Local TLS requires an HTTPS endpoint')
         handlers.append(LocalTlsHandler())
     with urllib.request.build_opener(*handlers).open(request, timeout=35) as response:
         data = response.read(limit + 1)

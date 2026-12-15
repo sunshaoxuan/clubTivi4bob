@@ -78,6 +78,14 @@ def test_request_matches_proven_minimal_protocol_and_only_identity():
         s.request_body('gpt-6-luna')
 
 
+def test_reviewed_replacement_model_keeps_the_same_search_protocol():
+    original = s.request_body('gpt-6-sol')
+    replacement = s.request_body('gpt-6.2-sol')
+    assert replacement == {**original, 'model': 'gpt-6.2-sol'}
+    configured = {**settings(), 'model': 'gpt-6.2-sol'}
+    s.validate_settings(configured)
+
+
 @pytest.mark.parametrize('field,value', [('name', 'Other station'), ('epgId', None),
     ('countryCode', 'HK'), ('regionCode', 'other'), ('routes', []),
     ('routes', [{'url': 'https://cnr.cn/other.m3u8'}])])

@@ -41,7 +41,7 @@ def target_payload(channel, category_path):
 
 
 def request_body(model):
-    if model != 'gpt-6-sol':
+    if model not in {'gpt-6-sol', 'gpt-6.2-sol'}:
         raise EpgError('identity_search_configured_model_changed')
     return {'model': model, 'store': False, 'stream': True,
         'instructions': 'Search only the selected 广东文体广播 identity and technical station profile. '

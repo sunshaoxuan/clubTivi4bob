@@ -10,8 +10,11 @@ from subtitle_edition import chinese_script, pair_reference
 from subtitle_catalog import title_norm, matches_movie_title, parse_srt, save_resource, load_resource
 
 # Generic Chinese tags require inspecting actual characters after download.
-CODES = {'eng':'en', 'jpn':'ja', 'fre':'fr', 'spa':'es', 'kor':'ko',
+CODES = {'eng':'en', 'jpn':'ja', 'fre':'fr', 'fra':'fr', 'spa':'es', 'spl':'es', 'kor':'ko',
          'chi':'zh', 'zho':'zh', 'zhs':'zh', 'zht':'zh'}
+# Read only as a translation source, when the film has no English file at all.
+FOREIGN_CODES = {'deu':'de', 'ger':'de', 'ita':'it', 'por':'pt', 'pob':'pt', 'rus':'ru',
+                 'nld':'nl', 'dut':'nl', 'pol':'pl', 'swe':'sv', 'tur':'tr'}
 PROVIDER = 'OpenSubtitles via Stremio'
 
 def matches_bound_release(label, title, year):
@@ -71,6 +74,23 @@ def discover(title, year, root, *, imdb_id, max_candidates=3, aliases=(), review
             row = eligible[i]
             selected.setdefault(('en',row['url']),
                 dict(row,language='en',label=row['movieReleaseName'].replace('.',' '),aiReviewed=True))
+        if not any(language == 'en' for language, _ in selected):
+            foreign = {**CODES, **FOREIGN_CODES}
+            order = list(dict.fromkeys(foreign.values()))
+            eligible = sorted((row for row in rows if foreign.get(row.get('lang'), 'en') != 'en'
+                        and row.get('season',0)==0 and row.get('episode',0)==0
+                        and isinstance(row.get('movieReleaseName'),str) and isinstance(row.get('url'),str)
+                        and (foreign[row['lang']], row['url']) not in selected),
+                        key=lambda row: order.index(foreign[row['lang']]))[:16]
+            matched = {i for i, row in enumerate(eligible) if any(matches_bound_release(
+                row['movieReleaseName'].replace('.', ' '), name, year) for name in (title, *aliases))}
+            # Labels that already match need no opinion; ask only when none do.
+            reviewed = set() if matched or selected else reviewer(
+                title, year, imdb_id, [row['movieReleaseName'] for row in eligible])
+            for i in sorted(matched | reviewed)[:4]:
+                row = eligible[i]
+                selected.setdefault((foreign[row['lang']], row['url']), dict(row, language=foreign[row['lang']],
+                    label=row['movieReleaseName'].replace('.', ' '), aiReviewed=i not in matched))
     failures=[]
     def download(row):
         try:
@@ -81,7 +101,8 @@ def discover(title, year, root, *, imdb_id, max_candidates=3, aliases=(), review
                 raw = read(row['url'])
                 cues = parse_srt(raw)
                 record = save_resource(root, row['url'], row['language'], row['label'], raw,
-                    PROVIDER, imdbId=imdb_id, identityLookup=lookup)
+                    PROVIDER, imdbId=imdb_id, identityLookup=lookup,
+                    **({'aiIdentityReviewed': True} if row.get('aiReviewed') else {}))
             return {**row, **record, 'language': chinese_script(cues, row['language']),
                     'declaredLanguage': row['language'], 'cues': cues, 'cached': cached is not None}
         except (OSError, ValueError, UnicodeError, TypeError, AttributeError, KeyError) as error:

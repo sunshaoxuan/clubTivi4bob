@@ -74,10 +74,39 @@ def pair_reference(metadata, english, english_facts, translations):
     return list(_edition_rows(metadata, reference, alternatives))
 
 
+def source_language(candidate):
+    """Language of the real file that carries this edition's timeline.
+
+    It is English except for a film with no English subtitle at any provider.
+    """
+    return (candidate or {}).get('sourceLanguage', 'en')
+
+
+def source_track(candidate):
+    return candidate['tracks'].get(source_language(candidate)) if candidate else None
+
+
+def source_facts(candidate):
+    return candidate.get('provenance', {}).get(source_language(candidate), {})
+
+
+def prefer_english(candidates):
+    """Foreign-only editions are a fallback; real English replaces all of them."""
+    english = [candidate for candidate in candidates if source_language(candidate) == 'en']
+    return english or list(candidates)
+
+
 def merge_editions(candidates):
     """Merge discovery rounds without replacing working tracks or acoustic references."""
+    candidates = prefer_english(candidates)
     references = {}
+    foreign = {}
     for candidate in candidates:
+        if source_language(candidate) != 'en':
+            cues = source_track(candidate)
+            if cues:
+                foreign.setdefault((source_language(candidate), track_fingerprint(cues)), candidate)
+            continue
         english = candidate['tracks'].get('en')
         if not english:
             continue
@@ -95,7 +124,8 @@ def merge_editions(candidates):
                 continue
             versions = alternatives.setdefault(language, {})
             versions.setdefault(track_fingerprint(cues), (cues, translated))
-    return [edition for group in references.values() for edition in _edition_rows(*group)]
+    return [edition for group in references.values()
+            for edition in _edition_rows(*group)] + list(foreign.values())
 
 
 def chinese_script(cues, declared):

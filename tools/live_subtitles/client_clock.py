@@ -17,8 +17,9 @@ import uuid
 from live_engine import align, fit_clock_rate, clock_rate_confident, short_cue_clock_evidence, short_cue_clock_cluster
 from subtitle_cache import CachedCues, RETRY_TTL
 from resource_limits import DISCOVERY, DiscoveryDeferred, clock_event, workspace
-from subtitle_ai import CHINESE, TARGETS
-from subtitle_edition import track_fingerprint, translation_fingerprint, rebase_translation
+from subtitle_ai import CHINESE, TARGET_NAMES
+from subtitle_edition import (track_fingerprint, translation_fingerprint, rebase_translation,
+                              source_language, source_track)
 from subtitle_catalog import discover, LANGUAGES
 from subtitle_variants import SubtitleVariants, UNCHANGED
 from service import reviewed_pilot_source
@@ -150,22 +151,22 @@ class TextHub:
                 self.deferred_until = self.last_discovery + DISCOVERY_BACKPRESSURE_SECONDS
             self.event('subtitle_discovery_deferred', language=language, reason=str(error))
     def ensure_translation(self, session):
-        """Schedule outside playback/HTTP work, once the English clock is proven."""
+        """Schedule outside playback/HTTP work, once the film clock is proven."""
         cache=getattr(self,'cache',None);ai=getattr(cache,'ai',None)
         language=session.get('language');reference=session.get('reference')
         identity=getattr(self,'resource_identity',None)
-        if (not ai or not ai.enabled or language not in TARGETS or not reference or
+        if (not ai or not ai.enabled or language not in TARGET_NAMES or not reference or
                 reference['tracks'].get(language) and not reference.get('provenance',{}).get(language,{}).get('partial')
                 or session.get('variantId') and not self.ai_track(reference,language) or session.get('ad')
-                or not reference['tracks'].get('en') or not identity or
+                or not source_track(reference) or source_language(reference)==language or not identity or
                 getattr(self,'resource_identity_programme',None)!=self.programme['key']
                 or not hasattr(cache,'with_ai_translation')):
             return None
         candidates=list(self.candidates or [])
-        if not any(c['page']==reference['page'] and c['tracks'].get('en')==reference['tracks']['en'] for c in candidates):
+        if not any(c['page']==reference['page'] and source_track(c)==source_track(reference) for c in candidates):
             candidates.append(reference)
         source,aliases=cache.translation_source(reference,candidates,language)
-        english=source['tracks']['en'];fingerprint=translation_fingerprint(english)
+        english=source_track(source);fingerprint=translation_fingerprint(english)
         key=(self.programme['key'],language,fingerprint)
         jobs=getattr(self,'translation_jobs',None)
         if jobs is None:self.translation_jobs=jobs={}
@@ -183,8 +184,8 @@ class TextHub:
             if (viewer.get('language')!=language or viewer.get('programmeKey')!=key[0]
                     or viewer.get('lastAccess',0)<=time.time()-120):return False
             current=viewer.get('reference') or viewer.get('lastMatchedReference')
-            if not current or translation_fingerprint(current['tracks'].get('en',[]))!=fingerprint:return False
-            return not any(row['tracks'].get('en')==current['tracks'].get('en')
+            if not current or translation_fingerprint(source_track(current) or [])!=fingerprint:return False
+            return not any(source_track(row)==source_track(current)
                 and row['tracks'].get(language) and not self.ai_track(row,language)
                 for row in [current,*(self.candidates or [])])
         def cancelled():
@@ -195,11 +196,11 @@ class TextHub:
         def priority():
             latest=next((viewer for viewer in self.sessions.copy().values()
                          if viewer.get('language')==language and not viewer.get('ad')
-                         and translation_fingerprint((viewer.get('reference') or {}).get('tracks',{}).get('en',[]))==fingerprint
+                         and viewer.get('reference') and translation_fingerprint(source_track(viewer['reference']) or [])==fingerprint
                          and viewer.get('intercept') is not None),None)
             if latest is not None:
                 at=latest.get('rate',1)*(latest.get('lastWindow') or {}).get('end',0)+latest['intercept']
-                current=latest['reference']['tracks']['en']
+                current=source_track(latest['reference'])
                 index=next((i for i in range(len(current)-1,-1,-1) if current[i]['start']<=at),0)
                 last_priority[0]=at if current==english else english[index]['start']
             return last_priority[0]
@@ -210,17 +211,17 @@ class TextHub:
                 if cancelled() or not generated:return
                 merged=[]
                 for candidate in self.candidates or []:
-                    if (translation_fingerprint(candidate['tracks'].get('en',[]))==fingerprint
+                    if (translation_fingerprint(source_track(candidate) or [])==fingerprint
                             and (not candidate['tracks'].get(language) or self.ai_track(candidate,language))):
                         if len(candidate['tracks'].get(language,[]))>len(generated['tracks'][language]):
                             merged.append(candidate);continue
                         facts={**generated['provenance'][language],
-                            'referenceFingerprint':track_fingerprint(candidate['tracks']['en'])}
+                            'referenceFingerprint':track_fingerprint(source_track(candidate))}
                         candidate={**candidate,'tracks':{**candidate['tracks'],language:rebase_translation(
-                            generated['tracks']['en'],generated['tracks'][language],candidate['tracks']['en'])},
+                            source_track(generated),generated['tracks'][language],source_track(candidate))},
                             'provenance':{**candidate.get('provenance',{}),language:facts}}
                     merged.append(candidate)
-                if not any(c['page']==reference['page'] and c['tracks'].get('en')==reference['tracks']['en'] for c in merged):
+                if not any(c['page']==reference['page'] and source_track(c)==source_track(reference) for c in merged):
                     merged.append(generated)
                 self.candidates=merged;self.variants=SubtitleVariants(merged)
                 self.event('subtitle_translation_progress' if generated['provenance'][language].get('partial')
@@ -241,6 +242,79 @@ class TextHub:
         threading.Thread(target=work,name='subtitle-translation',daemon=True).start()
         return dict(language=language,phase='queued')
 
+    def clock_cues(self, candidate, speech):
+        """Dialogue that can prove this edition's clock against the spoken language."""
+        cues=candidate['tracks'].get(speech)
+        if cues is not None and not self.ai_track(candidate,speech):return cues
+        if speech!='en' or source_language(candidate)=='en':return None
+        return getattr(self,'clock_drafts',{}).get(track_fingerprint(source_track(candidate)))
+
+    def ensure_clock_draft(self):
+        """Give English speech something to match when only foreign files exist.
+
+        The recovered English is never offered as a subtitle. It only proposes
+        matches, which must pass the same acoustic proof as a real file.
+        """
+        ai=getattr(getattr(self,'cache',None),'ai',None);identity=getattr(self,'resource_identity',None)
+        sources=[c for c in self.candidates or [] if source_language(c)!='en' and source_track(c)]
+        if (not sources or len(sources)!=len(self.candidates) or not ai or not ai.enabled or not identity or
+                not hasattr(ai,'clock_draft') or
+                getattr(self,'resource_identity_programme',None)!=self.programme['key']):return
+        job=getattr(self,'clock_draft_job',None)
+        prints=frozenset(track_fingerprint(source_track(c)) for c in sources)
+        if job and (job['running'] or job['key']==self.programme['key'] and job['sources']==prints and
+                    (job['complete'] or time.monotonic()-job['finished']<30)):return
+        if not TRANSLATION_SLOTS.acquire(blocking=False):return
+        if not job or job['key']!=self.programme['key']:self.clock_drafts={}
+        generation=self.discovery_generation;title=identity['title']
+        job=self.clock_draft_job=dict(key=self.programme['key'],sources=prints,running=True,complete=False,finished=0)
+        def viewers():
+            return [s for s in self.sessions.copy().values() if s.get('programmeKey')==job['key']
+                    and s.get('lastAccess',0)>time.time()-120]
+        def cancelled():
+            return (getattr(self,'stop_event',threading.Event()).is_set() or
+                    self.discovery_generation!=generation or self.programme['key']!=job['key'] or not viewers()
+                    or not any(source_language(c)!='en' for c in self.candidates or []))
+        def matched():
+            return next((s for s in viewers() if s.get('lastMatchedReference')),None)
+        def priority():
+            session=matched()
+            if session and session.get('intercept') is not None:
+                return session.get('rate',1)*(session.get('lastWindow') or {}).get('end',0)+session['intercept']
+            # Adverts delay the film, so its position trails the scheduled time.
+            return max(0,time.time()-self.programme.get('startUtc',time.time()))*.75
+        def work():
+            complete=True
+            def draft(candidate,limit):
+                cues=source_track(candidate);fingerprint=track_fingerprint(cues);fresh=[0]
+                def other_matched():
+                    known=matched()
+                    return known and track_fingerprint(source_track(known['lastMatchedReference']) or [])!=fingerprint
+                def publish(rows):
+                    self.clock_drafts[fingerprint]=rows;fresh[0]+=1
+                def enough():
+                    return cancelled() or other_matched() or limit and fresh[0]>limit and not matched()
+                if other_matched():return
+                self.event('subtitle_clock_draft_started',programmeKey=job['key'],language=source_language(candidate))
+                ai.clock_draft(title,cues,source_language(candidate),cancelled=enough,
+                               priority_time=priority,on_progress=publish)
+            try:
+                # Sample the likely current scene of each file first. A file of
+                # another cut must not delay a usable one by a whole film.
+                for limit in ((8,None) if len(sources)>1 else (None,)):
+                    for candidate in sources:
+                        if cancelled():break
+                        draft(candidate,limit)
+                complete=not cancelled()
+                self.event('subtitle_clock_draft_finished',programmeKey=job['key'],complete=complete)
+            except Exception as error:
+                complete=False
+                self.event('subtitle_clock_draft_retry',programmeKey=job['key'],errorType=type(error).__name__)
+            finally:
+                with self.lock:job.update(running=False,complete=complete,finished=time.monotonic())
+                TRANSLATION_SLOTS.release()
+        threading.Thread(target=work,name='subtitle-clock-draft',daemon=True).start()
+
     @classmethod
     def preserve_generated(cls, previous, candidates):
         """Provider refreshes must not erase a completed translation every minute."""
@@ -249,7 +323,7 @@ class TextHub:
             additions={};facts={}
             for old in previous or []:
                 if (old['page']!=candidate['page'] or
-                        old['tracks'].get('en')!=candidate['tracks'].get('en')):continue
+                        source_track(old)!=source_track(candidate)):continue
                 for language,cues in old['tracks'].items():
                     if cls.ai_track(old,language) and not candidate['tracks'].get(language):
                         additions[language]=cues;facts[language]=old['provenance'][language]
@@ -286,9 +360,10 @@ class TextHub:
         catalog = self.variant_catalog()
         tracks = []
         for language, cues in candidate['tracks'].items():
+            if language not in LANGUAGES:continue
             generated = self.ai_track(candidate, language)
             if generated and candidate.get('provenance',{}).get(language,{}).get('partial'):
-                required={c['index'] for c in candidate['tracks'].get('en',[])
+                required={c['index'] for c in source_track(candidate) or []
                           if c['end']>=rate*start+intercept and c['start']<=rate*end+intercept}
                 if not required.issubset({c['index'] for c in cues}):continue
             emitted = [dict(index=cue['index'], start=(cue['start']-intercept)/rate,
@@ -313,6 +388,20 @@ class TextHub:
         if not candidate:
             return None
         return next((tag for tag in (preferred, 'en') if tag in candidate['tracks']), None)
+
+    def visible_windows(self, session):
+        """Report a foreign film as still synchronizing until its translation is ready.
+
+        Clients render only the preferred language, the other Chinese script or
+        English. A proven window without any of them is not an absent subtitle.
+        """
+        reference=session.get('reference')
+        if not reference or source_language(reference)=='en':return session['windows']
+        language=session['language']
+        shown={language,'en',*(CHINESE if language in CHINESE else ())}
+        return [{**window,'state':'TRANSLATING'} if window['state']=='LOCKED' and not session.get('variantId')
+                and not shown.intersection(track['language'] for track in window['tracks']) else window
+                for window in session['windows']]
 
     def clock_window(self, session, candidate, start, end, rate, intercept):
         tracks = self.caption_tracks(candidate, start, end, rate, intercept)
@@ -428,6 +517,7 @@ class TextHub:
                 return
             projected=self.project_transport(session,clock,start=start,end=end,position=position,epoch=epoch,asset=asset,token=token)
             if not words:return
+            if speech=='en':self.ensure_clock_draft()
             prior=session.get('priorReference')
             known=session['reference'] or session.get('lastMatchedReference') or prior
             preferred=[c for c in self.candidates or [] if self.preferred_track(c,session['language']) not in (None,'en')]
@@ -441,8 +531,8 @@ class TextHub:
                 trial = self.variant_catalog().matching(pinned)
             selected=None
             for candidate in trial:
-                cues=candidate['tracks'].get(speech)
-                if cues is None or self.ai_track(candidate,speech):continue
+                cues=self.clock_cues(candidate,speech)
+                if cues is None:continue
                 candidate_rate=session['rate'] if session.get('candidateKey')==candidate['page'] else session.get('priorRate',1.) if candidate is prior else 1.
                 offset,anchors=align(words,cues,start,rate=candidate_rate,language=speech)
                 # Accumulate distinct, exact cue-onset matches across overlapping
@@ -457,7 +547,7 @@ class TextHub:
                 accumulated=list(pending.values())
                 known_rate=(session.get('candidateKey')==candidate['page'] and session.get('rateVerified',False) or candidate is prior and session.get('priorRateVerified',False))
                 rates=[candidate_rate] if known_rate else [1.,24/25,(24000/1001)/25,25/24,25/(24000/1001)]
-                identity=candidate.get('provenance',{}).get('en',{}).get('imdbId')
+                identity=candidate.get('provenance',{}).get(source_language(candidate),{}).get('imdbId')
                 bound=bool(isinstance(identity,str) and re.fullmatch(r'tt[0-9]{7,10}',identity) and
                            (self.programme.get('imdbId') is None or self.programme['imdbId']==identity))
                 hypotheses=[]
@@ -695,6 +785,9 @@ class TextHub:
             return
         speech = session.get('audioLanguage', 'en')
         preferred = session['language']
+        # Without a real file in the spoken language, the clock belongs to the
+        # exact foreign file whose recovered dialogue proved it.
+        acoustic = lambda candidate: candidate['tracks'].get(speech) if source_language(candidate)=='en' else source_track(candidate)
         selection = lambda candidate: self.preferred_track(candidate,preferred)
         def rank(candidate):
             tag = selection(candidate)
@@ -703,7 +796,8 @@ class TextHub:
                       if candidate is not previous
                       and (candidate['page'] == previous['page']
                            or rank(candidate)>rank(previous))
-                      and candidate['tracks'].get(speech) == previous['tracks'].get(speech)
+                      and source_language(candidate) == source_language(previous)
+                      and acoustic(candidate) == acoustic(previous)
                       and (self.ai_track(previous,selection(previous)) and rank(candidate)>rank(previous)
                            or all(self.ai_track(previous,language) or
                                   candidate['tracks'].get(language) == cues
@@ -742,7 +836,7 @@ class TextHub:
                 searching.add(self.searching_language)
             window=session.get('lastWindow') or {}
             covered={t['language'] for t in self.caption_tracks(reference,window['start'],window['end'],session['rate'],session['intercept'])} if reference and window and session.get('intercept') is not None else set()
-            available=sorted(tag for tag in reference['tracks'] if
+            available=sorted(tag for tag in reference['tracks'] if tag in LANGUAGES and
                 not reference.get('provenance',{}).get(tag,{}).get('partial') or tag in covered) if reference else []
             retry_after = max(0, math.ceil(getattr(self, 'deferred_until', 0) - time.monotonic()))
             status = dict(phase=phase, translation=translation, candidateCount=len(self.candidates or []),
@@ -759,7 +853,7 @@ class TextHub:
                                                     and reference and not session.get('ad')),
                         session=token, source=session['source'], clientClock=True, playbackReady=False,
                         playbackUrl=session['source'], programmeKey=self.programme['key'], programme=self.programme,
-                        mediaClockOrigin=0, subtitleStatus=status, windows=session['windows'] if current else [])
+                        mediaClockOrigin=0, subtitleStatus=status, windows=self.visible_windows(session) if current else [])
 
     def guide_failed(self,error):
         with self.lock:

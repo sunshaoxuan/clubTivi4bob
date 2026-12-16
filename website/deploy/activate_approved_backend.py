@@ -27,8 +27,8 @@ EPG_OBSERVATION_FILES = frozenset({
 SITE = {
     'backup_server_data.py', 'channel_catalog.py',
     *(name.removeprefix('website/') for name in EPG_OBSERVATION_FILES),
-    'epg_catalog.py', 'epg_store.py', 'prune.py', 'publish_channel_catalog.py',
-    'snapshot_retention.py', 'templates/privacy.html',
+    'epg_catalog.py', 'epg_channel_search.py', 'epg_store.py', 'prune.py', 'publish_channel_catalog.py',
+    'server_worker.py', 'snapshot_retention.py', 'templates/privacy.html',
 }
 SUBTITLES = {
     'client_clock.py', 'discovery_worker.py', 'multi_client_clock.py', 'programme_guide.py',
@@ -41,6 +41,7 @@ JOBS = (
     'bobtv-server-worker', 'bobtv-epg-discovery', 'bobtv-epg-identity-search',
     'bobtv-epg-provider-discovery', 'bobtv-epg-publisher', 'bobtv-epg-runtime-health',
     'bobtv-epg-schedules', 'bobtv-epg-source-discovery', 'bobtv-epg-validator',
+    'bobtv-pending-channel-ai', 'bobtv-task@classification', 'bobtv-task@discovery',
 )
 
 

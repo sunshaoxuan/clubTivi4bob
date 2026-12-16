@@ -190,13 +190,17 @@ def validate_settings(settings):
     # The endpoint (host, port and path) comes from the protected operator
     # configuration and is access-controlled by its API key. Only basic
     # transport safety is enforced: HTTPS, no URL credentials, query or fragment.
+    # Plain HTTP is accepted only for the literal 127.0.0.1 address, which never
+    # leaves this host; names such as localhost are not trusted to stay local.
     try:
         parsed = urlsplit(base)
         parsed.port
     except ValueError:
         raise EpgError('identity_search_endpoint_review_required') from None
-    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password
-            or parsed.query or parsed.fragment):
+    loopback_http = (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1'
+                     and not settings.get('localTls'))
+    if (not (parsed.scheme == 'https' or loopback_http) or not parsed.hostname
+            or parsed.username or parsed.password or parsed.query or parsed.fragment):
         raise EpgError('identity_search_endpoint_review_required')
     request_body(settings.get('model'))
 

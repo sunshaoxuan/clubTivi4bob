@@ -254,6 +254,8 @@ def test_existing_longer_floor_and_exponential_identity_backoff(conn):
 
 
 @pytest.mark.parametrize('base', ['http://ccnode.briconbric.com:49530/v1',
+    'http://localhost:49530/v1', 'http://127.0.0.1.example.com/v1',
+    'http://10.77.30.3:49530/v1', 'http://user:pass@127.0.0.1:49530/v1', 'http://127.0.0.1:49530/v1?key=secret',
     'https://ccnode.briconbric.com:49530/v1?key=secret', 'https://user:pass@ccnode.briconbric.com:49530/v1',
     'https://ccnode.briconbric.com:49530/v1#frag', 'https://ccnode.briconbric.com:notaport/v1', 'https:///v1'])
 def test_endpoint_requires_https_without_url_credentials(base):
@@ -265,6 +267,44 @@ def test_endpoint_requires_https_without_url_credentials(base):
     'https://ccnode.briconbric.com:49531/v1', 'https://ai.example.com/v1'])
 def test_endpoint_host_and_port_come_from_configuration(base):
     s.validate_settings({**settings(), 'baseUrl': base, 'localTls': False})
+
+
+def test_plain_http_is_limited_to_loopback_without_local_tls():
+    loopback = {**settings(), 'baseUrl': 'http://127.0.0.1:49530/v1'}
+    s.validate_settings({**loopback, 'localTls': False})
+    with pytest.raises(EpgError, match='identity_search_endpoint_review_required'):
+        s.validate_settings({**loopback, 'localTls': True})
+
+
+def test_loopback_http_transport_reaches_a_local_server():
+    import http.server
+    import threading
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            seen.append((self.path, self.headers['Authorization']))
+            body = event({'type': 'response.completed', 'response': response()})
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        configured = {'baseUrl': f'http://127.0.0.1:{server.server_port}/v1',
+                      'apiKey': 'fixture-not-a-key', 'model': 'gpt-6.2-sol'}
+        result = s.transport(configured, s.request_body('gpt-6.2-sol'))
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert s.decode(result, NOW)['toolCalls'] == 1
+    assert seen == [('/v1/responses', 'Bearer fixture-not-a-key')]
 
 
 def test_actual_stream_transport_closes_on_extra_tool(monkeypatch):

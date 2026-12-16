@@ -106,7 +106,20 @@ def test_transport_uses_existing_https_endpoint_and_raw_bytes_contract(budget):
     assert SETTINGS['apiKey'] not in json.dumps(result)
 
 
-@pytest.mark.parametrize('base', ['http://proxy.example.org/v1','https://user:fixture@proxy.example.org/v1',
+def test_loopback_http_endpoint_is_accepted_without_local_tls(budget):
+    _, factory = budget
+    seen = []
+    def fetch(url, *_args, **_kwargs):
+        seen.append(url)
+        return json.dumps(response()).encode()
+    body, _ = search.prepare_search_request(FACTS, 'gpt-6-luna', DOMAINS)
+    configured = {**SETTINGS, 'baseUrl': 'http://127.0.0.1:49530/v1', 'localTls': False}
+    assert search.protected_transport(configured, body, factory, NOW, fetch=fetch) == response()
+    assert seen == ['http://127.0.0.1:49530/v1/responses']
+
+
+# SETTINGS enables localTls, which must not be combined with loopback HTTP.
+@pytest.mark.parametrize('base', ['http://localhost:49530/v1','http://127.0.0.1:49530/v1','http://proxy.example.org/v1','https://user:fixture@proxy.example.org/v1',
     'https://proxy.example.org/v1?key=fixture','https://proxy.example.org/v1#fragment'])
 def test_invalid_endpoint_is_rejected_before_budget_reservation(budget,base):
     conn, factory = budget

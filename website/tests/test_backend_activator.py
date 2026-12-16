@@ -1,4 +1,5 @@
 import io
+import json
 from pathlib import Path
 import sys
 import tarfile
@@ -6,7 +7,7 @@ import tarfile
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / 'deploy'))
-from activate_approved_backend import EPG_OBSERVATION_FILES, activate, digest
+from activate_approved_backend import DIGEST, EPG_OBSERVATION_FILES, JOBS, SITE, activate, digest
 
 SITE_FILE = 'website/epg_store.py'
 SUBTITLE_FILE = 'tools/live_subtitles/discovery_worker.py'
@@ -152,3 +153,30 @@ def test_epg_group_rejects_invalid_release_before_touching_units(release, fault,
     with pytest.raises(ValueError, match=expected):
         run((archive, plan, roots), control)
     assert control.actions == []
+
+
+AI_ENDPOINT_FILES = ('website/epg_channel_search.py', 'website/epg_identity_search.py', 'website/server_worker.py')
+
+
+def test_ai_endpoint_files_are_deployable_with_a_recorded_live_baseline():
+    root = Path(__file__).parents[2]
+    baseline = json.loads(
+        (root / 'docs/resource-lifecycle-production-source-hashes-20261203.json').read_text(encoding='utf-8'))
+    for name in AI_ENDPOINT_FILES:
+        assert name.removeprefix('website/') in SITE
+        assert DIGEST.fullmatch(baseline[name])
+    assert {'bobtv-pending-channel-ai', 'bobtv-task@classification', 'bobtv-task@discovery'} <= set(JOBS)
+
+
+def test_ai_endpoint_files_activate_together(tmp_path):
+    site = tmp_path / 'site'
+    site.mkdir()
+    for dependency in (*AI_ENDPOINT_FILES, *EPG_OBSERVATION_FILES):
+        (site / Path(dependency).name).write_bytes(b'old = True\n')
+    contents = dict.fromkeys(sorted({*AI_ENDPOINT_FILES, *EPG_OBSERVATION_FILES}), b'new = True\n')
+    plan = {name: {'before': [digest(b'old = True\n')], 'after': digest(content)}
+            for name, content in contents.items()}
+    archive = bundle(tmp_path / 'bundle.tar.gz', contents)
+    run((archive, plan, {'website': site, 'tools/live_subtitles': tmp_path}), System())
+    for name in contents:
+        assert (site / Path(name).name).read_bytes() == b'new = True\n'

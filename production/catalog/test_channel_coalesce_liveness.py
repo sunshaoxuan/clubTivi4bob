@@ -178,6 +178,17 @@ class LivenessTests(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT count(*) FROM route_liveness').fetchone()[0], 2)
         self.assertGreaterEqual(total, 1)
 
+    def test_sessions_the_player_renews_are_never_withheld(self):
+        url = ('https://comedy-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/abc/'
+               'production-LiveChannel-6181/session/4.m3u8')
+        self.assertEqual(route_liveness.inspect(url), 'inconclusive')
+        self.assertFalse(route_liveness.renewed_by_client('https://abc.mediatailor.eu-west-1.amazonaws.com/v1/master/x/production-LiveChannel-6181/master.m3u8'))
+        with database(self.data) as conn:
+            conn.execute('UPDATE routes SET url=?', (url,))
+        for after in (0, 1800, 3600):
+            self.check('gone', after)
+        self.assertEqual(self.failed(3600), {})
+
     def test_one_https_opener_is_shared(self):
         self.assertIs(route_liveness._opener(), route_liveness._opener())
 

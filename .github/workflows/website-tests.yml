@@ -21,4 +21,22 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r website/requirements.txt pytest httpx
       - name: Test website and API
-        run: python -m pytest website/tests -q
+        env:
+          BOBTV_REVIEW_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        run: |
+          if [[ "$BOBTV_REVIEW_BRANCH" == recovery/epg-before-followup-20261216 ]]; then
+            python tools/diagnostics/verify_epg_recovery_versions.py --output "$RUNNER_TEMP/epg-recovery-dual-version"
+          else
+            python -m pytest -q website/tests
+          fi
+
+      - name: Preserve mandatory dual-version test evidence
+        if: always() && (github.event.pull_request.head.ref == 'recovery/epg-before-followup-20261216' || github.ref_name == 'recovery/epg-before-followup-20261216')
+        uses: actions/upload-artifact@v4
+        with:
+          name: epg-recovery-dual-website-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/epg-recovery-dual-version/dual-version-result.json
+            ${{ runner.temp }}/epg-recovery-dual-version/*-junit.xml
+          if-no-files-found: error
+          retention-days: 7

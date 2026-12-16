@@ -16,6 +16,11 @@ on:
       - '.github/workflows/resource-lifecycle-backend.yml'
   workflow_dispatch:
     inputs:
+      scope:
+        description: Exact runtime group to package
+        type: choice
+        options: [all, epg_followup]
+        default: all
       activate:
         description: Activate through the approved production deployment entry point
         type: boolean
@@ -45,6 +50,30 @@ jobs:
       - name: Test website, EPG, snapshot delivery and backup retention
         run: python -m pytest -q website/tests
 
+  followup-candidate:
+    if: github.event_name == 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Package exact EPG follow-up pair without production access
+        run: python3 website/deploy/package_epg_followup.py "$GITHUB_SHA_CANDIDATE" "$RUNNER_TEMP/epg-followup"
+        env:
+          GITHUB_SHA_CANDIDATE: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epg-followup-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/epg-followup
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove candidate staging
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/epg-followup"
+
   stage:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: test
@@ -61,10 +90,17 @@ jobs:
           persist-credentials: false
       - name: Package the tested source
         shell: bash
+        env:
+          BOBTV_BACKEND_SCOPE: ${{ inputs.scope || 'all' }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           stage="$RUNNER_TEMP/bobtv-backend"
+          if [[ "$BOBTV_BACKEND_SCOPE" == epg_followup ]]; then
+            python3 website/deploy/package_epg_followup.py "$GITHUB_SHA" "$stage"
+            exit 0
+          fi
+          [[ "$BOBTV_BACKEND_SCOPE" == all ]]
           mkdir "$stage"
           python3 - "$GITHUB_SHA" "$stage" > "$stage/runtime-files" <<'PYTHON'
           import hashlib
@@ -73,7 +109,7 @@ jobs:
           import subprocess
           import sys
           sys.path.insert(0, "website/deploy")
-          from activate_approved_backend import DIGEST, EPG_OBSERVATION_FILES, SITE, SUBTITLES
+          from activate_approved_backend import DIGEST, EPG_FOLLOWUP_FILES, EPG_OBSERVATION_FILES, SITE, SUBTITLES
           approved = {f"website/{name}" for name in SITE} | {f"tools/live_subtitles/{name}" for name in SUBTITLES}
           changed = subprocess.check_output([
               "git", "diff", "--name-only", "--diff-filter=AM",
@@ -81,6 +117,8 @@ jobs:
           ], text=True).splitlines()
           observed = json.loads(Path("docs/resource-lifecycle-production-source-hashes-20261203.json").read_text())
           selected = approved.intersection(changed)
+          if selected & EPG_FOLLOWUP_FILES:
+              selected.update(EPG_FOLLOWUP_FILES)
           if selected & EPG_OBSERVATION_FILES:
               for name in EPG_OBSERVATION_FILES:
                   before = observed[name]

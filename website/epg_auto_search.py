@@ -218,6 +218,14 @@ def plan(channel, category_path, identity_facts, attempts, phase_index=0, review
                      'language': '播出语言 broadcast language', 'feedVariant': '地区版本 延时 regional delayed feed'}
             suffix = ' '.join(terms[key] for key in review_hint['unresolvedFields'] if key in terms)
     query = ' '.join(dict.fromkeys(v for v in (full, context.strip(), suffix) if v))[:650]
+    if stage == 'identity' and review_hint:
+        clues = review_hint.get('provisionalSearchClues', {})
+        labels_for_search = [clues.get(key) for key in ('fullName', 'operator')] if isinstance(clues, dict) else []
+        # Reserve bounded space for missing-field constraints before route focus.
+        query = ' '.join(dict.fromkeys([full[:128], suffix, *[
+            value[:100] for value in labels_for_search if isinstance(value, str)
+            and 1 <= len(value) <= 256 and not any(ord(c) < 32 for c in value)],
+            context.strip()[:60]])).strip()[:650]
     route_focus = None
     if stage == 'identity':
         preferred = list(dict.fromkeys(r['url'] for r in channel.get('routes', [])))
@@ -228,7 +236,8 @@ def plan(channel, category_path, identity_facts, attempts, phase_index=0, review
             route_focus = hashlib.sha256(focus.encode()).hexdigest()
             host = urlsplit(focus).hostname
             if host and len(preferred) > 1:
-                query = (' '.join((full, (alias or '').strip(), host, 'official live feed identity')))[:650]
+                query = (' '.join((query, host[:60], 'official live feed identity')))[:650] if review_hint else (
+                    ' '.join((full, (alias or '').strip(), host, 'official live feed identity')))[:650]
     discovery_goal = ('Find the selected broadcaster official technical profile or station directory. '
         if stage == 'identity' else {
             'xmltv': 'Find ready-to-use XMLTV or XMLTV.gz programme data for this exact reviewed channel. ',
@@ -275,7 +284,7 @@ def plan(channel, category_path, identity_facts, attempts, phase_index=0, review
             'catalogRoutes': [r['url'] for r in channel.get('routes', [])],
             'primaryDomains': primary,
             'domains': domains, 'query': query, 'focusedRouteSha256': route_focus,
-            'independentQuery': ' '.join(v for v in (full, alias,
+            'independentQuery': query if stage == 'identity' and review_hint else ' '.join(v for v in (full, alias,
                 ('官方 直播 頻道' if any('\u3400' <= c <= '\u9fff' for c in full)
                  else 'official live channel') if stage == 'identity' else suffix) if v)[:300],
             'body': {'model': None, 'store': False, 'stream': True, 'instructions': instruction,

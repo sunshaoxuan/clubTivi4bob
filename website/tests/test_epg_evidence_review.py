@@ -69,7 +69,7 @@ def test_search_then_persisted_review_then_source_search_without_redoing_identit
         calls.append(body)
         if body.get('text'):
             return result()
-        return response(body, [URL])
+        return response(body, [URL if 'Identity is UNCONFIRMED.' in body['instructions'] else URL + '/epg.xml'])
     first = run(conn, [channel()], max_channels=1, transport=transport, checker=lambda *_: checked())
     assert first['identityEvidencePacketsStaged'] == 1 and not first['identitiesConfirmedThisRun']
     floor, attempts = rows(conn)['fixture-2']['next_retry'], rows(conn)['fixture-2']['attempts']
@@ -78,7 +78,9 @@ def test_search_then_persisted_review_then_source_search_without_redoing_identit
     assert second['processedChannels'][0]['stage'] == 'identity_review'
     assert len(calls) == 2 and 'tools' not in calls[-1]
     assert rows(conn)['fixture-2']['next_retry'] == NOW + 1 and rows(conn)['fixture-2']['attempts'] == attempts
-    third = run(conn, [channel()], max_channels=1, transport=transport, clock=lambda: NOW + 2)
+    third = run(conn, [channel()], max_channels=1, transport=transport, clock=lambda: NOW + 2,
+                checker=lambda url, _: {'url': url, 'httpStatus': 200, 'contentType': 'application/xml',
+                                        'result': 'reachable_content_and_rights_unverified'})
     assert third['processedChannels'][0]['stage'] == 'xmltv'
     assert third['sourceValidationHandoffs'] == 1
     assert conn.execute('SELECT count(*) FROM epg_research_source_candidates').fetchone()[0] == 1
@@ -648,3 +650,23 @@ def test_identity_review_does_not_poison_source_search_timing(
     assert final['unknownAttempts'] == int(unobserved_source)
     assert final['timingComplete'] is (not unobserved_source)
     assert ('wallClockElapsedSeconds' in final) is (not unobserved_source)
+
+
+@pytest.mark.parametrize('content_type,status,result_code', [
+    ('text/html', 200, 'reachable_content_and_rights_unverified'),
+    ('application/xml', 404, 'bounded_check_failed'),
+    ('application/json', 200, 'response_read_invalid_json'),
+])
+def test_live_nonprogramme_handoff_filter_is_preserved(conn, content_type, status, result_code):
+    target = channel()
+    queue.enqueue(conn, target, 'fixture-v1', PATH, NOW)
+    claim = queue.claim_one(conn, NOW)
+    facts = {**VALUES, 'categoryPath': PATH, 'evidenceUrls': [URL]}
+    queue.confirm_identity(conn, claim, facts, NOW, explicitly_reviewed=True)
+    request = search.plan(target, PATH, facts, 0)
+    evidence = {'technicalChecks': [{'url': URL, 'httpStatus': status,
+                                    'contentType': content_type, 'result': result_code}]}
+    assert review.handoff_sources(conn, claim, request, evidence, NOW) == []
+    assert conn.execute('SELECT count(*) FROM epg_research_source_candidates').fetchone()[0] == 0
+    assert 'url' not in evidence['nonProgrammeChecks'][0]
+    assert evidence['nonProgrammeChecks'][0]['published'] is False

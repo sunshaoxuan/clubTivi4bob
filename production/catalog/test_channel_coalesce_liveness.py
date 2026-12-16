@@ -156,6 +156,31 @@ class LivenessTests(unittest.TestCase):
         self.assertNotIn('one', route_liveness.withhold({'one': one}, day)[0])
         self.assertIn('one', route_liveness.withhold({'one': one}, day, keep={'one'})[0])
 
+    def test_interrupted_pass_keeps_finished_batches(self):
+        with route_liveness.database(self.data) as conn:
+            total = conn.execute('SELECT count(*) FROM routes').fetchone()[0]
+            row = conn.execute('SELECT * FROM routes').fetchone()
+            names = row.keys()
+            for number in range(2):
+                values = {**dict(row), 'digest': f'{number:064x}', 'url': f'https://example.com/{number}'}
+                conn.execute(f"INSERT INTO routes({','.join(names)}) VALUES({','.join('?' * len(names))})",
+                             [values[name] for name in names])
+        calls = []
+
+        def checker(_):
+            calls.append(1)
+            if len(calls) > 2:
+                raise KeyboardInterrupt
+            return 'ok'
+        with mock.patch.object(route_liveness, 'BATCH', 1), self.assertRaises(KeyboardInterrupt):
+            route_liveness.run(self.data, checker=checker, now=self.now, workers=1)
+        with route_liveness.database(self.data) as conn:
+            self.assertEqual(conn.execute('SELECT count(*) FROM route_liveness').fetchone()[0], 2)
+        self.assertGreaterEqual(total, 1)
+
+    def test_one_https_opener_is_shared(self):
+        self.assertIs(route_liveness._opener(), route_liveness._opener())
+
     def test_an_offline_resolver_records_nothing(self):
         with mock.patch.object(route_liveness, 'resolver_works', return_value=False):
             self.assertEqual(route_liveness.run(self.data)['state'], 'resolver_unavailable')

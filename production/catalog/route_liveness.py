@@ -11,10 +11,12 @@ import concurrent.futures
 import fcntl
 import functools
 import json
+import re
 import socket
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 from catalog_inventory import DATA, database
 
@@ -28,6 +30,16 @@ BATCH = 400
 LOCK_WAIT = 300
 RECENT_PLAYBACK = 3 * 86400
 CONTROL_HOSTS = ('www.iana.org', 'www.cloudflare.com')
+
+
+def renewed_by_client(url):
+    """The player opens a fresh session for these, so the stored one may be 404.
+
+    Keep in step with isReviewedRakutenUkMovieSource in hls_buffer_proxy.dart.
+    """
+    parts = urlsplit(url)
+    return (parts.hostname or '').endswith('-rakuten-tv-uk.fast.rakuten.tv') and re.search(
+        r'/production-(?:LiveChannel-\d+|hls-aes128-rtv-\d+-playout)/', parts.path) is not None
 
 
 def schema(conn):
@@ -47,6 +59,8 @@ def _opener():
 def inspect(url, opener=None):
     """Return ok, gone, no_host or inconclusive for the published address."""
     from process_channel_inventory import _public_target
+    if renewed_by_client(url):
+        return 'inconclusive'
     try:
         _public_target(url)
         request = urllib.request.Request(url, headers={
@@ -129,6 +143,10 @@ def unavailable(conn, now=None):
         WHERE l.outcome IN ('gone','no_host') AND l.failures>=? AND l.first_failure IS NOT NULL AND l.checked_at-l.first_failure>=?
           AND coalesce(r.playable_at,0)<? AND coalesce(r.success_at,0)<=l.first_failure''',
         (MIN_FAILURES, ROUTE_SPAN, now - RECENT_PLAYBACK))}
+    if failed:
+        for digest in [d for d in failed if renewed_by_client(
+                conn.execute('SELECT url FROM routes WHERE digest=?', (d,)).fetchone()[0])]:
+            del failed[digest]
     for table in ('route_network_health', 'relay_route_network_health'):
         if failed and conn.execute('SELECT 1 FROM sqlite_master WHERE name=?', (table,)).fetchone():
             for row in conn.execute(f'SELECT digest FROM {table} WHERE day>=? AND (successes>0 OR playback_successes>0)',

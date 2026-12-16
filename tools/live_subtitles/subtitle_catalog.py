@@ -15,6 +15,10 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 
 LANGUAGES = ('en', 'zh-CN', 'zh-TW', 'ja', 'fr', 'es', 'ko')
 ORIGIN = 'https://www.subtitlecat.com'
+# Languages that can only be a translation source, never a viewer choice.
+SOURCE_ONLY_LANGUAGES = ('de', 'it', 'pt', 'ru', 'nl', 'pl', 'sv', 'tr')
+SOURCE_LANGUAGES = (*LANGUAGES, *SOURCE_ONLY_LANGUAGES)
+MAX_FOREIGN_SOURCES = 4
 SUBTITLECAT = 'Subtitle Cat'
 PROVIDER_AUDIT = 'provider-search-audit.json'
 
@@ -239,6 +243,46 @@ def _discover_subtitlecat(title, year, root, *, max_candidates=3, requested_lang
     return results
 
 
+def foreign_candidates(root, imdb_id):
+    """Offer real non-English files when no provider has English for this film.
+
+    Every file already passed its provider's film check. Dialogue still has to
+    prove the timeline before any of it is shown.
+    """
+    found = {}
+    for path in sorted(Path(root).glob('subtitle-resource-*.json')):
+        try:
+            record = json.loads(path.read_text())
+            loaded = load_resource(root, record['url'], record['language'])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not loaded:
+            continue
+        record, cues = loaded
+        if record.get('imdbId') not in (None, imdb_id) or len(cues) < 40:
+            continue
+        language = chinese_script(cues, record['language'])
+        if language == 'en':
+            return []
+        if language not in SOURCE_LANGUAGES:
+            continue
+        facts = {key: record[key] for key in ('provider', 'url', 'sha256', 'cueCount', 'imdbId',
+                                              'identityLookup', 'archiveSha256', 'aiIdentityReviewed') if key in record}
+        facts.update(release=record['label'], declaredLanguage=record['language'])
+        found.setdefault((language, transcript_fingerprint(cues)), dict(
+            page=record['url'], label=record['label'], searchUrl=record.get('identityLookup', record['url']),
+            sourceLanguage=language, tracks={language: cues}, provenance={language: facts}))
+    # Prefer viewer languages, then the most complete file. One file per
+    # language first, so a wrong cut does not use up every attempt.
+    ranked = sorted(found.values(), key=lambda row: (
+        SOURCE_LANGUAGES.index(row['sourceLanguage']), -len(row['tracks'][row['sourceLanguage']])))
+    first, rest, seen = [], [], set()
+    for row in ranked:
+        (rest if row['sourceLanguage'] in seen else first).append(row)
+        seen.add(row['sourceLanguage'])
+    return (first + rest)[:MAX_FOREIGN_SOURCES]
+
+
 def _failure(error, **context):
     return {**context, 'errorType': type(error).__name__, 'httpStatus': getattr(error, 'code', None)}
 
@@ -325,6 +369,12 @@ def discover(title, year, root, *, max_candidates=3, requested_language='en', im
                 acceptedEditions=len(reviewed)))
         except (OSError, ValueError, TypeError, KeyError) as error:
             errors.append(dict(provider=STREMIO, **_failure(error)))
+    if not results:
+        results = foreign_candidates(root, imdb_id if imdb_verified else None)
+        if results:
+            reports.append(dict(provider=None, stage='foreign_source_fallback', outcome='found',
+                                acceptedEditions=len(results), languages=sorted(
+                                    {row['sourceLanguage'] for row in results})))
     write_workspace_text((root/PROVIDER_AUDIT), json.dumps(dict(requestedLanguage=requested_language,
         providerOutcomes=reports, acceptedVariantCounts=variant_counts(results)), ensure_ascii=False))
     print(json.dumps(dict(event='subtitle_search', language=requested_language,

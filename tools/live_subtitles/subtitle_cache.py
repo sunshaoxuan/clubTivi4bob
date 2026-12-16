@@ -21,10 +21,11 @@ from urllib.parse import urlsplit
 from discovery_worker import check_worker_status
 from resource_limits import DiscoveryDeferred, ensure_discovery_headroom, write_workspace
 from subtitle_edition import (chinese_script, merge_editions, timing_evidence, track_fingerprint,
-                              translation_fingerprint, rebase_translation)
+                              translation_fingerprint, rebase_translation,
+                              source_facts, source_language, source_track)
 from subtitle_identity import resolve as resolve_identity, release_year
-from subtitle_ai import SubtitleAI, TARGETS, PIPELINE, PROVIDER as AI_PROVIDER
-from subtitle_catalog import (LANGUAGES, PROVIDER_AUDIT, discover as catalog_discover, matches_movie_title, parse_srt,
+from subtitle_ai import SubtitleAI, TARGET_NAMES, PIPELINE, PROVIDER as AI_PROVIDER
+from subtitle_catalog import (LANGUAGES, SOURCE_LANGUAGES, PROVIDER_AUDIT, discover as catalog_discover, matches_movie_title, parse_srt,
                               resource_path, title_norm, variant_counts)
 from subtitle_edition import transcript_fingerprint
 
@@ -198,47 +199,50 @@ class SubtitleCache:
         return resolve_identity(programme,self.root)
 
     def translation_source(self, reference, candidates, language):
-        fingerprint=translation_fingerprint(reference['tracks']['en'])
-        unique={track_fingerprint(row['tracks']['en']):row for row in [reference,*(candidates or [])]
-            if row['tracks'].get('en') and not row.get('provenance',{}).get('en',{}).get('generated')
-            and self.ai.permits_translation(row.get('provenance',{}).get('en',{}))
-            and translation_fingerprint(row['tracks']['en'])==fingerprint}
+        fingerprint=translation_fingerprint(source_track(reference))
+        unique={track_fingerprint(source_track(row)):row for row in [reference,*(candidates or [])]
+            if source_track(row) and not source_facts(row).get('generated')
+            and source_language(row)==source_language(reference)
+            and self.ai.permits_translation(source_facts(row))
+            and translation_fingerprint(source_track(row))==fingerprint}
         # A started or complete cache wins over an untouched provider alias.
-        source=max(unique.values(),key=lambda row:(self.ai.cache_score(row['tracks']['en'],language),
-                   track_fingerprint(row['tracks']['en']))) if unique else reference
-        return source,[row['tracks']['en'] for row in unique.values()]
+        source=max(unique.values(),key=lambda row:(self.ai.cache_score(source_track(row),language),
+                   track_fingerprint(source_track(row)))) if unique else reference
+        return source,[source_track(row) for row in unique.values()]
 
     def with_ai_translation(self, programme, candidates, language, *, reference_page=None,
                             cancelled=lambda:False, priority_time=None, on_progress=None):
-        if (language not in TARGETS or not candidates or not self.ai.enabled or
+        if (language not in TARGET_NAMES or not candidates or not self.ai.enabled or
                 not programme.get('searchable') or not programme.get('imdbId') or
                 not programme.get('identityEvidence')):
             return candidates
         reference=next((row for row in candidates
-            if (row.get('provenance',{}).get('en',{}).get('imdbId')==programme['imdbId']
+            if (source_facts(row).get('imdbId')==programme['imdbId']
                 or reference_page is not None and row['page']==reference_page
-                and row.get('provenance',{}).get('en',{}).get('imdbId') is None
-                and row.get('provenance',{}).get('en',{}).get('provider')=='Subtitle Cat')
-            and row['tracks'].get('en') and not row.get('provenance',{}).get('en',{}).get('generated')
+                and source_facts(row).get('imdbId') is None
+                and source_facts(row).get('provider')=='Subtitle Cat')
+            and source_track(row) and not source_facts(row).get('generated')
             and (reference_page is None or row['page']==reference_page)),None)
         if (reference is None or reference['tracks'].get(language) and not reference.get('provenance',{}).get(language,{}).get('partial') or
-                not self.ai.permits_translation(reference.get('provenance',{}).get('en',{}))):
+                not self.ai.permits_translation(source_facts(reference))):
             return candidates
         source,aliases=self.translation_source(reference,candidates,language)
-        english=source['tracks']['en']
+        english=source_track(source)
         def candidate(cues):
             translated={**reference,'tracks':{**reference['tracks'],language:
-                rebase_translation(english,cues,reference['tracks']['en'])},
+                rebase_translation(english,cues,source_track(reference))},
                 'provenance':{**reference.get('provenance',{}),language:{
                     'provider':AI_PROVIDER,'release':f'AI {language} · proofread','generated':True,
-                    'referenceFingerprint':track_fingerprint(reference['tracks']['en']),
+                    'referenceFingerprint':track_fingerprint(source_track(reference)),
+                    'translatedFrom':source_language(reference),
                     'translationFingerprint':translation_fingerprint(english),'pipeline':PIPELINE,
                     'partial':len(cues)!=len(english)}}}
             return [translated if item is reference else item for item in candidates]
         def progress(cues):
             if on_progress:on_progress(candidate(cues))
         cues=self.ai.translate(programme['title'],english,language,cancelled=cancelled,
-                              priority_time=priority_time,on_progress=progress,equivalent_english=aliases)
+                              priority_time=priority_time,on_progress=progress,equivalent_english=aliases,
+                              source_language=source_language(reference))
         return candidate(cues) if cues else candidates
 
     # Compatibility for external diagnostic callers; new production scheduling
@@ -359,7 +363,7 @@ class SubtitleCache:
         for edition in manifest.get('editions', []):
             tracks, provenance = {}, {}
             for language, record in edition['tracks'].items():
-                if language not in LANGUAGES or not re.fullmatch(r'[0-9a-f]{64}', record['sha256']): continue
+                if language not in SOURCE_LANGUAGES or not re.fullmatch(r'[0-9a-f]{64}', record['sha256']): continue
                 try:
                     path = self.root/'blobs'/(record['sha256']+'.srt')
                     if not 0 < record['bytes'] <= 2 * 1024 * 1024 or path.stat().st_size != record['bytes']:
@@ -374,10 +378,11 @@ class SubtitleCache:
                         tracks[language] = parse_srt(raw)
                     provenance[language] = record['provenance']
                 except (OSError, ValueError, UnicodeError): continue
-            if 'en' not in tracks: continue
+            base = source_language(edition['metadata'])
+            if base not in tracks: continue
             tracks = {lang: cues for lang, cues in tracks.items()
-                      if isinstance(cues, CachedCues) and isinstance(tracks['en'], CachedCues)
-                      or timing_evidence(tracks['en'], cues, provenance.get('en'), provenance.get(lang))}
+                      if isinstance(cues, CachedCues) and isinstance(tracks[base], CachedCues)
+                      or timing_evidence(tracks[base], cues, provenance.get(base), provenance.get(lang))}
             candidates.append({**edition['metadata'], 'tracks': tracks,
                                'provenance': {lang:provenance[lang] for lang in tracks}, 'cacheHit': True})
         return candidates, manifest.get('searches', {})
@@ -399,7 +404,7 @@ class SubtitleCache:
     def resource_bytes(self, record, root):
         try:
             url=urlsplit(record['url']);language=record['language'];sha=record['sha256']
-            if (language not in (*LANGUAGES, 'zh') or url.scheme!='https' or url.username
+            if (language not in (*SOURCE_LANGUAGES, 'zh') or url.scheme!='https' or url.username
                     or url.port not in (None,443) or url.hostname not in ('www.subtitlecat.com','dl.subdl.com','subs5.strem.io')
                     or not re.fullmatch(r'[0-9a-f]{64}',sha)):
                 return None
@@ -428,7 +433,7 @@ class SubtitleCache:
             if raw is None:continue
             record = {key: source[key] for key in (
                 'provider', 'url', 'language', 'label', 'sha256', 'bytes', 'cueCount',
-                'archiveSha256', 'imdbId', 'identityLookup') if key in source}
+                'archiveSha256', 'imdbId', 'identityLookup', 'aiIdentityReviewed') if key in source}
             record['actualLanguage'] = chinese_script(parse_srt(raw), source['language'])
             self.persist_blob(record['sha256'], raw)
             records[(record['url'],record['language'])]=record
@@ -476,13 +481,14 @@ class SubtitleCache:
         editions = []
         admitted = []
         for candidate in candidates:
-            if 'en' not in candidate['tracks']: continue
+            base = source_language(candidate)
+            if base not in candidate['tracks']: continue
             records = {}
             verified_tracks = {}
             for language, cues in candidate['tracks'].items():
                 facts = candidate.get('provenance', {}).get(language, {})
-                evidence=timing_evidence(candidate['tracks']['en'],cues,candidate.get('provenance',{}).get('en'),facts)
-                if language not in LANGUAGES or not evidence: continue
+                evidence=timing_evidence(candidate['tracks'][base],cues,candidate.get('provenance',{}).get(base),facts)
+                if language not in SOURCE_LANGUAGES or not evidence: continue
                 facts={**facts,'timingEvidence':evidence}
                 raw = srt_bytes(cues)
                 original = facts.get('sha256', '')
@@ -499,13 +505,13 @@ class SubtitleCache:
                                          trackFingerprint=track_fingerprint(cues),
                                          transcriptFingerprint=transcript_fingerprint(cues))
                 verified_tracks[language] = cues
-            metadata = {k:candidate[k] for k in ('page','label','searchUrl','rejectedClockGridLanguages') if k in candidate}
+            metadata = {k:candidate[k] for k in ('page','label','searchUrl','rejectedClockGridLanguages','sourceLanguage') if k in candidate}
             signature = {language: track_fingerprint(cues) for language, cues in verified_tracks.items()}
             edition = hashlib.sha256(json.dumps([candidate['page'], signature], sort_keys=True).encode()).hexdigest()
             editions.append(dict(id=edition, metadata=metadata, tracks=records))
             admitted.append({'tracks': verified_tracks})
         resources=self.preserve_resources(folder,download_root)
-        paired={record['sha256'] for e in editions for record in e['tracks'].values()}
+        paired={record['sha256'] for e in editions if 'en' in e['tracks'] for record in e['tracks'].values()}
         for resource in resources:resource['pairedWithEnglish']=resource['sha256'] in paired
         available = variant_counts(admitted)
         outcomes = self.provider_outcomes(download_root)
@@ -624,7 +630,7 @@ class SubtitleCache:
             programme={**programme,'subtitleYear':lookup_year}
             def same_film(candidate):
                 label = candidate.get('label', '')
-                facts = candidate.get('provenance', {}).get('en', {})
+                facts = source_facts(candidate)
                 source_imdb = facts.get('imdbId')
                 if source_imdb is not None and programme.get('imdbId') not in (None, source_imdb):
                     return False
@@ -693,7 +699,7 @@ class SubtitleCache:
                     # Retain previously valid languages/editions if a later provider
                     # search temporarily omits them. Different English grids stay separate.
                     values = sorted(merge_editions([*cached, *found]),
-                        key=lambda c: 0 if c.get('provenance',{}).get('en',{}).get('provider')=='OpenSubtitles via Stremio' else 1)
+                        key=lambda c: 0 if source_facts(c).get('provider')=='OpenSubtitles via Stremio' else 1)
                     self.store(folder, programme, values, download_root, searched=True,
                                requested_language=requested_language)
                     return self.load(folder, lazy=True)[0] if lazy else values

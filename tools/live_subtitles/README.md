@@ -257,8 +257,25 @@ while existing edition IDs remain valid for current pins.
 The built-in source scope is the three configured providers: Subtitle Cat, SubDL,
 and OpenSubtitles via Stremio. `BOBTV_SUBTITLE_AI_TRANSLATION_ALLOWED_PROVIDERS`,
 when explicitly set, restricts that scope; an explicit empty value disables it.
-The rolling 24-hour attempt budget defaults to 1024 and is adjustable using
-`BOBTV_SUBTITLE_AI_DAILY_ATTEMPTS` (64–10000). At most two translation jobs run
-across all channels. Translation calls are serialized separately from existing
-alignment/metadata AI work, so a long translation cannot occupy its request slot.
+There is no daily cap on AI calls; `BOBTV_SUBTITLE_AI_DAILY_ATTEMPTS` is no longer
+read. At most two translation jobs run across all channels, sharing four request
+slots, which bounds memory and gateway load on the shared host. These slots are
+separate from alignment/metadata AI work. A gateway failure pauses calls for one
+minute; rejected credentials pause them for one hour.
+
+English is always the preferred source. Only when no provider has English for the
+film, up to four real files in other languages (the viewer languages, then German,
+Italian, Portuguese, Russian, Dutch, Polish, Swedish and Turkish) are kept as
+sources. The chosen file is translated directly into the viewer's language with
+the same draft, proofreading, cue timing and AI marking. Real English found later
+replaces these editions.
+
+A foreign file still needs proof of its clock. Audio in the file's own language is
+compared directly. For English audio, the server first recovers the likely English
+dialogue from the file (`clock1-*.json`). That draft is only compared with speech
+under the existing acoustic rules; it is never sent to a client or listed as a
+subtitle. Other speech/file language pairs remain unsynchronized and hidden.
+Until a viewer language is ready, proven windows report `TRANSLATING`, which
+clients show as synchronizing. A Stremio label that does not match the title is
+accepted only within the verified IMDb record and after the AI label review.
 No video or raw audio is sent by this translation pipeline.

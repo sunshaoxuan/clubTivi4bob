@@ -1,4 +1,5 @@
 """Persistent channel identities and conservative background route matching."""
+import functools
 import hashlib
 import json
 import re
@@ -56,6 +57,7 @@ def migrate(conn):
     conn.execute("INSERT INTO catalog_migrations VALUES ('channel_matching_v1')")
 
 
+@functools.lru_cache(maxsize=32768)
 def clean_name(value):
     value = unicodedata.normalize("NFKC", value or "").strip()
     value = re.sub(r"\s*\[(?:Geo-blocked|Not 24/7)\]", "", value, flags=re.I)
@@ -64,6 +66,7 @@ def clean_name(value):
     return re.sub(r"(?:[\s_-]+|(?<=[\u3400-\u9fff]))(?:HD|FHD|SD|1080P|720P|高清|超清|标清)$", "", value, flags=re.I).strip()
 
 
+@functools.lru_cache(maxsize=32768)
 def name_key(value):
     value = clean_name(value).casefold()
     central = re.match(r"^(?:cctv|央视|中央电视台)[\s_-]*0*(\d{1,2})(\+)?(?=$|[\s_.-]|[\u3400-\u9fff])", value)
@@ -86,6 +89,32 @@ def _term(text, term):
     return term.casefold() in text
 
 
+@functools.lru_cache(maxsize=65536)
+def _market(url):
+    return resolve_market({'routes': [{'url': url}]}, MATCHING_MARKETS).get('market')
+
+
+PROVINCE_TERMS = [
+    (len(term), province, term.casefold(),
+     re.compile(r"(?<![a-z])" + term + r"(?![a-z])", re.I) if re.fullmatch(r"[a-z]+", term) else None)
+    for province, terms in RULES["provinces"].items() for term in terms]
+
+
+@functools.lru_cache(maxsize=32768)
+def _province(identity):
+    """Longest place name in the text, with the same rules as _term.
+
+    Matching runs inside the catalogue's write transaction, so its duration is
+    how long viewers' reports wait. The substring test skips nearly all regexes;
+    non-ASCII text keeps them, because re.I also folds letters such as dotless i.
+    """
+    ascii_only = identity.isascii()
+    hits = [(length, province) for length, province, term, pattern in PROVINCE_TERMS
+            if (term in identity if pattern is None else
+                (not ascii_only or term in identity) and pattern.search(identity) is not None)]
+    return max(hits)[1] if hits else None
+
+
 def profile(name, epg=None, group="", country=None, region=None, trusted=False, url="", countries=COUNTRIES):
     display = clean_name(name)
     epg = unicodedata.normalize("NFKC", epg or "").strip().casefold()
@@ -97,11 +126,7 @@ def profile(name, epg=None, group="", country=None, region=None, trusted=False, 
     epg_key = name_key(qualified[1] if qualified else epg)
     key = name_key(display)
     identity = display.casefold() + " " + key
-    province = None
-    hits = [(len(term), p) for p, terms in RULES["provinces"].items()
-            for term in terms if _term(identity, term)]
-    if hits:
-        province = max(hits)[1]
+    province = _province(identity)
     inferred = "CN" if province or re.match(r"^(?:cctv|cgtn)", key) else "HK" if key == "翡翠台" else None
     declared = (country or "").upper() or None
     if trusted and not declared:
@@ -111,11 +136,11 @@ def profile(name, epg=None, group="", country=None, region=None, trusted=False, 
             declared = next((code for code, label in countries.items() if label == parts[1]), None)
     country = epg_country or inferred or declared
     conflict = bool(len({x for x in (epg_country, inferred, declared) if x}) > 1)
-    market = resolve_market({'routes': [{'url': url}]}, MATCHING_MARKETS) if url else {}
-    if market.get('market'):
+    market = _market(url) if url else None
+    if market:
         # The exact reviewed service binds its broadcast edition. Legacy source
         # country/group and operator registration cannot override that edition.
-        country, conflict = market['market'], False
+        country, conflict = market, False
     variant_text = (display + " " + epg).casefold()
     variants = sorted(set(re.findall(r"(?<![a-z0-9])(?:[48]k|uhd)(?![a-z0-9])|\+\d+|\b(?:english|french|spanish|arabic|mandarin|cantonese)\b|英语|法语|西语|粤语|国语", variant_text)))
     if qualified and qualified[3] and qualified[3] not in ('4k', '8k', 'uhd'):
@@ -125,7 +150,7 @@ def profile(name, epg=None, group="", country=None, region=None, trusted=False, 
     result = {"name": key, "epg": epg_key, "country": country, "region": region or province,
               "variant": variants, "conflict": conflict, "qualified": bool(epg_country),
               "kind": kind, "scope": scope}
-    if market.get('market'):
+    if market:
         result.update(broadcastMarketVerified=True, marketPolicyVersion=POLICY_VERSION)
     return result
 
@@ -172,9 +197,9 @@ def _market_group_allowed(p, group, countries=COUNTRIES):
 def _signature(row, evidence=()):
     fields = ("name", "group_name", "epg_id", "manual_category", "manual_name", "merge_id", "transferred")
     values = [*[row[f] for f in fields], effective_scope(row, evidence), sorted(set(evidence))]
-    market = resolve_market({'routes': [{'url': row['url']}]}, MATCHING_MARKETS)
-    if market.get('market'):
-        values.append([POLICY_VERSION, market['market']])
+    market = _market(row['url'])
+    if market:
+        values.append([POLICY_VERSION, market])
     return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
 
 

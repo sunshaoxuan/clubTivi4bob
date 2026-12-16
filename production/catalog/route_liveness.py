@@ -24,6 +24,8 @@ ROUTE_SPAN = 3600
 CHANNEL_SPAN = 24 * 3600
 # Each batch is saved on its own, so an interrupted pass keeps its results.
 BATCH = 400
+# Publication can hold the write lock for a while; its results are worth waiting for.
+LOCK_WAIT = 300
 RECENT_PLAYBACK = 3 * 86400
 CONTROL_HOSTS = ('www.iana.org', 'www.cloudflare.com')
 
@@ -91,7 +93,7 @@ def run(data_dir=DATA, limit=1200, workers=16, checker=inspect, now=None, rechec
         if checker is inspect and not resolver_works():
             return {'state': 'resolver_unavailable'}
         now = int(time.time()) if fixed_now is None else fixed_now
-        with database(data_dir) as conn:
+        with database(data_dir, timeout=LOCK_WAIT) as conn:
             schema(conn)
             # Suspected routes first, so a verdict or a recovery is prompt.
             rows = conn.execute('''SELECT r.digest,r.url FROM routes r LEFT JOIN route_liveness l USING(digest)
@@ -111,7 +113,7 @@ def run(data_dir=DATA, limit=1200, workers=16, checker=inspect, now=None, rechec
                 if len(outcomes) >= 50 and not recheck and 'ok' not in outcomes:
                     return {'state': 'no_successful_check', 'checked': counts.total(), **counts}
                 now = int(time.time()) if fixed_now is None else fixed_now
-                with database(data_dir) as conn:
+                with database(data_dir, timeout=LOCK_WAIT) as conn:
                     record(conn, [(row['digest'], outcome) for row, outcome in zip(batch, outcomes)], now)
                 counts.update(outcomes)
         return {'state': 'checked', 'checked': counts.total(), **dict(sorted(counts.items()))}

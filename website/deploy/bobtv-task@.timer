@@ -2,8 +2,8 @@
 Description=Schedule BobTV %i worker
 
 [Timer]
-OnBootSec=30
-OnUnitInactiveSec=30
+OnActiveSec=1min
+OnUnitInactiveSec=1min
 Persistent=true
 
 [Install]

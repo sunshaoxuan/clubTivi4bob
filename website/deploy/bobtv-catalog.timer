@@ -2,8 +2,8 @@
 Description=Refresh shared BobTV channels every five minutes
 
 [Timer]
-OnBootSec=30s
-OnUnitInactiveSec=5min
+OnActiveSec=20min
+OnUnitInactiveSec=30min
 Persistent=true
 
 [Install]

@@ -196,9 +196,9 @@ raise SystemExit(1)
             membership.write_text('0::/bobtv.service\n')
             (group / 'memory.max').write_text(str(512 << 20))
             current = group / 'memory.current'
-            current.write_text(str(352 << 20))
+            current.write_text(str(288 << 20))
             ensure_discovery_headroom(root, membership)
-            current.write_text(str((352 << 20) + 1))
+            current.write_text(str((288 << 20) + 1))
             with self.assertRaisesRegex(DiscoveryDeferred, 'subtitle_service_memory_pressure'):
                 ensure_discovery_headroom(root, membership)
 

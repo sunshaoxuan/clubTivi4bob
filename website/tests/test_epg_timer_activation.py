@@ -40,3 +40,14 @@ def test_same_named_worker_and_boot_enablement_are_retained(name, activation, in
     assert (DEPLOY / ('bobtv-epg-' + name + '.service')).is_file()
     assert 'Unit' not in unit['Timer']
     assert unit['Timer']['Persistent'] == 'true'
+
+
+@pytest.mark.parametrize('name', ['bobtv-catalog', 'bobtv-catalog-taxonomy',
+                                  'bobtv-diagnostic-maintenance', 'bobtv-task@'])
+def test_other_enabled_interval_timers_prime_a_run_when_started_late(name):
+    parser = ConfigParser(interpolation=None)
+    parser.optionxform = str
+    parser.read(DEPLOY / (name + '.timer'))
+    timer = parser['Timer']
+    assert 'OnActiveSec' in timer and 'OnUnitInactiveSec' in timer
+    assert 'OnBootSec' not in timer and 'OnStartupSec' not in timer

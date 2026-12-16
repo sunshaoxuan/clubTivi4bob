@@ -2,8 +2,8 @@
 Description=Recover BobTV sync inbox and expire diagnostic data
 
 [Timer]
-OnBootSec=30s
-OnUnitInactiveSec=20s
+OnActiveSec=1min
+OnUnitInactiveSec=1min
 RandomizedDelaySec=3s
 Persistent=true
 Unit=bobtv-diagnostic-maintenance.service

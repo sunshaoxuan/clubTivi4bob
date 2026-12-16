@@ -1,5 +1,7 @@
 import io,logging,socket,ssl,sys,types,urllib.error,urllib.request
 import pytest
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parents[1]))
 import epg_identity_search as s
 SECRET='synthetic-secret-token@example.invalid/private?token=do-not-log'
 @pytest.mark.parametrize('phase,exc,category',[

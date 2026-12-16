@@ -284,14 +284,19 @@ def transport(settings, body, *, observe_http=None, clock=time.time):
         raise
     except (OSError, TimeoutError, ValueError) as exc:
         retry_at = int(time.time()) + 3600
+        diagnostic = None
         # Diagnostic emission cannot change deferral or the reserved request budget.
         try:
+            diagnostic = {'phase': diagnostic_phase,
+                          'category': _transport_error_category(exc, diagnostic_phase)}
             logging.getLogger(__name__).warning(
                 'epg_identity_transport_failure phase=%s category=%s',
-                diagnostic_phase, _transport_error_category(exc, diagnostic_phase))
+                diagnostic['phase'], diagnostic['category'])
         except Exception:
             pass
-        raise SearchDeferred('identity_search_transport_unavailable', retry_at) from None
+        deferred = SearchDeferred('identity_search_transport_unavailable', retry_at)
+        deferred.transport_diagnostic = diagnostic
+        raise deferred from None
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, prior)

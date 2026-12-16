@@ -394,7 +394,19 @@ def checked_candidates(conn, evidence, request, now, checker):
     return checks
 
 
-def finish(conn, claim, request, evidence, now, *, error=None, retry_at=None, manual=False):
+def _safe_transport_diagnostic(value):
+    # Store fixed metadata only; never serialize exception text or arbitrary keys.
+    if (type(value) is dict and set(value) == {'phase', 'category'}
+            and type(value['phase']) is str and type(value['category']) is str
+            and value['phase'] in {'request_open', 'response_read', 'response_finish'}
+            and value['category'] in {'dns', 'tls', 'open_timeout', 'read_timeout',
+                                      'timeout', 'tcp_or_io', 'format', 'unclassified'}):
+        return {'phase': value['phase'], 'category': value['category']}
+    return None
+
+
+def finish(conn, claim, request, evidence, now, *, error=None, retry_at=None, manual=False,
+           transport_diagnostic=None):
     conn.execute('BEGIN IMMEDIATE')
     try:
         row = queue._current(conn, claim, now)
@@ -429,10 +441,12 @@ def finish(conn, claim, request, evidence, now, *, error=None, retry_at=None, ma
         audited_evidence = None if evidence is None else {**evidence, 'technicalChecks': [
             {k: v for k, v in check.items() if k not in {'visibleText', 'bodyReferenceSha256'}}
             for check in evidence.get('technicalChecks', [])]}
+        diagnostic = _safe_transport_diagnostic(transport_diagnostic)
         queue._audit(conn, row, now, 'channel_auto_search_finished', {
             'stage': request['stage'], 'catalogueIdentity': json.loads(row['payload']),
             'requestedQuery': request['query'], 'searchEvidence': audited_evidence,
             'safeError': error, 'requiresManualAction': manual, 'nextRetryAt': retry,
+            **({'transportDiagnostic': diagnostic} if diagnostic is not None else {}),
             'identityReviewed': bool(row['identity_evidence']),
             'identityAutomaticallyApproved': newly_reviewed, 'programmeSearchPerformed': request['stage'] != 'identity',
             'newMappings': 0, 'newGrants': 0, 'newProgrammeRows': 0, 'published': False})
@@ -668,6 +682,7 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
 
         evidence, error, retry, manual = None, None, None, False
         global_wait, upstream_status = False, None
+        transport_diagnostic = None
         try:
             if urls:
                 from epg_official_directory import add_candidates
@@ -707,6 +722,9 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
         except search.SearchDeferred as exc:
             error, retry, manual = exc.code, exc.retry_at, exc.requires_manual_action
             upstream_status = getattr(exc, 'upstream_status', None)
+            if error == 'identity_search_transport_unavailable':
+                transport_diagnostic = _safe_transport_diagnostic(
+                    getattr(exc, 'transport_diagnostic', None))
             retry = now + 7 * 86400 if manual else retry
             global_wait = (manual or 'rate_limit' in error or 'protocol' in error
                            or error == 'identity_search_upstream_unavailable')
@@ -744,7 +762,8 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
                     handoffs = review.handoff_sources(conn, claim, request, evidence, int(clock()))
                     result['sourceValidationHandoffs'] += len(handoffs)
                     evidence['sourceValidationHandoffs'] = handoffs
-            next_retry = finish(conn, claim, request, evidence, int(clock()), error=error, retry_at=retry, manual=manual)
+            next_retry = finish(conn, claim, request, evidence, int(clock()), error=error, retry_at=retry, manual=manual,
+                                transport_diagnostic=transport_diagnostic)
             identity_reviewed = bool(conn.execute('SELECT identity_evidence FROM epg_channel_research_jobs WHERE channel_id=?', (cid,)).fetchone()[0])
             item = {'channelId': cid, 'name': channel['name'], 'stage': request['stage'],
                     'identityReviewed': identity_reviewed, 'safeError': error,
@@ -766,6 +785,8 @@ def run(conn, manifest, channels, paths, settings_factory, shared_database, *, m
         item['claimRecorded'] = True
         query_observation['identityHash'] = claim['identity_hash']
         item['queryObservation'] = query_observation
+        if transport_diagnostic is not None:
+            item['transportDiagnostic'] = transport_diagnostic
         result['processedChannels'].append(item)
         # Keep playback priority through identity and validation backoff.
         # The selector excludes protected mappings and expires stale hints.

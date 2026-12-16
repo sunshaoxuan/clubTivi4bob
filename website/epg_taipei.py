@@ -55,6 +55,13 @@ def credit_for_title(title):
         'shareAlikeRequired': False}
 
 
+def file_matches_title(title, disposition):
+    """The publisher sometimes names the same month's file "12月份" or "09月"."""
+    match = TITLE.fullmatch(title)
+    return bool(match and re.search(
+        rf'(?<!\d){match[1]}年0?{int(match[2])}月份?臺北廣播電臺中文節目表', disposition))
+
+
 def refresh_existing_credit(conn, title):
     """Refresh a resource version label only; never create or change a grant."""
     row = conn.execute('''SELECT a.metadata FROM epg_data_attributions a
@@ -148,7 +155,7 @@ def fetch_schedule(now, opener=None, clock=time.monotonic):
         source_url, title = resource_for_month(raw_metadata.decode('utf-8'), datetime.fromtimestamp(now, ZONE).date())
         raw, headers = _read(source_url, 64 * 1024, opener, started, clock)
         disposition = unquote(headers.get('Content-Disposition', ''))
-        if title not in disposition: raise EpgError('taipei_resource_title_mismatch')
+        if not file_matches_title(title, disposition): raise EpgError('taipei_resource_title_mismatch')
         body = raw.decode('utf-8')
     except UnicodeError:
         raise EpgError('unsupported_encoding') from None

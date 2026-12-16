@@ -236,3 +236,14 @@ def test_upstream_retry_after_still_wins_after_a_partial_conflict(tmp_path):
     row = next(r for r in result['sources'] if r['id'] == source['id'])
     assert row['state'] == 'failed' and row['next_retry'] >= due + 86400
     assert row['last_success'] == NOW and row['content_sha256'] == hashlib.sha256(body).hexdigest()
+
+
+def test_file_name_may_add_a_month_suffix_but_not_change_the_month():
+    from epg_taipei import file_matches_title
+    title = '115年12月臺北廣播電臺中文節目表'
+    assert file_matches_title(title, 'attachment; filename="115年12月份臺北廣播電臺中文節目表.csv"')
+    assert file_matches_title(title, 'attachment; filename="115年12月臺北廣播電臺中文節目表.csv"')
+    assert file_matches_title('115年9月臺北廣播電臺中文節目表', '115年09月臺北廣播電臺中文節目表.csv')
+    assert not file_matches_title(title, 'attachment; filename="115年11月份臺北廣播電臺中文節目表.csv"')
+    assert not file_matches_title(title, 'attachment; filename="1115年12月臺北廣播電臺中文節目表.csv"')
+    assert not file_matches_title(title, '')

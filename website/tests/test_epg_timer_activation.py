@@ -43,7 +43,7 @@ def test_same_named_worker_and_boot_enablement_are_retained(name, activation, in
 
 
 @pytest.mark.parametrize('name', ['bobtv-catalog', 'bobtv-catalog-taxonomy',
-                                  'bobtv-diagnostic-maintenance', 'bobtv-task@'])
+                                  'bobtv-diagnostic-maintenance', 'bobtv-route-liveness', 'bobtv-task@'])
 def test_other_enabled_interval_timers_prime_a_run_when_started_late(name):
     parser = ConfigParser(interpolation=None)
     parser.optionxform = str

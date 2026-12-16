@@ -1,0 +1,11 @@
+[Unit]
+Description=Check BobTV route addresses in bounded batches
+
+[Timer]
+OnActiveSec=5min
+OnUnitInactiveSec=30min
+AccuracySec=10s
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

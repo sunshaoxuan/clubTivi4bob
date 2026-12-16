@@ -1,0 +1,167 @@
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+WEBSITE = Path(__file__).resolve().parents[2] / 'website'
+sys.path[:0] = [str(Path(__file__).parent), *([str(WEBSITE)] if WEBSITE.is_dir() else [])]
+
+from catalog_inventory import database
+import channel_coalesce
+from channel_coalesce import coalesce, endpoint_contradicts, within_limit
+from channel_matching import profile
+import route_liveness
+
+
+def card(identity, name, url, *, epg=None, country='CN', region=None, order=0):
+    urls = [url] if isinstance(url, str) else url
+    return {'id': identity, 'name': name, 'countryCode': country, 'regionCode': region, 'epgId': epg,
+            'logoUrl': None, 'sortOrder': order, 'routes': [
+                {'id': 'route-' + hashlib.sha256(u.encode()).hexdigest()[:24], 'url': u} for u in urls]}
+
+
+def merged(cards, group='中国 / 央视', **context):
+    entities = {c['id']: {'group': group if isinstance(group, str) else group[c['id']],
+                'profile': profile(c['name'], c['epgId'], '', c['countryCode'], c['regionCode'])} for c in cards}
+    return coalesce({c['id']: c for c in cards}, entities, **context)
+
+
+class CoalesceTests(unittest.TestCase):
+    def test_split_cards_join_the_guide_identity_and_keep_every_route(self):
+        cards = [card('main', 'CCTV-4', ['http://a/1', 'http://a/2'], epg='CCTV-4'),
+                 card('old', 'CCTV-4', 'http://b/hls/4/index.m3u8'), card('new', 'CCTV4', 'http://c/live/cctv4hd.m3u8')]
+        result = merged(cards)
+        self.assertEqual(set(result), {'main'})
+        self.assertEqual({r['url'] for r in result['main']['routes']}, {r['url'] for c in cards for r in c['routes']})
+        self.assertEqual(len(cards[0]['routes']), 2)  # the input is not edited
+
+    def test_regional_editions_and_4k_stay_separate(self):
+        result = merged([card('main', 'CCTV-4', 'http://a/1', epg='CCTV-4'),
+            card('us', 'CCTV-4', 'http://a/2', epg='CCTV4America.cn@SD'),
+            card('eu', 'CCTV-4', 'http://a/3', epg='CCTV4Europe.cn@SD'),
+            card('mislabelled', 'CCTV-4', 'http://a/live/cctv4k.m3u8'), card('blank', 'CCTV-4', 'http://a/4')])
+        self.assertEqual(set(result), {'main', 'us', 'eu', 'mislabelled'})
+        self.assertEqual([result[i]['name'] for i in ('main', 'us', 'eu')], ['CCTV-4', 'CCTV-4 美洲', 'CCTV-4 欧洲'])
+        four_k = merged([card('a', 'CCTV4K', ['http://a/live/cctv4k.m3u8', 'http://a/2'], epg='cctv4k'),
+                         card('b', 'CCTV-4K HD (1080p)', 'http://b/live/cctv4k.m3u8', epg='CCTV4K.cn@HD')])
+        self.assertEqual(len(four_k), 1)
+
+    def test_a_mislabelled_address_never_joins_but_does_not_block_its_station(self):
+        self.assertTrue(endpoint_contradicts('cetv1', 'http://a/720p/cetv4.m3u8'))
+        self.assertTrue(endpoint_contradicts('cctv5', 'http://a/live/cctv5p.m3u8'))
+        self.assertFalse(endpoint_contradicts('cctv5+', 'http://a/live/cctv5p.m3u8'))
+        self.assertFalse(endpoint_contradicts('cctv14', 'http://a/hls/15/live.m3u8'))
+        self.assertFalse(endpoint_contradicts('cctv4', 'http://a/G_CCTV-4-HQ/1.m3u8'))
+        result = merged([card('main', 'CCTV-9', ['http://a/cctv10.m3u8', 'http://a/1'], epg='CCTV9.cn@SD'),
+                         card('split', 'CCTV-9', 'http://a/cctv9')])
+        self.assertEqual(set(result), {'main'})
+
+    def test_an_address_naming_one_other_channel_joins_that_channel(self):
+        cards = [card('four', 'CETV-4', 'http://a/1', epg='CETV-4'), card('one', 'CETV1', 'http://a/2', epg='CETV-1'),
+                 card('wrong', 'CETV1', 'http://a/720p/cetv4.m3u8')]
+        result = merged(cards)
+        self.assertEqual({i: len(c['routes']) for i, c in result.items()}, {'four': 2, 'one': 1})
+        self.assertEqual(set(merged(cards[1:])), {'one', 'wrong'})
+
+    def test_regions_countries_rooms_and_manual_choices_stay_separate(self):
+        self.assertEqual(len(merged([card('a', '新闻综合', 'http://a/1', region='上海'),
+                                     card('b', '新闻综合', 'http://a/2', region='内蒙古')])), 2)
+        self.assertEqual(len(merged([card('a', 'One', 'http://a/1', country='US'),
+                                     card('b', 'One', 'http://a/2', country='GB')], '国际 / x')), 2)
+        self.assertEqual(len(merged([card('a', 'One', 'http://a/1', country='US', epg='One.us'),
+                                     card('b', 'One', 'http://a/2', country='US')], '国际 / x')), 2)
+        self.assertEqual(set(merged([card('a', 'CCTV-4', 'http://a/1'), card('b', 'CCTV-4', 'http://a/2')],
+                                    protected={'b'})), {'b'})
+        self.assertEqual(len(merged([card('a', '老故事', 'http://a/1'), card('b', '老故事', 'http://a/2')],
+                                    protected={'b'})), 2)
+        self.assertEqual(len(merged([card('a', '周星驰', 'http://a/1'), card('b', '周星驰', 'http://a/2')], '轮播')), 2)
+
+    def test_mapped_and_held_cards_survive(self):
+        cards = [card('mapped', 'CCTV-6', 'http://a/1', epg='48'),
+                 card('wide', 'CCTV-6', ['http://a/2', 'http://a/3'], epg='CCTV-6')]
+        self.assertEqual(set(merged(cards, preferred={'mapped'})), {'mapped'})
+        self.assertEqual(set(merged(cards, held={'mapped'})), {'mapped'})
+        self.assertEqual(len(merged(cards, preferred={'mapped'}, held={'wide'})), 2)
+
+    def test_a_chosen_category_survives_and_conflicting_choices_stay_apart(self):
+        cards = [card('chosen', '风云足球', 'http://a/1', epg='风云足球'),
+                 card('wide', '风云足球', ['http://a/2', 'http://a/3'])]
+        self.assertEqual(set(merged(cards, categorized={'chosen'})), {'chosen'})
+        self.assertEqual(set(merged(cards, categorized={'wide'})), {'wide'})
+        self.assertEqual(len(merged(cards, categorized={'chosen', 'wide'})), 2)
+        self.assertEqual(len(merged(cards, categorized={'chosen'}, preferred={'wide'})), 2)
+        satellite = [card('a', '海峡卫视', 'http://a/1'), card('b', '海峡卫视', 'http://a/2')]
+        self.assertEqual(len(merged(satellite, categorized={'a', 'b'})), 1)
+        self.assertEqual(len(merged(satellite, {'a': '中国 / 福建', 'b': '中国 / 央视'}, categorized={'a', 'b'})), 2)
+
+    def test_identity_stays_stable_between_publications(self):
+        cards = [card('published', 'CCTV-4', 'http://a/1'),
+                 card('fresh', 'CCTV-4', ['http://a/2', 'http://a/3'], epg='CCTV-4')]
+        self.assertEqual(set(merged(cards, published={'published'})), {'published'})
+
+    def test_limit_defers_only_unpublished_cards(self):
+        cards = {i: card(i, i, 'http://a/' + i) for i in ('a', 'b', 'c')}
+        self.assertEqual(set(within_limit(cards, {'a', 'b'}, 2)), {'a', 'b'})
+        self.assertIs(within_limit(cards, {'a'}, 3), cards)
+
+
+class LivenessTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.data = Path(self.temp.name)
+        self.digest = hashlib.sha256(b'http://a/1').hexdigest()
+        with database(self.data) as conn:
+            conn.execute("INSERT INTO routes(digest,name,url,group_name,source,received,success_at) VALUES(?,'A','http://a/1','x','s',1,1)",
+                         (self.digest,))
+        self.now = 1_800_000_000
+
+    def check(self, outcome, after):
+        return route_liveness.run(self.data, checker=lambda _: outcome, now=self.now + after)
+
+    def failed(self, after):
+        with database(self.data) as conn:
+            return route_liveness.unavailable(conn, self.now + after)
+
+    def test_only_repeated_definitive_failures_count_and_success_restores(self):
+        for after in (0, 1800):
+            self.check('gone', after)
+            self.assertEqual(self.failed(after), {})
+        self.check('gone', 3600)
+        self.assertEqual(self.failed(3600), {self.digest: 3600})
+        self.check('ok', 7200)
+        self.assertEqual(self.failed(7200), {})
+
+    def test_regional_or_temporary_errors_never_withhold(self):
+        for after in range(0, 10 * 21600, 21600):
+            self.check('inconclusive', after)
+        self.assertEqual(self.failed(10 * 21600), {})
+
+    def test_a_viewer_who_played_the_route_outweighs_the_server(self):
+        for after in (0, 1800, 3600):
+            self.check('gone', after)
+        with database(self.data) as conn:
+            conn.execute('UPDATE routes SET playable_at=?', (self.now,))
+        self.assertEqual(self.failed(3600), {})
+
+    def test_last_route_is_kept_for_a_day(self):
+        one, two = card('one', 'A', 'http://a/1'), card('two', 'B', ['http://a/1', 'http://a/2'])
+        hidden, removed = route_liveness.withhold({'one': one, 'two': two}, {self.digest: 3600})
+        self.assertEqual((len(hidden['one']['routes']), len(hidden['two']['routes']), removed), (1, 1, 1))
+        day = {self.digest: route_liveness.CHANNEL_SPAN}
+        self.assertNotIn('one', route_liveness.withhold({'one': one}, day)[0])
+        self.assertIn('one', route_liveness.withhold({'one': one}, day, keep={'one'})[0])
+
+    def test_an_offline_resolver_records_nothing(self):
+        with mock.patch.object(route_liveness, 'resolver_works', return_value=False):
+            self.assertEqual(route_liveness.run(self.data)['state'], 'resolver_unavailable')
+        with database(self.data) as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM sqlite_master WHERE name='route_liveness'").fetchone())
+
+
+if __name__ == '__main__':
+    unittest.main()

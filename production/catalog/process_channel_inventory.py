@@ -16,10 +16,12 @@ from urllib.parse import urljoin, urlsplit
 
 from catalog_inventory import DATA, database, ingest, validate_media_url
 from route_identity import canonical_route_url
-from publish_channel_catalog import publish
+from publish_channel_catalog import MAX_CHANNELS, publish
 from public_source_catalog import origins_for
 from channel_matching import Matcher
 from channel_taxonomy import placeholder_url
+from channel_coalesce import coalesce, publication_context, within_limit
+from route_liveness import unavailable, withhold
 
 
 def _public_target(url):
@@ -197,6 +199,8 @@ def process(data_dir=DATA, limit=120, verifier=probe):
             rows = [row for row in all_rows if row['success_at'] is not None]
             blocked = {canonical_route_url(row[0]) for row in conn.execute("SELECT url FROM routes WHERE blocked=1 OR deleted=1")}
             origins = origins_for(conn)
+            context = publication_context(conn, data_dir)
+            failed = unavailable(conn)
             matching = dict(conn.execute("SELECT state,count(*) FROM catalog_channel_routes m JOIN routes r ON r.digest=m.digest WHERE r.blocked=0 AND r.deleted=0 GROUP BY state").fetchall())
         categories = {}
         channels = {}
@@ -245,6 +249,10 @@ def process(data_dir=DATA, limit=120, verifier=probe):
                         channels[channel["id"]] = {**channel, "routes": routes}
                     for item in current["categories"]: categories.setdefault(item["id"], item)
         if not channels and not current: return {"checked": checked, "published": False, "matching": matching}
+        published = {channel['id'] for channel in current['channels']} if current else set()
+        channels = coalesce(channels, matcher.entities, published=published, **context)
+        channels, withheld = withhold(channels, failed, keep=context['preferred'] | context['held'] | context['protected'])
+        channels = within_limit(channels, published, MAX_CHANNELS)
         used = {channel['categoryId'] for channel in channels.values()}
         for identity in list(used):
             parent = categories[identity]['parentId']
@@ -254,9 +262,9 @@ def process(data_dir=DATA, limit=120, verifier=probe):
         categories = {key:value for key,value in categories.items() if key in used}
         payload = {"schemaVersion": 1, "version": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "categories": list(categories.values()), "channels": list(channels.values())}
         if current and current["categories"] == payload["categories"] and current["channels"] == payload["channels"]:
-            return {"checked": checked, "published": False, "matching": matching}
+            return {"checked": checked, "published": False, "matching": matching, "withheld": withheld}
         manifest = publish(payload, data_dir)
-        return {"checked": checked, "published": True, "matching": matching, **manifest}
+        return {"checked": checked, "published": True, "matching": matching, "withheld": withheld, **manifest}
 
 
 if __name__ == "__main__":

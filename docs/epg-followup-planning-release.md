@@ -26,7 +26,9 @@ installed policy. Production activation remains blocked until the native release
 administrator installs the reviewed policy revision and registers the exact
 final commit plus both before/after digests through the existing process.
 Do not substitute validators, reuse an earlier four-file release approval or
-change model/proxy configuration. No unrelated service or timer change is included.
+change model/proxy configuration. For an exact pair-only release, activation pauses/resumes only the existing
+source-discovery oneshot/timer; it does not restart website/subtitle consumers or
+other jobs. Timer settings are not changed.
 
 Rollback validation must preserve both original files and their metadata, verify
 consumer health, and restore original running timer state. Existing activator

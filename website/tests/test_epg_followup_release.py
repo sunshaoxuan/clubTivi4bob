@@ -100,7 +100,7 @@ def test_followup_pair_refuses_invalid_plan_before_stopping_services(tmp_path, f
     assert control.actions == []
 
 
-def test_followup_failure_rolls_back_both_files_and_metadata(tmp_path):
+def test_followup_failure_rolls_back_both_files_and_metadata(tmp_path, monkeypatch):
     site = tmp_path / 'site'
     site.mkdir()
     contents = {n: b'new = True\n' for n in PAIR}
@@ -110,14 +110,48 @@ def test_followup_failure_rolls_back_both_files_and_metadata(tmp_path):
         path = site / Path(name).name
         path.write_bytes(b'old = True\n')
         path.chmod(0o640)
-    with pytest.raises(RuntimeError, match='fixture service failed'):
+    original = activator.replace
+    count = 0
+    def fail_second(change, data):
+        nonlocal count
+        count += 1
+        if count == 2:
+            raise RuntimeError('fixture second file failed')
+        return original(change, data)
+    monkeypatch.setattr(activator, 'replace', fail_second)
+    control = System()
+    with pytest.raises(RuntimeError, match='fixture second file failed'):
         activator.activate(bundle(tmp_path / 'backend.tar.gz', contents), plan,
-                           {'website': site, 'tools/live_subtitles': tmp_path},
-                           control=System(fail_starts=1), jobs=('active',), consumers=('bobtv-epg-api.service',))
+                           {'website': site, 'tools/live_subtitles': tmp_path}, control=control)
     for name in PAIR:
         path = site / Path(name).name
         assert path.read_bytes() == b'old = True\n' and path.stat().st_mode & 0o777 == 0o640
     assert not list(site.glob('.bobtv-activation-*'))
+    assert not any('bobtv-client-subtitles.service' in args for args in control.actions)
+
+
+def test_followup_only_pauses_its_source_search_and_restores_timer(tmp_path):
+    site = tmp_path / 'site'
+    site.mkdir()
+    contents = {n: b'new = True\n' for n in PAIR}
+    plan = {n: {'before': [activator.digest(b'old = True\n')], 'after': activator.digest(data)}
+            for n, data in contents.items()}
+    for name in PAIR:
+        (site / Path(name).name).write_bytes(b'old = True\n')
+    class ActiveSource(System):
+        def __call__(self, action, *args):
+            if action == 'show':
+                self.actions.append((action, *args))
+                return 'active'
+            return super().__call__(action, *args)
+    control = ActiveSource()
+    activator.activate(bundle(tmp_path / 'backend.tar.gz', contents), plan,
+                       {'website': site, 'tools/live_subtitles': tmp_path}, control=control)
+    assert ('stop', 'bobtv-epg-source-discovery.timer') in control.actions
+    assert ('stop', 'bobtv-epg-source-discovery.service') in control.actions
+    assert control.actions[-1] == ('start', 'bobtv-epg-source-discovery.timer')
+    changed_units = {u for action, *args in control.actions if action != 'show' for u in args}
+    assert changed_units == {'bobtv-epg-source-discovery.timer', 'bobtv-epg-source-discovery.service'}
 
 
 def test_pipeline_followup_scope_is_explicit_and_pr_candidate_has_no_production_access():

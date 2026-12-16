@@ -223,6 +223,27 @@ def _transport_error_category(exc, phase):
     return 'unclassified'
 
 
+def _transport_error_details(exc):
+    import errno
+    import http.client
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    classes = (http.client.RemoteDisconnected, socket.gaierror, ssl.SSLError,
+               ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError,
+               BrokenPipeError, TimeoutError, OSError, ValueError)
+    names = ('RemoteDisconnected', 'gaierror', 'SSLError', 'ConnectionRefusedError',
+             'ConnectionResetError', 'ConnectionAbortedError', 'BrokenPipeError',
+             'TimeoutError', 'OSError', 'ValueError')
+    kind = next((name for cls, name in zip(classes, names) if isinstance(reason, cls)), 'unclassified')
+    code = getattr(reason, 'errno', None) if isinstance(reason, OSError) else None
+    codes = dict(errno.errorcode)
+    if isinstance(reason, socket.gaierror):
+        codes = {getattr(socket, key): key for key in dir(socket) if key.startswith('EAI_')}
+    # SSL error numbers have a different domain from POSIX errno.
+    if isinstance(reason, ssl.SSLError) or type(code) is not int or code not in codes:
+        code = None
+    return {'exceptionType': kind, 'errno': code, 'errnoName': codes[code] if code is not None else None}
+
+
 def transport(settings, body, *, observe_http=None, clock=time.time):
     """One request, no internal retry or model fallback. Budget is reserved by caller."""
     validate_settings(settings)
@@ -288,7 +309,8 @@ def transport(settings, body, *, observe_http=None, clock=time.time):
         # Diagnostic emission cannot change deferral or the reserved request budget.
         try:
             diagnostic = {'phase': diagnostic_phase,
-                          'category': _transport_error_category(exc, diagnostic_phase)}
+                          'category': _transport_error_category(exc, diagnostic_phase),
+                          **_transport_error_details(exc)}
             logging.getLogger(__name__).warning(
                 'epg_identity_transport_failure phase=%s category=%s',
                 diagnostic['phase'], diagnostic['category'])

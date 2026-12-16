@@ -176,6 +176,11 @@ def systemctl(action, *units):
 
 
 def activate(archive, plan, roots, *, control=systemctl, jobs=JOBS, consumers=CONSUMERS, recover=False):
+    if set(plan) == EPG_FOLLOWUP_FILES:
+        # Only the source-search oneshot calls the changed planning/review paths.
+        # Leave website, subtitle playback and all unrelated timers untouched.
+        jobs = tuple(job for job in jobs if job == 'bobtv-epg-source-discovery')
+        consumers = ()
     if not prepare(archive, plan, roots) and not recover:
         return
     timers = [name + '.timer' for name in jobs]

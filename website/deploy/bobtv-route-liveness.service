@@ -1,0 +1,22 @@
+[Unit]
+Description=Record BobTV routes whose address no longer exists
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bobtv
+Group=bobtv
+WorkingDirectory=/opt/bobtv/site
+Environment=BOBTV_DATA_DIR=/var/lib/bobtv
+ExecStart=/opt/bobtv/venv/bin/python /opt/bobtv/site/route_liveness.py --limit 1200
+TimeoutStartSec=1200
+MemoryMax=384M
+TasksMax=48
+Nice=10
+UMask=0022
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/bobtv

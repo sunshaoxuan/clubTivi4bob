@@ -160,6 +160,27 @@ def _compatibility_alias(source, target):
     temporary.unlink(missing_ok=True)
     os.link(source, temporary)
     os.replace(temporary, target)
+    # Renaming between two links of one file does nothing and keeps the old name.
+    temporary.unlink(missing_ok=True)
+
+
+def _share_identical(source, target, checksum):
+    """Store one copy when the download and update folders hold the same bytes.
+
+    Both folders only ever replace whole files, so a shared file is never edited.
+    """
+    try:
+        one, two = source.stat(), target.stat()
+    except FileNotFoundError:
+        return False
+    if (one.st_dev, one.st_ino) == (two.st_dev, two.st_ino) or one.st_dev != two.st_dev or one.st_size != two.st_size:
+        return False
+    for path in (source, target):
+        with path.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != checksum:
+                return False
+    _compatibility_alias(source, target)
+    return True
 
 
 def _mirror_updates(release, selected):
@@ -364,6 +385,7 @@ def mirror(release_tag=None, all_releases=False):
                     os.replace(temp, target)
                 finally:
                     temp.unlink(missing_ok=True)
+            _share_identical(DATA / "updates" / "files" / name, target, checksum)
             platform = ("Android ARM64" if name.endswith('android-arm64.apk') else
                         "Android ARM32" if name.endswith('android-arm.apk') else
                         "Android x64" if name.endswith('android-x64.apk') else

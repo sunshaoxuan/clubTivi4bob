@@ -1,8 +1,9 @@
 [Unit]
-Description=Prune BobTV diagnostics daily
+Description=Prune BobTV diagnostics and expired snapshots
 
 [Timer]
-OnCalendar=*-*-* 05:00:00
+# Each run removes at most 64 expired snapshots.
+OnCalendar=*-*-* 02/3:00:00
 Persistent=true
 
 [Install]

@@ -520,25 +520,6 @@ def claim_review(conn, task, now, protected, *, admit=None):
                             (task['channel_id'],)).fetchone())
 
 
-def _checked_search_clues(fields, packet, now):
-    """Quote-checked provisional labels only, never approved identity facts."""
-    pages = {page['url']: fresh for page in packet.get('pages', [])
-             if (fresh := _fresh_page(page, set(packet['target']['routeSha256']), now)) is not None}
-    clues = {}
-    for key in ('fullName', 'operator'):
-        field = fields.get(key)
-        if (not isinstance(field, dict) or set(field) != {'value', 'url', 'quote'}
-                or any(not isinstance(field[k], str) for k in field)
-                or not 1 <= len(field['value']) <= 256
-                or any(ord(c) < 32 for c in field['value'])
-                or not 4 <= len(field['quote']) <= 1500):
-            continue
-        page = pages.get(field['url'])
-        if page and field['quote'] in page['text'] and field['value'] in field['quote']:
-            clues[key] = {**field, 'bodySha256': page['bodySha256']}
-    return clues
-
-
 def finish_review(conn, claim, task, response, now, *, error=None, retry_at=None, keep_claim=False):
     row = queue._current(conn, claim, now)
     packet = json.loads(task['packet'])
@@ -552,9 +533,6 @@ def finish_review(conn, claim, task, response, now, *, error=None, retry_at=None
         missing = [key for key in FIELDS if not isinstance(fields[key], dict) or not fields[key].get('value')]
         missing = missing or list(FIELDS)
         packet['unresolvedFields'] = missing
-        packet['provisionalSearchClues'] = {
-            'identityHash': row['identity_hash'], 'evidenceHash': task['evidence_hash'],
-            'fields': _checked_search_clues(fields, packet, now)}
     with conn:
         if facts:
             queue.confirm_identity(conn, claim, facts, now, explicitly_reviewed=True, advance_phase=True)
@@ -581,20 +559,6 @@ def search_hint(conn, row, now=None):
     if not task:
         return None
     packet = json.loads(task['packet'])
-    now = int(time.time()) if now is None else now
-    clues = {}
-    saved = packet.get('provisionalSearchClues', {})
-    saved = saved if isinstance(saved, dict) else {}
-    if (packet.get('policy') == POLICY and packet.get('target') == json.loads(row['payload'])
-            and hashlib.sha256(queue.encoded(packet['target']).encode()).hexdigest() == row['identity_hash']
-            and saved.get('identityHash') == row['identity_hash']
-            and saved.get('evidenceHash') == task['evidence_hash']
-            and isinstance(saved.get('fields'), dict)):
-        raw = {key: {k: field.get(k) for k in ('value', 'url', 'quote')}
-               for key, field in saved['fields'].items() if isinstance(field, dict)}
-        checked = _checked_search_clues(raw, packet, now)
-        clues = {key: field['value'] for key, field in checked.items()
-                 if field['bodySha256'] == saved['fields'][key].get('bodySha256')}
     observations = [value for observation in packet.get('routeDirectoryObservations', [])[:1]
                     if (value := _directory_observation(observation, packet['target'],
                          int(time.time()) if now is None else now)) is not None]
@@ -603,7 +567,7 @@ def search_hint(conn, row, now=None):
                     if value.get('state') == 'exact_route_metadata' and not value.get('catalogueCountryConflict')
                     for record in value.get('records', [])
                     if isinstance(record.get('name'), str) and 1 <= len(record['name']) <= 120})[:3]
-    return {'provisionalSearchClues': clues, 'missingRoute': task['state'] == 'needs_route_evidence',
+    return {'missingRoute': task['state'] == 'needs_route_evidence',
             'unresolvedFields': [key for key in packet.get('unresolvedFields', []) if key in FIELDS],
             'checkedEvidenceDomains': sorted({urlsplit(page['url']).hostname for page in packet['pages']}),
             'directoryMetadataNames': names, 'directoryCountryConflict': conflicts}
@@ -621,6 +585,9 @@ def handoff_sources(conn, claim, request, evidence, now):
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     handoffs = []
     for check in evidence.get('technicalChecks', []):
+        # A reachable profile, job listing or failed page is not an EPG
+        # adapter task. Retain the observation in the search audit, without
+        # manufacturing a source-validation handoff or an approval.
         if (check.get('httpStatus') != 200 or check.get('contentType') not in {
                 'application/json', 'application/xml', 'text/xml', 'application/xmltv+xml',
                 'application/gzip', 'application/x-gzip', 'application/octet-stream'}

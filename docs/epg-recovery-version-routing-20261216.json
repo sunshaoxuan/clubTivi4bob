@@ -1,0 +1,128 @@
+{
+  "forwardCommit": "80ea5d106be774ff0fd3321bc8f6c59e488888c3",
+  "recoveryPayloadCommit": "0f2f56f46065446d055b5ec8281585655abde11d",
+  "originalCiRun": 49812393698,
+  "originalJob": 153472590282,
+  "originalResult": {
+    "passed": 1721,
+    "failed": 16
+  },
+  "originalNewAssertionsFileSha256": "9e2decd0b7c2bad645a6b0470106d9df026310fbaa9750a63ebf4f2b87626554",
+  "cases": [
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_quote_checked_name_and_operator_survive_partial_review[GB-Fixture Broadcaster Alpha]",
+      "classification": "checked_labels_new_behavior",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "Legacy does not persist provisional quoted name/operator labels. This is the captured old limitation; identity still remains unapproved."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_quote_checked_name_and_operator_survive_partial_review[CA-Fixture Broadcaster Beta]",
+      "classification": "checked_labels_new_behavior",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "Legacy does not persist provisional quoted name/operator labels. This is the captured old limitation; identity still remains unapproved."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_homonymous_cross_country_targets_keep_distinct_checked_context",
+      "classification": "publisher_disambiguation_new_behavior",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "Legacy same-name requests can collapse to the same query. This is the known pre-fix behavior, not a new rollback-byte regression."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_generic_title_multi_route_keeps_missing_field_constraints",
+      "classification": "route_constraint_new_behavior",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "Legacy multi-route focus replaces missing-field terms. Recovery contract records that limitation while the forward gate requires the fix."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_unchecked_model_text_is_not_retained[<lambda>0]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_unchecked_model_text_is_not_retained[<lambda>1]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_unchecked_model_text_is_not_retained[<lambda>2]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_unchecked_model_text_is_not_retained[<lambda>3]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_stale_or_cross_identity_clues_cannot_be_used[<lambda>0]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_stale_or_cross_identity_clues_cannot_be_used[<lambda>1]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_stale_or_cross_identity_clues_cannot_be_used[<lambda>2]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_stale_or_cross_identity_clues_cannot_be_used[<lambda>3]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_stale_or_cross_identity_clues_cannot_be_used[<lambda>4]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_stale_or_cross_identity_clues_cannot_be_used[<lambda>5]",
+      "classification": "new_hint_interface_legacy_absent",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "KeyError is caused by the new provisionalSearchClues interface being absent in the captured version. Recovery-specific tests verify no unchecked clue is retained and no identity is promoted."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_route_and_independent_index_keep_constraints_without_category_as_fact",
+      "classification": "dual_index_constraint_new_behavior",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "Legacy query/index wording lacks the new retained clue and constraint contract. The frozen forward suite retains this assertion unchanged."
+    },
+    {
+      "nodeid": "website/tests/test_epg_followup_planning.py::test_long_labels_cannot_truncate_missing_field_constraints",
+      "classification": "long_query_constraint_new_behavior",
+      "verdict": "version_mismatch; no legacy compatibility regression established",
+      "runsOn": "frozen_forward_80ea5d1",
+      "recoveryExpectation": "Legacy generic route query does not preserve the new long-query constraint contract. The frozen forward suite retains the exact original assertion."
+    }
+  ],
+  "originalFailureLog": "https://github.com/sunshaoxuan/clubTivi4bob/actions/runs/49812393698/job/153472590282",
+  "newAssertionsRemovedOrEdited": false,
+  "originalForwardGateRequiredPassCount": 1737
+}

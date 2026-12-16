@@ -6,8 +6,11 @@ EPG search bridge is deliberately not called by this module.
 """
 import hashlib
 import json
+import logging
 import re
 import signal
+import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -205,6 +208,21 @@ def validate_settings(settings):
     request_body(settings.get('model'))
 
 
+def _transport_error_category(exc, phase):
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    if isinstance(reason, socket.gaierror):
+        return 'dns'
+    if isinstance(reason, ssl.SSLError):
+        return 'tls'
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return {'request_open': 'open_timeout', 'response_read': 'read_timeout'}.get(phase, 'timeout')
+    if isinstance(reason, (ConnectionError, OSError)):
+        return 'tcp_or_io'
+    if isinstance(reason, ValueError):
+        return 'format'
+    return 'unclassified'
+
+
 def transport(settings, body, *, observe_http=None, clock=time.time):
     """One request, no internal retry or model fallback. Budget is reserved by caller."""
     validate_settings(settings)
@@ -221,6 +239,7 @@ def transport(settings, body, *, observe_http=None, clock=time.time):
     prior = signal.signal(signal.SIGALRM, deadline)
     signal.alarm(45)
     dispatched = None
+    diagnostic_phase = 'request_open'
     try:
         parser = ResponseStream()
         opener = urllib.request.build_opener(*handlers)
@@ -232,11 +251,13 @@ def transport(settings, body, *, observe_http=None, clock=time.time):
                 raise EpgError('identity_search_unexpected_response')
             if response.headers.get('Content-Encoding', 'identity').lower() != 'identity':
                 raise EpgError('identity_search_encoded_response_rejected')
+            diagnostic_phase = 'response_read'
             while True:
                 chunk = response.read1(8192)
                 if not chunk:
                     break
                 parser.feed(chunk)
+        diagnostic_phase = 'response_finish'
         return parser.finish()
     except urllib.error.HTTPError as exc:
         if dispatched is not None:
@@ -261,8 +282,16 @@ def transport(settings, body, *, observe_http=None, clock=time.time):
         raise _deferred('identity_search_proxy_protocol_unverified', now + 21600, status=status) from None
     except EpgError:
         raise
-    except (OSError, TimeoutError, ValueError):
-        raise SearchDeferred('identity_search_transport_unavailable', int(time.time()) + 3600) from None
+    except (OSError, TimeoutError, ValueError) as exc:
+        retry_at = int(time.time()) + 3600
+        # Diagnostic emission cannot change deferral or the reserved request budget.
+        try:
+            logging.getLogger(__name__).warning(
+                'epg_identity_transport_failure phase=%s category=%s',
+                diagnostic_phase, _transport_error_category(exc, diagnostic_phase))
+        except Exception:
+            pass
+        raise SearchDeferred('identity_search_transport_unavailable', retry_at) from None
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, prior)

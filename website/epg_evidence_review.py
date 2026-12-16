@@ -621,6 +621,17 @@ def handoff_sources(conn, claim, request, evidence, now):
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     handoffs = []
     for check in evidence.get('technicalChecks', []):
+        if (check.get('httpStatus') != 200 or check.get('contentType') not in {
+                'application/json', 'application/xml', 'text/xml', 'application/xmltv+xml',
+                'application/gzip', 'application/x-gzip', 'application/octet-stream'}
+                or check.get('result') in {
+                    'response_read_invalid_encoding', 'response_read_invalid_json',
+                    'response_read_invalid_xmltv', 'bounded_check_failed', 'access_requires_review'}):
+            evidence.setdefault('nonProgrammeChecks', []).append({
+                'urlSha256': hashlib.sha256(str(check.get('url', '')).encode()).hexdigest(),
+                'reason': check.get('result') or 'programme_response_not_established',
+                'nextAction': 'discover_dated_programme_endpoint', 'published': False})
+            continue
         url = check['url']
         source = conn.execute('SELECT id,state,last_success,next_retry,last_error FROM source_health WHERE url=?',
                               (url,)).fetchone() if 'source_health' in tables else None

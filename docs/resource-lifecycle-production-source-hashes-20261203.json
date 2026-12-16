@@ -24,5 +24,7 @@
   "website/publish_channel_catalog.py": "951d7caa904344ab0153de386db25eae4f22960b36fafab1abb46a9b06e3eed9",
   "website/server_worker.py": "ed9c75c6398c1ee6593ee8fe8cadd22e9b50a7008d15e6721f3055e1444e1d40",
   "website/snapshot_retention.py": "610e0b88e5ed74cbe576bfa768a5c62c5153b61d6457a390527f35d3d3901208",
-  "website/templates/privacy.html": "0f2f77d3c1e77a91124d234b509231906a0e2cf5f736e041724e034936b5feae"
+  "website/templates/privacy.html": "0f2f77d3c1e77a91124d234b509231906a0e2cf5f736e041724e034936b5feae",
+  "website/epg_auto_search.py": "f704b33ecef7706b7e34c6670b678653fcbf84745c70976c853f94a5ee60fb80",
+  "website/epg_evidence_review.py": "2e9bae4c403e62466f060c24c7a637858d6dda6c3cde795bfcfedc1f132fba79"
 }

@@ -24,8 +24,10 @@ EPG_OBSERVATION_FILES = frozenset({
     'website/epg_identity_search.py',
     'website/epg_rotation_observation.py',
 })
+EPG_FOLLOWUP_FILES = frozenset({'website/epg_auto_search.py', 'website/epg_evidence_review.py'})
 SITE = {
     'backup_server_data.py', 'channel_catalog.py',
+    *(name.removeprefix('website/') for name in EPG_FOLLOWUP_FILES),
     *(name.removeprefix('website/') for name in EPG_OBSERVATION_FILES),
     'epg_catalog.py', 'epg_channel_search.py', 'epg_store.py', 'prune.py', 'publish_channel_catalog.py',
     'server_worker.py', 'snapshot_retention.py', 'templates/privacy.html',
@@ -79,6 +81,8 @@ def target_for(name, roots):
 def read_candidate(archive_path, files):
     if EPG_OBSERVATION_FILES.intersection(files) and not EPG_OBSERVATION_FILES.issubset(files):
         raise ValueError('incomplete_epg_observation_release')
+    if EPG_FOLLOWUP_FILES.intersection(files) and not EPG_FOLLOWUP_FILES.issubset(files):
+        raise ValueError('incomplete_epg_followup_release')
     replacements = {}
     with tarfile.open(archive_path, 'r:gz') as archive:
         for member in archive:
@@ -121,6 +125,8 @@ def prepare(archive, plan, roots):
         if (not DIGEST.fullmatch(after) or not isinstance(before, list) or not before or
                 any(value is not None and not DIGEST.fullmatch(value) for value in before)):
             raise ValueError(f'invalid_file_approval: {name}')
+        if name in EPG_FOLLOWUP_FILES and None in before:
+            raise ValueError('epg_followup_requires_existing_file: ' + name)
         if name in EPG_OBSERVATION_FILES and None in before:
             raise ValueError(f'epg_observation_requires_existing_file: {name}')
         if digest(replacement) != after:

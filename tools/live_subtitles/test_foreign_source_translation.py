@@ -152,6 +152,42 @@ class ForeignSourceTests(unittest.TestCase):
             self.assertTrue(choice['generated'])
             self.assertEqual(response['subtitleStatus']['activeVariantId'], choice['id'])
 
+    def test_speech_heard_before_the_draft_arrived_still_counts(self):
+        release = threading.Event()
+        def transport(instruction, data):
+            release.wait(3)
+            return self.transport(instruction, data)
+        with tempfile.TemporaryDirectory() as root:
+            hub, token = self.hub(root, transport, [('es', SPANISH)])
+            self.observe(hub, token, 1, ENGLISH)
+            release.set()
+            self.wait(lambda: not hub.clock_draft_job['running'])
+            hub.ingest(token, dict(source=hub.source, programme=None, programmeKey=hub.programme['key'], epoch=1,
+                asset='film', ad=False, start=44., end=60., position=60., serial=2, audioLanguage='en',
+                language='zh-CN', words=[dict(word='Okay', start=1, end=1.2, probability=.9)]))
+            self.assertAlmostEqual(hub.sessions[token]['intercept'], 80., places=2)
+
+    def test_scene_near_the_expected_position_is_recovered_first(self):
+        starts = []
+        entered, release = threading.Event(), threading.Event()
+        def transport(instruction, data):
+            starts.append(data['cues'][0]['id'])
+            entered.set()
+            release.wait(3)
+            return self.transport(instruction, data)
+        with tempfile.TemporaryDirectory() as root:
+            hub, token = self.hub(root, transport, [('es', SPANISH)])
+            hub.candidates[0]['tracks']['es'] = cues(SPANISH, 400)
+            hub.programme['startUtc'] = time.time()-1110/.81  # film second 1110, cue 252
+            self.observe(hub, token, 1, ENGLISH)
+            self.assertTrue(entered.wait(2))
+            hub.sessions[token]['exhausted'] = True
+            self.assertEqual(hub.response(token)['subtitleStatus']['phase'], 'synchronizing')
+            release.set()
+            self.wait(lambda: not hub.clock_draft_job['running'])
+            self.assertIn(240, starts[:3])
+            self.assertEqual(set(starts[:3]), {200, 240, 280})
+
     def test_unrelated_dialogue_never_locks_a_recovered_draft(self):
         with tempfile.TemporaryDirectory() as root:
             hub, token = self.hub(root, self.transport, [('es', SPANISH)])
@@ -252,8 +288,8 @@ class UnlimitedCallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'subtitle_ai_backoff'):
                 ai.request(self.SETTINGS, b'{}', timeout=60)
 
-    def test_two_translation_requests_run_together_and_a_third_waits(self):
-        with tempfile.TemporaryDirectory() as root:
+    def test_requests_beyond_the_slots_wait(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(subtitle_ai, 'TRANSLATION_REQUESTS', 2):
             ai = SubtitleAI(root)
             third = threading.Event()
             def wait_for_slot():
@@ -266,6 +302,24 @@ class UnlimitedCallTests(unittest.TestCase):
                     self.assertFalse(third.wait(.4))
                 self.assertTrue(third.wait(2))
                 thread.join()
+
+    def test_failed_scene_keeps_the_other_recovered_scenes(self):
+        def transport(instruction, data):
+            if data['cues'][0]['id'] == 40:
+                raise ValueError('subtitle_ai_backoff')
+            return {'rows': [dict(id=c['id'], text='line') for c in data['cues']]}
+        with tempfile.TemporaryDirectory() as root:
+            seen = []
+            with self.assertRaises(ValueError):
+                SubtitleAI(root, transport).clock_draft('Film', cues(SPANISH, 120), 'es',
+                                                       parallel=lambda: 3, on_progress=seen.append)
+            self.assertEqual(len(seen[-1]), 80)
+            calls = []
+            def retry(instruction, data):
+                calls.append(data['cues'][0]['id'])
+                return {'rows': [dict(id=c['id'], text='line') for c in data['cues']]}
+            SubtitleAI(root, retry).clock_draft('Film', cues(SPANISH, 120), 'es')
+            self.assertEqual(calls, [40])
 
 
 if __name__ == '__main__':

@@ -258,8 +258,8 @@ The built-in source scope is the three configured providers: Subtitle Cat, SubDL
 and OpenSubtitles via Stremio. `BOBTV_SUBTITLE_AI_TRANSLATION_ALLOWED_PROVIDERS`,
 when explicitly set, restricts that scope; an explicit empty value disables it.
 There is no daily cap on AI calls; `BOBTV_SUBTITLE_AI_DAILY_ATTEMPTS` is no longer
-read. At most two translation jobs run across all channels, with one request slot
-each, which bounds memory and gateway load on the shared host. These slots are
+read. At most two translation jobs run across all channels, sharing four request
+slots, which bounds memory and gateway load on the shared host. These slots are
 separate from alignment/metadata AI work. A gateway failure pauses calls for one
 minute; rejected credentials pause them for one hour.
 

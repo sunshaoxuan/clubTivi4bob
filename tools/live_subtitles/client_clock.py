@@ -35,6 +35,7 @@ def finite(value, low, high):
 
 TRANSLATION_SLOTS = threading.BoundedSemaphore(2)
 DISCOVERY_BACKPRESSURE_SECONDS = 5
+FILM_PROGRESS = .81
 
 
 class TextHub:
@@ -249,6 +250,26 @@ class TextHub:
         if speech!='en' or source_language(candidate)=='en':return None
         return getattr(self,'clock_drafts',{}).get(track_fingerprint(source_track(candidate)))
 
+    @staticmethod
+    def recent_speech(session, words, start, end):
+        """Join this epoch's last two minutes, without repeating overlapping windows.
+
+        Recovered dialogue arrives after the viewer started speaking to us, so
+        earlier speech must still be comparable when it does.
+        """
+        history=session.setdefault('speechHistory',[])
+        history[:]=[w for w in history if w['end']>=end-120 and w['start']!=start]+[dict(start=start,end=end,words=words)]
+        history.sort(key=lambda w:w['start'])
+        begin=history[0]['start'];joined=[];latest=-1
+        for window in history:
+            previous=latest
+            for word in window['words']:
+                onset=window['start']+word['start']
+                if onset<=previous+.05:continue
+                latest=max(latest,onset)
+                joined.append({**word,'start':onset-begin,'end':window['start']+word['end']-begin})
+        return joined,begin
+
     def ensure_clock_draft(self):
         """Give English speech something to match when only foreign files exist.
 
@@ -277,12 +298,15 @@ class TextHub:
                     or not any(source_language(c)!='en' for c in self.candidates or []))
         def matched():
             return next((s for s in viewers() if s.get('lastMatchedReference')),None)
-        def priority():
+        def distance(start,end):
             session=matched()
             if session and session.get('intercept') is not None:
-                return session.get('rate',1)*(session.get('lastWindow') or {}).get('end',0)+session['intercept']
-            # Adverts delay the film, so its position trails the scheduled time.
-            return max(0,time.time()-self.programme.get('startUtc',time.time()))*.75
+                at=session.get('rate',1)*(session.get('lastWindow') or {}).get('end',0)+session['intercept']
+                return (end<at-35,start)
+            # Adverts delay a film to about 75-87% of its scheduled time, so
+            # search outwards from the middle of that range.
+            at=max(0,time.time()-self.programme.get('startUtc',time.time()))*FILM_PROGRESS
+            return (False,max(start-at,at-end,0))
         def work():
             complete=True
             def draft(candidate,limit):
@@ -297,7 +321,8 @@ class TextHub:
                 if other_matched():return
                 self.event('subtitle_clock_draft_started',programmeKey=job['key'],language=source_language(candidate))
                 ai.clock_draft(title,cues,source_language(candidate),cancelled=enough,
-                               priority_time=priority,on_progress=publish)
+                               distance=distance,on_progress=publish,
+                               parallel=lambda:1 if matched() else 3)
             try:
                 # Sample the likely current scene of each file first. A file of
                 # another cut must not delay a usable one by a whole film.
@@ -314,6 +339,12 @@ class TextHub:
                 with self.lock:job.update(running=False,complete=complete,finished=time.monotonic())
                 TRANSLATION_SLOTS.release()
         threading.Thread(target=work,name='subtitle-clock-draft',daemon=True).start()
+
+    def drafting_clock(self, session):
+        """Foreign-only films are still being prepared, not known to be unavailable."""
+        job=getattr(self,'clock_draft_job',None)
+        return bool(job and job['running'] and job['key']==self.programme['key']
+                    and session.get('audioLanguage','en')=='en' and not session.get('reference'))
 
     @classmethod
     def preserve_generated(cls, previous, candidates):
@@ -488,6 +519,7 @@ class TextHub:
                 session.pop('semanticState',None)
                 session.pop('semanticClockLimit',None)
                 session.pop('pendingTransport',None)
+                session.pop('speechHistory',None)
                 session.pop('clockJump',None);session.pop('acceptedClock',None);session.pop('editionSwitch',None)
                 session.pop('sparseClockProposal',None)
                 if session['programmeKey']!=self.programme['key']:
@@ -530,11 +562,14 @@ class TextHub:
             if pinned := session.get('variantId'):
                 trial = self.variant_catalog().matching(pinned)
             selected=None
+            foreign=speech=='en' and any(source_language(c)!='en' for c in trial)
+            heard=self.recent_speech(session,words,start,end) if foreign else None
             for candidate in trial:
                 cues=self.clock_cues(candidate,speech)
                 if cues is None:continue
                 candidate_rate=session['rate'] if session.get('candidateKey')==candidate['page'] else session.get('priorRate',1.) if candidate is prior else 1.
-                offset,anchors=align(words,cues,start,rate=candidate_rate,language=speech)
+                spoken,begin=heard if foreign and source_language(candidate)!='en' and session['reference'] is None else (words,start)
+                offset,anchors=align(spoken,cues,begin,rate=candidate_rate,language=speech)
                 # Accumulate distinct, exact cue-onset matches across overlapping
                 # windows. Epoch/asset changes clear this evidence completely.
                 fresh_ids={a['cue'] for a in anchors}
@@ -822,7 +857,7 @@ class TextHub:
             phase = ('programme_unavailable' if not valid else
                      'service_unavailable' if self.discovery_error else
                      'searching' if self.candidates is None else
-                     'synchronizing' if session.get('semanticState',{}).get('inFlight') else
+                     'synchronizing' if session.get('semanticState',{}).get('inFlight') or self.drafting_clock(session) else
                      'unavailable' if not self.candidates or session['exhausted'] else
                      'matched' if reference else 'synchronizing')
             choices = catalog.choices(reference, pinned) if valid else []

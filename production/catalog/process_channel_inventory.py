@@ -167,10 +167,11 @@ def _verify_pending(data_dir, limit, verifier):
         results=list(pool.map(verifier,[row['url'] for row in pending]))
     # A disconnected verifier must not mark the entire shared catalog dead.
     if len(results)>=8 and not any(results):
-        with database(data_dir) as conn:
+        with database(data_dir, timeout=300) as conn:
             conn.executemany("UPDATE routes SET checked_at=? WHERE digest=?", [(now,row['digest']) for row in pending])
         return len(pending)
-    with database(data_dir) as conn:
+    # Another publication may be matching; losing 120 finished checks is worse.
+    with database(data_dir, timeout=300) as conn:
         for row,success in zip(pending,results):
             conn.execute("UPDATE routes SET checked_at=?,success_at=CASE WHEN ? THEN ? ELSE success_at END,failures=CASE WHEN ? THEN 0 ELSE failures+1 END WHERE digest=?",(now,success,now,success,row['digest']))
     return len(pending)

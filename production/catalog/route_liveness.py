@@ -6,8 +6,10 @@ longer exists counts here, and only when repeated. Any successful check, or a
 viewer who played the route, restores it at the next publication.
 """
 import argparse
+import collections
 import concurrent.futures
 import fcntl
+import functools
 import json
 import socket
 import time
@@ -20,6 +22,8 @@ MIN_FAILURES = 3
 ROUTE_SPAN = 3600
 # Removing a station's last route hides the station, so it needs a full day.
 CHANNEL_SPAN = 24 * 3600
+# Each batch is saved on its own, so an interrupted pass keeps its results.
+BATCH = 400
 RECENT_PLAYBACK = 3 * 86400
 CONTROL_HOSTS = ('www.iana.org', 'www.cloudflare.com')
 
@@ -30,7 +34,9 @@ def schema(conn):
         failures INTEGER NOT NULL DEFAULT 0, first_failure INTEGER)''')
 
 
+@functools.cache
 def _opener():
+    # One per process: each holds a full certificate store, several hundred KB.
     from process_channel_inventory import _HTTPHandler, _HTTPSHandler, _Redirect
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _Redirect(),
                                        _HTTPHandler(), _HTTPSHandler())
@@ -46,6 +52,7 @@ def inspect(url, opener=None):
         with (opener or _opener()).open(request, timeout=6) as response:
             return 'ok' if response.read(512) else 'inconclusive'
     except urllib.error.HTTPError as error:
+        error.close()
         return 'gone' if error.code in (404, 410) else 'inconclusive'
     except (socket.gaierror, urllib.error.URLError) as error:
         cause = getattr(error, 'reason', error)
@@ -93,18 +100,21 @@ def run(data_dir=DATA, limit=1200, workers=16, checker=inspect, now=None, rechec
                   AND (l.checked_at IS NULL OR l.checked_at<=?-CASE WHEN l.failures>0 THEN 1500 ELSE 21600 END)
                 ORDER BY coalesce(l.failures,0)>0 DESC,l.checked_at IS NOT NULL,l.checked_at,r.digest LIMIT ?''',
                 (int(recheck), now, limit)).fetchall()
+        counts = collections.Counter()
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            outcomes = list(pool.map(checker, [row['url'] for row in rows]))
-        # Losing the network or the resolver midway must not look like dead routes.
-        if checker is inspect and not resolver_works():
-            return {'state': 'resolver_unavailable', 'checked': 0}
-        if len(outcomes) >= 50 and not recheck and 'ok' not in outcomes:
-            return {'state': 'no_successful_check', 'checked': 0}
-        now = int(time.time()) if fixed_now is None else fixed_now
-        with database(data_dir) as conn:
-            record(conn, [(row['digest'], outcome) for row, outcome in zip(rows, outcomes)], now)
-        return {'state': 'checked', 'checked': len(rows),
-                **{name: outcomes.count(name) for name in sorted(set(outcomes))}}
+            for start in range(0, len(rows), BATCH):
+                batch = rows[start:start + BATCH]
+                outcomes = list(pool.map(checker, [row['url'] for row in batch]))
+                # Losing the network or the resolver midway must not look like dead routes.
+                if checker is inspect and not resolver_works():
+                    return {'state': 'resolver_unavailable', 'checked': counts.total(), **counts}
+                if len(outcomes) >= 50 and not recheck and 'ok' not in outcomes:
+                    return {'state': 'no_successful_check', 'checked': counts.total(), **counts}
+                now = int(time.time()) if fixed_now is None else fixed_now
+                with database(data_dir) as conn:
+                    record(conn, [(row['digest'], outcome) for row, outcome in zip(batch, outcomes)], now)
+                counts.update(outcomes)
+        return {'state': 'checked', 'checked': counts.total(), **dict(sorted(counts.items()))}
 
 
 def unavailable(conn, now=None):

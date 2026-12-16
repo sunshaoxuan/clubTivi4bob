@@ -13,7 +13,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/bobtv/venv/bin/python /opt/bobtv/site/epg_runtime_health.py
 TimeoutStartSec=75
 MemoryMax=192M
-CPUQuota=10%
+CPUQuota=100%
 TasksMax=16
 Nice=15
 UMask=0077

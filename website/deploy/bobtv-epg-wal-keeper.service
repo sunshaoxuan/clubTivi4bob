@@ -1,0 +1,19 @@
+[Unit]
+Description=Keep the BobTV EPG database readable for sandboxed readers
+Before=bobtv-epg-api.service bobtv-client-subtitles.service
+[Service]
+User=bobtv
+Group=bobtv
+ExecStart=/usr/bin/python3 /usr/local/libexec/bobtv/epg_wal_keeper.py
+Restart=always
+RestartSec=2
+UMask=0077
+MemoryMax=64M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateNetwork=true
+ReadWritePaths=/var/lib/bobtv/epg
+[Install]
+WantedBy=multi-user.target

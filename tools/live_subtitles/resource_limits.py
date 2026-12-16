@@ -38,7 +38,8 @@ _workspace_writes = {}
 _workspace_lock = threading.Lock()
 
 
-PROVIDER_MEMORY_LIMIT = 96 * 1024 * 1024
+# Address space, not resident memory: a film with many editions needs about 101 MiB.
+PROVIDER_MEMORY_LIMIT = 160 * 1024 * 1024
 SERVICE_MEMORY_LIMIT = 512 * 1024 * 1024
 SERVICE_MEMORY_RESERVE = 64 * 1024 * 1024
 

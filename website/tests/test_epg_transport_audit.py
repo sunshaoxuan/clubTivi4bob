@@ -38,14 +38,14 @@ def test_real_transport_failure_reaches_existing_audit(conn, monkeypatch, reason
     result = run(conn, targets()[:1], max_channels=1, transport=transport_module.transport)
     item = result['processedChannels'][0]
     expected = {'phase': 'request_open', 'category': category}
-    assert item['transportDiagnostic'] == expected
+    assert {k:item['transportDiagnostic'][k] for k in expected} == expected
     assert item['queryObservation']['state'] == 'unknown'
     assert item['safeError'] == 'identity_search_transport_unavailable'
     assert item['nextRetryAtUtc'] == NOW + 3600
     assert len(calls) == result['aiRequestsAttempted'] == 1
     audit = json.loads(conn.execute("SELECT evidence FROM epg_channel_research_audit "
                                    "WHERE event='channel_auto_search_finished'").fetchone()[0])
-    assert audit['transportDiagnostic'] == expected
+    assert {k:audit['transportDiagnostic'][k] for k in expected} == expected
     assert audit['searchEvidence'] is None and not audit['programmeSearchPerformed']
     assert audit['nextRetryAt'] == NOW + 3600
     assert not audit['newProgrammeRows'] and not audit['newMappings'] and not audit['published']

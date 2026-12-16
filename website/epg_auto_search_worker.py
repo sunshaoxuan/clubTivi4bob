@@ -396,12 +396,30 @@ def checked_candidates(conn, evidence, request, now, checker):
 
 def _safe_transport_diagnostic(value):
     # Store fixed metadata only; never serialize exception text or arbitrary keys.
-    if (type(value) is dict and set(value) == {'phase', 'category'}
+    if (type(value) is dict and set(value) in ({'phase', 'category'},
+                {'phase', 'category', 'exceptionType', 'errno', 'errnoName'})
             and type(value['phase']) is str and type(value['category']) is str
             and value['phase'] in {'request_open', 'response_read', 'response_finish'}
             and value['category'] in {'dns', 'tls', 'open_timeout', 'read_timeout',
                                       'timeout', 'tcp_or_io', 'format', 'unclassified'}):
-        return {'phase': value['phase'], 'category': value['category']}
+        result = {'phase': value['phase'], 'category': value['category']}
+        if 'exceptionType' in value:
+            import errno
+            import socket
+            kinds = {'RemoteDisconnected', 'gaierror', 'SSLError', 'ConnectionRefusedError',
+                     'ConnectionResetError', 'ConnectionAbortedError', 'BrokenPipeError',
+                     'TimeoutError', 'OSError', 'ValueError', 'unclassified'}
+            if type(value['exceptionType']) is not str or value['exceptionType'] not in kinds:
+                return None
+            code, name = value['errno'], value['errnoName']
+            codes = (dict(errno.errorcode) if value['exceptionType'] != 'gaierror' else
+                     {getattr(socket, key): key for key in dir(socket) if key.startswith('EAI_')})
+            if not (code is None and name is None):
+                if (type(code) is not int or type(name) is not str or code not in codes
+                        or codes[code] != name or value['exceptionType'] == 'SSLError'):
+                    return None
+            result.update(exceptionType=value['exceptionType'], errno=code, errnoName=name)
+        return result
     return None
 
 

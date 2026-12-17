@@ -585,12 +585,8 @@ FIREBASE_WEB = {
 
 
 def firebase_web_config():
-    """Existing administrator project is independent of public Google login."""
-    c = config()
-    values = {key: c.get(name) for key, name in {
-        'apiKey': 'firebase_api_key', 'authDomain': 'firebase_auth_domain',
-        'projectId': 'firebase_project_id', 'appId': 'firebase_app_id'}.items()}
-    return values if all(values.values()) and c.get('secret') else None
+    """Compatibility endpoint, using only BobTV's dedicated Firebase project."""
+    return public_google_web_config()
 
 
 def public_google_web_config():
@@ -665,8 +661,8 @@ def firebase_config_endpoint(response: Response):
     return values
 
 
-def firebase_claims(token, admin=False):
-    values = firebase_web_config() if admin else public_google_web_config()
+def firebase_claims(token):
+    values = public_google_web_config()
     if not values:
         raise HTTPException(503, 'firebase_unconfigured')
     try:
@@ -675,25 +671,21 @@ def firebase_claims(token, admin=False):
         raise HTTPException(401, 'invalid_firebase_token') from None
 
 
-def firebase_provider(admin=False, project=None):
-    return ('firebase-admin:' + project) if admin else 'firebase:' + FIREBASE_WEB['projectId']
+def firebase_provider():
+    # A project/UID has one BobTV owner across both entry points.
+    return 'firebase:' + FIREBASE_WEB['projectId']
 
 
 def _firebase_login(body: FirebaseInput, request: Request, admin=False):
     csrf(request)
     throttle(('firebase-admin:' if admin else 'firebase-public:') + client_key(request), 30, 600)
-    claims = firebase_claims(body.idToken, admin)
+    claims = firebase_claims(body.idToken)
     with database() as db:
         db.execute('BEGIN IMMEDIATE')
         if claims['exp'] <= time.time():
             raise HTTPException(401, 'invalid_firebase_token')
         identity = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
-                              (firebase_provider(admin, claims['aud']), claims['sub'])).fetchone()
-        if not identity and admin:
-            # Only an already bound legacy UID may use this compatibility path.
-            legacy = db.execute("SELECT identities.user_id, users.email FROM identities JOIN users ON users.id=identities.user_id WHERE provider='firebase' AND subject=?", (claims['sub'],)).fetchone()
-            if legacy and legacy['email'] in ADMINS and legacy['email'] == claims.get('email'):
-                identity = legacy
+                              (firebase_provider(), claims['sub'])).fetchone()
         if not identity:
             if admin:
                 raise HTTPException(409, 'admin_identity_link_required')
@@ -750,7 +742,7 @@ def _firebase_link_confirm(body: FirebaseLinkInput, request: Request, admin=Fals
     if body.confirm is not True:
         raise HTTPException(400, 'explicit_confirmation_required')
     user, session = fresh_email_session(request)
-    claims = firebase_claims(body.idToken, admin)
+    claims = firebase_claims(body.idToken)
     if admin and (user['email'] not in ADMINS or claims.get('email') != user['email']):
         raise HTTPException(403, 'admin_required')
     link_provider = 'firebase_admin_link' if admin else 'firebase_link'
@@ -772,13 +764,15 @@ def _firebase_link_confirm(body: FirebaseLinkInput, request: Request, admin=Fals
         if not flow or flow['user_id'] != user['id'] or not hmac.compare_digest(flow['proof'], session):
             raise HTTPException(409, 'invalid_link_ticket')
         identity = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
-                              (firebase_provider(admin, claims['aud']), claims['sub'])).fetchone()
-        legacy = db.execute("SELECT user_id FROM identities WHERE provider='firebase' AND subject=?", (claims['sub'],)).fetchone() if admin else None
-        other = db.execute('SELECT subject FROM identities WHERE provider=? AND user_id=?', (firebase_provider(admin, claims['aud']), user['id'])).fetchone()
-        if (identity and identity['user_id'] != user['id'] or legacy and legacy['user_id'] != user['id']
+                              (firebase_provider(), claims['sub'])).fetchone()
+        previous = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
+                              ('firebase-admin:' + FIREBASE_WEB['projectId'], claims['sub'])).fetchone()
+        other = db.execute('SELECT subject FROM identities WHERE provider=? AND user_id=?', (firebase_provider(), user['id'])).fetchone()
+        if (identity and identity['user_id'] != user['id']
+                or previous and previous['user_id'] != user['id']
                 or other and other['subject'] != claims['sub']):
             raise HTTPException(409, 'identity_already_linked')
-        db.execute('INSERT OR IGNORE INTO identities VALUES (?,?,?,NULL)', (firebase_provider(admin, claims['aud']), claims['sub'], user['id']))
+        db.execute('INSERT OR IGNORE INTO identities VALUES (?,?,?,NULL)', (firebase_provider(), claims['sub'], user['id']))
         db.execute('DELETE FROM oauth WHERE id=?', (body.ticket,))
         audit(db, user['id'], 'firebase-link', user['id'])
     return JSONResponse({'linked': True}, headers={'Cache-Control': 'no-store'})

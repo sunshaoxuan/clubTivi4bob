@@ -39,6 +39,37 @@ class CoalesceTests(unittest.TestCase):
         self.assertEqual({r['url'] for r in result['main']['routes']}, {r['url'] for c in cards for r in c['routes']})
         self.assertEqual(len(cards[0]['routes']), 2)  # the input is not edited
 
+    def test_a_satellite_station_joins_with_or_without_its_province(self):
+        result = merged([card('main', '浙江卫视', 'http://a/1', epg='浙江卫视'),
+                         card('split', '浙江卫视', 'http://b/zjwshd.m3u8', region='浙江')], protected={'main'})
+        self.assertEqual(set(result), {'main'})
+        self.assertEqual(len(result['main']['routes']), 2)
+        # A person's own merge receives its station's routes but never disappears.
+        person = {**card('person', '湖南卫视', 'http://a/1', epg='湖南卫视'), 'mergeId': 'm'}
+        split = card('split', '湖南卫视', ['http://b/1', 'http://b/2'], region='湖南')
+        self.assertEqual(set(merged([person, split], protected={'person'})), {'person'})
+        film = {**card('person', '周星驰', 'http://a/1'), 'mergeId': 'm'}
+        self.assertEqual(len(merged([film, card('split', '周星驰', 'http://b/1')], protected={'person'})), 2)
+        # An ordinary channel's region still separates it.
+        self.assertEqual(len(merged([card('a', '新闻综合', 'http://a/1', region='上海'),
+                                     card('b', '新闻综合', 'http://a/2', region='内蒙古')])), 2)
+
+    def test_reviewed_same_broadcast_joins_only_through_its_listed_address(self):
+        cards = [card('guide', 'DW Arabic', 'https://x/hls/live/2015526/dwstream103/master.m3u8', epg='DW.de@Arabic', country='DE'),
+                 card('split', 'DW Arabic', 'https://x/hls/live/2015526/dwstream103/index.m3u8', epg='DWArabic.de', country='DE'),
+                 card('other', 'DW Arabic', 'https://x/other.m3u8', epg='Other.de', country='DE'),
+                 card('radio', 'Radio 51 TV', 'http://a/canale51/canale51/playlist.m3u8', epg='Radio51TV.it', country='IT'),
+                 card('radio2', 'Radio 51 TV', 'http://b/canale51/canale51/chunklist_w1.m3u8', country='IT')]
+        group = {c['id']: '广播' if 'radio' in c['id'] else '国际 / 德国' for c in cards}
+        result = merged(cards, group)
+        self.assertEqual(set(result), {'guide', 'other', 'radio'})
+        self.assertEqual({r['url'] for c in result.values() for r in c['routes']}, {r['url'] for c in cards for r in c['routes']})
+        self.assertEqual(len(cards[0]['routes']), 1)  # the input is not edited
+        self.assertEqual(set(merged(cards[:2], group, preferred={'split'})), {'split'})
+        for context in ({'preferred': {'guide', 'split'}}, {'held': {'split'}}, {'protected': {'split'}},
+                        {'categorized': {'guide', 'split'}}):
+            self.assertEqual(len(merged(cards[:2], group, **context)), 2)
+
     def test_regional_editions_and_4k_stay_separate(self):
         result = merged([card('main', 'CCTV-4', 'http://a/1', epg='CCTV-4'),
             card('us', 'CCTV-4', 'http://a/2', epg='CCTV4America.cn@SD'),

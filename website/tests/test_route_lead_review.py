@@ -117,19 +117,19 @@ def test_firebase_google_bound_identity_preserves_administrator_authorization(en
     from cryptography.hazmat.primitives.asymmetric import rsa
     c, _, data = env
     path = Path(a.os.environ['BOBTV_ACCOUNTS_CONFIG'])
-    values = json.loads(path.read_text()); values.update(firebase_google_web_enabled=False, firebase_api_key='test', firebase_auth_domain='legacy-project.firebaseapp.com', firebase_project_id='legacy-project', firebase_app_id='test')
+    values = json.loads(path.read_text()); values.update(firebase_google_web_enabled=True, firebase_api_key='test', firebase_auth_domain='legacy-project.firebaseapp.com', firebase_project_id='legacy-project', firebase_app_id='test')
     path.write_text(json.dumps(values))
-    assert c.get('/api/v1/account/firebase/config').json()['projectId'] == 'legacy-project'
-    assert 'frame-src https://legacy-project.firebaseapp.com' in c.get('/admin/route-leads').headers['content-security-policy']
+    assert c.get('/api/v1/account/firebase/config').json()['projectId'] == a.FIREBASE_WEB['projectId']
+    assert 'frame-src https://bobtv-8c79f.firebaseapp.com' in c.get('/admin/route-leads').headers['content-security-policy']
     email = 'person@example.com' if case == 'not_admin' else 'boss@example.com'
     login(env, email, 'email')
     with a.database() as db:
         uid = db.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()[0]
-        db.execute('INSERT INTO identities VALUES (?,?,?,NULL)', ('firebase', 'uid-1', uid))
+        db.execute('INSERT INTO identities VALUES (?,?,?,NULL)', (a.firebase_provider(), 'uid-1', uid))
         db.execute('DELETE FROM sessions')
     key, other = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
     monkeypatch.setattr(a, 'firebase_keys', lambda **kw: {'k1': key.public_key()})
-    now = int(time.time()); project='legacy-project'
+    now = int(time.time()); project=a.FIREBASE_WEB['projectId']
     claims = {'iss': 'https://securetoken.google.com/'+project, 'aud': project, 'sub': 'uid-1', 'iat': now,
               'exp': now + 3600, 'auth_time': now, 'email': 'boss@example.com', 'email_verified': True,
               'firebase': {'sign_in_provider': 'google.com'}}
@@ -140,7 +140,7 @@ def test_firebase_google_bound_identity_preserves_administrator_authorization(en
     token = a.jwt.encode(claims, other if case == 'bad_signature' else key, algorithm='RS256', headers={'kid': 'k1'})
     assert c.post('/api/v1/account/firebase/login', json={'idToken': token}, headers={'Origin': 'https://evil.example'}).status_code == 403
     result = c.post('/api/v1/account/firebase/login', json={'idToken': token}, headers={'Origin': a.origin()})
-    assert result.status_code == (200 if case == 'ok' else 409 if case == 'not_admin' else 401)
+    assert result.status_code == (200 if case == 'ok' else 403 if case == 'not_admin' else 401)
     if result.status_code == 200:
         assert 'token' not in result.json() and result.json()['user']['email'] == email
         assert c.get('/api/v1/admin/route-leads').status_code == (200 if case=='ok' else 403)

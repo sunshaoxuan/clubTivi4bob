@@ -1,8 +1,57 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BobTV 线路人工核准</title><link rel="stylesheet" href="/admin/accounts.css"><link rel="stylesheet" href="/admin/route-leads.css"><script src="/admin/route-leads.js" defer></script>
-<header><strong>BobTV</strong><span>线路人工核准</span><a href="/admin">用户管理</a></header><main>
-<p id="status" role="status" aria-live="polite"></p>
-<section id="login" hidden><h1>请先登录</h1><p>此页面仅限管理员。请先在 <a href="/admin">管理页面</a> 登录，再回到这里。</p></section>
-<section id="review" hidden><h1>待核准线路</h1>
-<p>这些地址带有账号令牌、使用裸 IP，或来自未列入公开分发平台名单的来源，所以默认不进公开目录。只有在这里核准的才会加入对应频道，核准后约 10 分钟内出现在目录里。撤回核准会再次停用该线路，不删除任何记录。</p>
-<div class="toolbar"><label>状态<select id="filter-status"><option value="">全部</option><option value="pending">待核准</option><option value="approved">已核准</option><option value="rejected">已拒绝</option></select></label><label class="check"><input id="filter-playable" type="checkbox">只看能播的</label><a class="button" href="/api/v1/admin/route-leads.csv">导出清单</a></div>
-<p id="summary"></p><div id="groups"></div></section></main></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0d101e">
+  <title>BobTV | 线路核准</title>
+  <link rel="icon" type="image/png" href="/assets/favicon.png?v=2">
+  <link rel="stylesheet" href="/assets/site.css?v=22">
+  <link rel="stylesheet" href="/admin/route-leads.css?v=2">
+  <script src="/admin/route-leads.js?v=2" defer></script>
+</head>
+<body class="review-page">
+  <header class="site-header"><div class="container header-inner">
+    <a class="brand" href="/" aria-label="BobTV"><span class="brand-mark" aria-hidden="true">▶</span><span>Bob<span class="gradient-text">TV</span></span></a>
+    <span class="admin-pill">管理 · 线路核准</span>
+    <div class="session" id="session" hidden><span id="who"></span><button class="button secondary small" id="logout" type="button">退出</button></div>
+  </div></header>
+  <main>
+    <section class="hero-band review-hero"><div class="container">
+      <p class="eyebrow"><span class="live-dot"></span>人工核准</p>
+      <h1>替代线路<span class="gradient-text">核准</span></h1>
+      <p class="hero-description">带账号令牌、裸 IP 或来源不在公开平台名单里的线路，默认不进公开目录。逐条核对画面后，只有核准的才会加入频道，约 10 分钟内出现在目录里；撤回会重新停用，不删除任何记录。</p>
+      <p class="notice" id="status" role="status" aria-live="polite"></p>
+    </div></section>
+
+    <section class="container signin" id="signin" hidden aria-labelledby="signin-title">
+      <div class="signin-card">
+        <h2 id="signin-title">管理员登录</h2>
+        <p>仅限指定管理员，且必须通过单点登录（SSO）进入。</p>
+        <div class="providers" id="providers"></div>
+        <p class="hint" id="provider-hint" hidden>网站尚未配置任何单点登录方式，暂时无法进入。</p>
+      </div>
+    </section>
+
+    <section class="container review" id="review" hidden>
+      <div class="stats" id="stats"></div>
+      <div class="toolbar">
+        <div class="chips" role="group" aria-label="按状态筛选" id="status-filter">
+          <button type="button" data-status="" aria-pressed="true">全部</button>
+          <button type="button" data-status="pending" aria-pressed="false">待核准</button>
+          <button type="button" data-status="approved" aria-pressed="false">已核准</button>
+          <button type="button" data-status="rejected" aria-pressed="false">已拒绝</button>
+        </div>
+        <label class="search"><span class="visually-hidden">搜索频道或地址</span><input id="search" type="search" placeholder="搜索频道、来源或地址" maxlength="100"></label>
+        <label class="toggle"><input id="playable" type="checkbox"><span>只看能播</span></label>
+        <label class="toggle"><input id="matching" type="checkbox"><span>只看画面相符</span></label>
+        <a class="button secondary small" href="/api/v1/admin/route-leads.csv">导出清单 <span aria-hidden="true">↓</span></a>
+      </div>
+      <div id="groups"></div>
+      <p class="empty" id="empty" hidden>没有符合条件的线路。</p>
+    </section>
+  </main>
+  <footer class="review-footer"><div class="container">BobTV 管理后台 · 仅限管理员</div></footer>
+</body>
+</html>

@@ -6,12 +6,23 @@ const PROVIDERS = {google: '使用 Google 登录', microsoft: '使用 Microsoft 
 let firebaseAuth = null;
 const ERRORS = {login_required: '请先登录', admin_required: '该账号不是管理员，无法进入。', sso_required: '请通过单点登录（Google / Microsoft）进入管理页面。',
   provider_unconfigured: '该登录方式尚未配置', rate_limited: '操作过于频繁，请稍后重试', invalid_firebase_token: '登录凭证无效，请重试',
-  firebase_unconfigured: '单点登录尚未配置', 'auth/unauthorized-domain': '此网站尚未加入 Firebase 的授权网域，暂时无法登录。',
+  firebase_unconfigured: '单点登录尚未配置', 'auth/unauthorized-domain': 'Firebase 拒绝了这个网域的登录请求：它还不在项目的授权网域里。',
   'auth/popup-blocked': '请允许弹出登录窗口', 'auth/popup-closed-by-user': '登录窗口已关闭', 'auth/cancelled-popup-request': '登录已取消'};
 const MISMATCH = /不符|错误|占位|广告|测试图|未授权|试用/;
 let leads = [], filter = '', generation = 0;
 
-function status(message) { $('status').textContent = message || ''; }
+// Messages go to the sign-in card while signed out and to the hero once signed in. A code is the
+// one Firebase or the server returned, shown as is so the cause can be looked up.
+function status(message, code) {
+  const box = document.body.classList.contains('signed-in') ? $('status') : $('signin-note');
+  $('status').replaceChildren(); $('signin-note').replaceChildren();
+  if (message) box.append(el('span', null, message));
+  if (code) { const c = el('span', 'code', '错误码 '); c.append(el('code', null, code)); box.append(c); }
+  if (code === 'auth/unauthorized-domain') {
+    const fix = el('span', 'fix', '请在 Firebase 控制台 Authentication → Settings → Authorized domains 中添加 ');
+    fix.append(el('code', null, location.hostname), '，然后重试。'); box.append(fix);
+  }
+}
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function tag(text, cls) { return el('span', 'tag ' + (cls || ''), text); }
 
@@ -23,15 +34,17 @@ async function api(path, method = 'GET', body) {
   return data;
 }
 
-async function showSignin(message) {
-  $('review').hidden = true; $('session').hidden = true; $('signin').hidden = false; status(message);
+async function showSignin(message, code) {
+  document.body.classList.remove('signed-in');
+  $('review').hidden = true; $('stats').hidden = true; $('session').hidden = true; $('signin').hidden = false; status(message, code);
   const config = await api('account/config').catch(() => ({}));
   const fb = await api('account/firebase/config').catch(() => null);
   $('providers').replaceChildren();
   if (fb && window.firebase) {
     if (!firebaseAuth) { firebase.initializeApp(fb); firebaseAuth = firebase.auth(); }
-    const b = el('button', 'button primary', '使用 Google 登录'); b.type = 'button';
-    b.onclick = () => firebaseLogin(b).catch(e => { b.disabled = false; status(ERRORS[e.code] || e.message); });
+    const b = el('button', 'button primary'); b.type = 'button';
+    b.append(el('span', 'g', 'G'), '使用 Google 登录'); b.firstChild.setAttribute('aria-hidden', 'true');
+    b.onclick = () => firebaseLogin(b).catch(e => { b.disabled = false; status(ERRORS[e.code] || e.message, e.code); });
     $('providers').append(b);
   }
   for (const p of fb ? [] : ['google', 'microsoft', 'apple']) {
@@ -44,7 +57,7 @@ async function showSignin(message) {
 }
 
 async function firebaseLogin(button) {
-  button.disabled = true;
+  button.disabled = true; status('');
   const provider = new firebase.auth.GoogleAuthProvider();
   provider.setCustomParameters({prompt: 'select_account'});
   const result = await firebaseAuth.signInWithPopup(provider);
@@ -76,11 +89,12 @@ async function enter() {
   try {
     const me = await api('account/me');
     leads = (await api('admin/route-leads')).leads;
-    $('who').textContent = me.email || ''; $('session').hidden = false;
-    $('signin').hidden = true; $('review').hidden = false; render();
+    $('who').textContent = me.email || ''; $('who').title = me.email || ''; $('session').hidden = false;
+    document.body.classList.add('signed-in'); status('');
+    $('signin').hidden = true; $('review').hidden = false; $('stats').hidden = false; render();
   } catch (e) {
     if (e.code === 'sso_required' || e.code === 'admin_required') await api('account/logout', 'POST').catch(() => {});
-    await showSignin(e.code === 'login_required' ? '' : e.message);
+    await showSignin(e.code === 'login_required' ? '' : e.message, e.code === 'login_required' ? '' : e.code);
   }
 }
 
@@ -91,7 +105,7 @@ async function decide(ids, next) {
     const r = await api('admin/route-leads/decision', 'POST', {ids, status: next});
     status(next === 'approved' ? `已核准 ${r.changed} 条，约 10 分钟内进入目录。` : `已更新 ${r.changed} 条。`);
     leads = (await api('admin/route-leads')).leads; render();
-  } catch (e) { if (e.code === 'login_required' || e.code === 'sso_required') await showSignin(e.message); else status(e.message); }
+  } catch (e) { if (e.code === 'login_required' || e.code === 'sso_required') await showSignin(e.message, e.code); else status(e.message, e.code); }
 }
 
 function matches(l) { return l.playable === 1 && l.content.includes('相符') && !MISMATCH.test(l.content); }

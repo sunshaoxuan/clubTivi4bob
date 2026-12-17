@@ -41,6 +41,10 @@ def resolve(programme,root,*,clock=time.time):
     return {**programme,'imdbId':record['imdbId']} if record.get('imdbId') else programme
 
 
+# Television films carry their own type; the exact IMDb ID already rules out others.
+FILM_TYPES = {'movie', 'tvMovie', 'video'}
+
+
 def release_year(programme,root,*,clock=time.time):
     """Resolve a differing release year only under an exact existing IMDb ID."""
     imdb=programme.get('imdbId');title=programme.get('title')
@@ -54,7 +58,7 @@ def release_year(programme,root,*,clock=time.time):
     record=dict(imdbId=imdb,title=title,checkedAt=clock(),lookup=url,releaseYear=None)
     try:
         rows=read(url).get('d',[])
-        years={r['y'] for r in rows if r.get('id')==imdb and r.get('qid')=='movie' and title_norm(r.get('l',''))==title_norm(title) and isinstance(r.get('y'),int) and 1888<=r['y']<=2100}
+        years={r['y'] for r in rows if r.get('id')==imdb and r.get('qid') in FILM_TYPES and title_norm(r.get('l',''))==title_norm(title) and isinstance(r.get('y'),int) and 1888<=r['y']<=2100}
         if len(years)==1:record['releaseYear']=next(iter(years))
     except (OSError,ValueError,KeyError,TypeError):pass
     temporary=path.with_suffix('.tmp');temporary.write_text(json.dumps(record));temporary.replace(path)

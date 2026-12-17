@@ -189,6 +189,40 @@ class LivenessTests(unittest.TestCase):
             self.check('gone', after)
         self.assertEqual(self.failed(3600), {})
 
+    def test_a_stored_master_address_is_judged(self):
+        self.assertFalse(route_liveness.renewed_by_client(
+            'https://drama-rakuten-tv-uk.fast.rakuten.tv/v1/master/abc/production-hls-aes128-rtv-6093-playout/master.m3u8'))
+
+    def add_routes(self, prefix, count, failures=0):
+        with database(self.data) as conn:
+            route_liveness.schema(conn)
+            for number in range(count):
+                url = f'https://{prefix}.example/{number}'
+                digest = hashlib.sha256(url.encode()).hexdigest()
+                conn.execute("INSERT INTO routes(digest,name,url,group_name,source,received,success_at) VALUES(?,'A',?,'x','s',1,1)",
+                             (digest, url))
+                if failures:
+                    conn.execute("INSERT INTO route_liveness VALUES(?,?,'gone',?,?)",
+                                 (digest, self.now - 7200, failures, self.now - 10000))
+
+    def test_many_known_failures_do_not_stop_a_pass(self):
+        self.add_routes('dead', 120, failures=3)
+        self.add_routes('live', 60)
+        with mock.patch.object(route_liveness, 'BATCH', 60):
+            result = route_liveness.run(self.data, checker=lambda u: 'gone' if 'dead' in u else 'ok', now=self.now)
+        self.assertEqual((result['state'], result['checked'], result['gone']), ('checked', 181, 120))
+
+    def test_a_dead_network_still_records_nothing(self):
+        self.add_routes('live', 120)
+        result = route_liveness.run(self.data, checker=lambda _: 'gone', now=self.now)
+        self.assertEqual((result['state'], result['checked']), ('no_successful_check', 0))
+
+    def test_confirmed_failures_are_rechecked_less_often(self):
+        for after in range(0, 90001, 1800):
+            self.check('gone', after)
+        self.assertEqual(self.check('gone', 90000 + 1800)['checked'], 0)
+        self.assertEqual(self.check('gone', 90000 + 21600)['checked'], 1)
+
     def test_one_https_opener_is_shared(self):
         self.assertIs(route_liveness._opener(), route_liveness._opener())
 

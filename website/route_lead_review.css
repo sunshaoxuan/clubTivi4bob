@@ -14,8 +14,8 @@
 .notice:empty { display: none; }
 .notice { display: inline-flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 22px; padding: 10px 16px; border-radius: 12px; background: #ff9ee11a; border: 1px solid #ff9ee140; color: #ffd3f1; line-height: 1.6; }
 
-.signin-card { position: relative; isolation: isolate; padding: clamp(28px, 3.4vw, 44px); border: 1px solid #c7a6ff52; border-radius: 25px; background: radial-gradient(ellipse at 100% 0, #c857ad3d, transparent 60%), linear-gradient(150deg, #262044, #1a1f3a); box-shadow: var(--shadow); }
-.signin-card::before { content: ""; position: absolute; inset: 5% -2.5%; z-index: -1; border: 1px solid #cab0ff40; border-radius: 27px; background: linear-gradient(150deg, #7b4cc355, #d07fba1c); transform: rotate(-3deg); }
+.signin-card { padding: clamp(28px, 3.4vw, 44px); border: 1px solid #c7a6ff52; border-radius: 25px; background: radial-gradient(ellipse at 100% 0, #c857ad3d, transparent 60%), linear-gradient(150deg, #262044, #1a1f3a); box-shadow: var(--shadow), 0 0 0 8px #9977ec12; }
+.signin-card :is(p, span) { text-wrap: pretty; word-break: keep-all; overflow-wrap: anywhere; }
 .signin-card .eyebrow { padding: 7px 14px; border: 1px solid #9d79fa40; border-radius: 999px; background: #9977ec19; }
 .signin-card h2 { margin-top: 18px; font-size: clamp(1.7rem, 2.4vw, 2.2rem); }
 .signin-lead { margin-top: 10px; color: var(--muted); }
@@ -26,6 +26,7 @@
 .signin-note:empty { display: none; }
 .signin-note { display: grid; gap: 6px; margin-top: 18px; padding: 14px 16px; border-radius: 14px; background: #ff6b8a1a; border: 1px solid #ff6b8a4d; color: #ffd0da; font-size: .92rem; line-height: 1.6; }
 .signin-note .fix { color: var(--muted); }
+.signin-note .code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .signin-note code, .notice code { padding: 1px 7px; border-radius: 6px; background: #0b0c15b3; color: #fff; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .85em; overflow-wrap: anywhere; }
 .signin-foot { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); color: #8d92a8; font-size: .82rem; }
 
@@ -85,7 +86,6 @@
 
 @media (max-width: 900px) {
   .review-hero-layout { grid-template-columns: minmax(0, 1fr); }
-  .signin-card::before { display: none; }
 }
 @media (max-width: 720px) {
   .main-nav > a { display: none; }

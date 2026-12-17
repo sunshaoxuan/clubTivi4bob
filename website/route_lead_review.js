@@ -6,7 +6,7 @@ const PROVIDERS = {google: '使用 Google 登录', microsoft: '使用 Microsoft 
 let firebaseAuth = null;
 const ERRORS = {login_required: '请先登录', admin_required: '该账号不是管理员，无法进入。', sso_required: '请通过单点登录（Google / Microsoft）进入管理页面。',
   provider_unconfigured: '该登录方式尚未配置', rate_limited: '操作过于频繁，请稍后重试', invalid_firebase_token: '登录凭证无效，请重试',
-  firebase_unconfigured: '单点登录尚未配置', 'auth/unauthorized-domain': 'Firebase 拒绝了这个网域的登录请求：它还不在项目的授权网域里。',
+  firebase_unconfigured: '单点登录尚未配置', 'auth/unauthorized-domain': 'Firebase 拒绝登录：本网域尚未获得授权。',
   'auth/popup-blocked': '请允许弹出登录窗口', 'auth/popup-closed-by-user': '登录窗口已关闭', 'auth/cancelled-popup-request': '登录已取消'};
 const MISMATCH = /不符|错误|占位|广告|测试图|未授权|试用/;
 let leads = [], filter = '', generation = 0;
@@ -17,10 +17,10 @@ function status(message, code) {
   const box = document.body.classList.contains('signed-in') ? $('status') : $('signin-note');
   $('status').replaceChildren(); $('signin-note').replaceChildren();
   if (message) box.append(el('span', null, message));
-  if (code) { const c = el('span', 'code', '错误码 '); c.append(el('code', null, code)); box.append(c); }
+  if (code) { const c = el('span', 'code', '错误码'); c.append(el('code', null, code)); box.append(c); }
   if (code === 'auth/unauthorized-domain') {
-    const fix = el('span', 'fix', '请在 Firebase 控制台 Authentication → Settings → Authorized domains 中添加 ');
-    fix.append(el('code', null, location.hostname), '，然后重试。'); box.append(fix);
+    const fix = el('span', 'fix', '处理：在 Firebase 控制台 Authentication → Settings → Authorized domains 添加 ');
+    fix.append(el('code', null, location.hostname), ' 后重试。'); box.append(fix);
   }
 }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }

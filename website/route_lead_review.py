@@ -187,10 +187,11 @@ class Decision(BaseModel):
     status: str
 
 
-def _csp():
+def _csp(auth_domain=None):
     # The Firebase web SDK signs in through Google in a popup from the shared project's auth domain.
     from accounts import firebase_web_config
-    auth_domain = (firebase_web_config() or {}).get('authDomain', '')
+    if auth_domain is None:
+        auth_domain = (firebase_web_config() or {}).get('authDomain', '')
     frame = f" frame-src https://{auth_domain};" if re.fullmatch(r'[a-z0-9.-]+', auth_domain) else ''
     return ("default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self'; "
             "img-src 'self' data: https://*.googleusercontent.com; "

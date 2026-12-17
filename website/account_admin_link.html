@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BobTV 管理员身份关联</title>
+<link rel="stylesheet" href="/admin/accounts.css"><script src="/account/app.js" defer></script></head>
+<body><main><header><a href="/">BobTV</a><h1>管理员身份关联</h1><p>请先验证现有管理员邮箱，再确认关联 Google。此操作不会授予新的管理权限。</p></header>
+<p id="status" role="status" aria-live="polite"></p>
+<section><form id="email-form"><label>邮箱<input id="email" type="email" maxlength="254" autocomplete="email" required></label>
+<button id="send" type="button">发送验证码</button><label>验证码<input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label>
+<button id="verify" type="submit">验证并登录 / 注册</button></form></section>
+<section><button id="google" type="button" hidden>使用 Google 登录</button>
+<p id="binding-help" hidden>首次使用 Google，请先通过上方邮箱验证登录，再明确关联。相同邮箱不会自动关联。</p>
+<div id="profile" hidden><p id="identity"></p><button id="link" type="button" hidden>关联 Google 账号</button><button id="logout" type="button">退出登录</button></div></section>
+</main></body></html>

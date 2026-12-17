@@ -585,13 +585,17 @@ FIREBASE_WEB = {
 
 
 def firebase_web_config():
-    """Explicit opt-in; disabling does not affect email/native OAuth sessions."""
+    """Existing administrator project is independent of public Google login."""
     c = config()
-    if c.get('firebase_google_web_enabled') is not True or not c.get('secret'):
-        return None
-    if c.get('firebase_project_id', FIREBASE_WEB['projectId']) != FIREBASE_WEB['projectId']:
-        return None
-    return dict(FIREBASE_WEB)
+    values = {key: c.get(name) for key, name in {
+        'apiKey': 'firebase_api_key', 'authDomain': 'firebase_auth_domain',
+        'projectId': 'firebase_project_id', 'appId': 'firebase_app_id'}.items()}
+    return values if all(values.values()) and c.get('secret') else None
+
+
+def public_google_web_config():
+    c = config()
+    return dict(FIREBASE_WEB) if c.get('firebase_google_web_enabled') is True and c.get('secret') else None
 
 
 def firebase_keys(refresh=False):
@@ -622,7 +626,7 @@ def firebase_keys(refresh=False):
 
 
 def verify_firebase_token(token, project):
-    if project != FIREBASE_WEB['projectId']:
+    if not isinstance(project, str) or not re.fullmatch(r'[a-z][a-z0-9-]{4,62}', project):
         raise ValueError('invalid_project')
     header = jwt.get_unverified_header(token)
     kid = header.get('kid')
@@ -661,8 +665,8 @@ def firebase_config_endpoint(response: Response):
     return values
 
 
-def firebase_claims(token):
-    values = firebase_web_config()
+def firebase_claims(token, admin=False):
+    values = firebase_web_config() if admin else public_google_web_config()
     if not values:
         raise HTTPException(503, 'firebase_unconfigured')
     try:
@@ -671,27 +675,35 @@ def firebase_claims(token):
         raise HTTPException(401, 'invalid_firebase_token') from None
 
 
-def firebase_provider():
-    return 'firebase:' + FIREBASE_WEB['projectId']
+def firebase_provider(admin=False, project=None):
+    return ('firebase-admin:' + project) if admin else 'firebase:' + FIREBASE_WEB['projectId']
 
 
-@router.post('/api/v1/account/firebase/login')
-def firebase_login(body: FirebaseInput, request: Request):
+def _firebase_login(body: FirebaseInput, request: Request, admin=False):
     csrf(request)
-    throttle('firebase:' + client_key(request), 30, 600)
-    claims = firebase_claims(body.idToken)
+    throttle(('firebase-admin:' if admin else 'firebase-public:') + client_key(request), 30, 600)
+    claims = firebase_claims(body.idToken, admin)
     with database() as db:
         db.execute('BEGIN IMMEDIATE')
         if claims['exp'] <= time.time():
             raise HTTPException(401, 'invalid_firebase_token')
         identity = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
-                              (firebase_provider(), claims['sub'])).fetchone()
+                              (firebase_provider(admin, claims['aud']), claims['sub'])).fetchone()
+        if not identity and admin:
+            # Only an already bound legacy UID may use this compatibility path.
+            legacy = db.execute("SELECT identities.user_id, users.email FROM identities JOIN users ON users.id=identities.user_id WHERE provider='firebase' AND subject=?", (claims['sub'],)).fetchone()
+            if legacy and legacy['email'] in ADMINS and legacy['email'] == claims.get('email'):
+                identity = legacy
         if not identity:
+            if admin:
+                raise HTTPException(409, 'admin_identity_link_required')
             # Neither email equality nor Google claims create/merge a BobTV user.
             raise HTTPException(409, 'firebase_link_required')
         user = db.execute('SELECT * FROM users WHERE id=?', (identity['user_id'],)).fetchone()
         if not user or not user['verified']:
             raise HTTPException(403, 'verified_account_required')
+        if admin and user['email'] not in ADMINS:
+            raise HTTPException(403, 'admin_required')
         result = issue_session(db, user['id'], 'firebase')
         audit(db, user['id'], 'firebase-login', user['id'])
     response = JSONResponse({'user': result['user'], 'expiresAt': result['expiresAt']}, headers={'Cache-Control': 'no-store'})
@@ -713,31 +725,35 @@ def fresh_email_session(request):
     return user, digest(token)
 
 
-@router.post('/api/v1/account/firebase/link/start')
-def firebase_link_start(request: Request):
+def _firebase_link_start(request: Request, admin=False):
     csrf(request)
-    if not firebase_web_config():
+    if not (firebase_web_config() if admin else public_google_web_config()):
         raise HTTPException(503, 'firebase_unconfigured')
     user, session = fresh_email_session(request)
-    throttle('firebase-link:' + user['id'], 12, 600)
+    if admin and user['email'] not in ADMINS:
+        raise HTTPException(403, 'admin_required')
+    link_provider = 'firebase_admin_link' if admin else 'firebase_link'
+    throttle(link_provider + ':' + user['id'], 12, 600)
     ticket, now = secrets.token_hex(16), int(time.time())
     with database() as db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('DELETE FROM oauth WHERE expires < ?', (now,))
-        db.execute("DELETE FROM oauth WHERE provider='firebase_link' AND user_id=?", (user['id'],))
+        db.execute('DELETE FROM oauth WHERE provider=? AND user_id=?', (link_provider, user['id']))
         db.execute('INSERT INTO oauth (id,proof,provider,state,nonce,verifier,expires,user_id) VALUES (?,?,?,?,?,?,?,?)',
-                   (ticket, session, 'firebase_link', secrets.token_urlsafe(32), '', '', now + 300, user['id']))
+                   (ticket, session, link_provider, secrets.token_urlsafe(32), '', '', now + 300, user['id']))
     return JSONResponse({'ticket': ticket, 'expiresAt': now + 300,
                          'target': {'id': user['id'], 'email': user['email']}}, headers={'Cache-Control': 'no-store'})
 
 
-@router.post('/api/v1/account/firebase/link/confirm')
-def firebase_link_confirm(body: FirebaseLinkInput, request: Request):
+def _firebase_link_confirm(body: FirebaseLinkInput, request: Request, admin=False):
     csrf(request)
     if body.confirm is not True:
         raise HTTPException(400, 'explicit_confirmation_required')
     user, session = fresh_email_session(request)
-    claims = firebase_claims(body.idToken)
+    claims = firebase_claims(body.idToken, admin)
+    if admin and (user['email'] not in ADMINS or claims.get('email') != user['email']):
+        raise HTTPException(403, 'admin_required')
+    link_provider = 'firebase_admin_link' if admin else 'firebase_link'
     if claims['auth_time'] < time.time() - 300:
         raise HTTPException(403, 'google_reauthentication_required')
     with database() as db:
@@ -749,28 +765,76 @@ def firebase_link_confirm(body: FirebaseLinkInput, request: Request):
             raise HTTPException(401, 'invalid_firebase_token')
         if not live or live['id'] != user['id'] or live['disabled'] or not live['verified']:
             raise HTTPException(401, 'login_required')
-        flow = db.execute("SELECT * FROM oauth WHERE id=? AND provider='firebase_link' AND status='pending' AND expires>?",
-                          (body.ticket, int(time.time()))).fetchone()
+        if admin and (live['email'] not in ADMINS or live['email'] != claims.get('email')):
+            raise HTTPException(403, 'admin_required')
+        flow = db.execute("SELECT * FROM oauth WHERE id=? AND provider=? AND status='pending' AND expires>?",
+                          (body.ticket, link_provider, int(time.time()))).fetchone()
         if not flow or flow['user_id'] != user['id'] or not hmac.compare_digest(flow['proof'], session):
             raise HTTPException(409, 'invalid_link_ticket')
         identity = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
-                              (firebase_provider(), claims['sub'])).fetchone()
-        legacy = db.execute("SELECT user_id FROM identities WHERE provider='firebase' AND subject=?", (claims['sub'],)).fetchone()
-        other = db.execute('SELECT subject FROM identities WHERE provider=? AND user_id=?', (firebase_provider(), user['id'])).fetchone()
+                              (firebase_provider(admin, claims['aud']), claims['sub'])).fetchone()
+        legacy = db.execute("SELECT user_id FROM identities WHERE provider='firebase' AND subject=?", (claims['sub'],)).fetchone() if admin else None
+        other = db.execute('SELECT subject FROM identities WHERE provider=? AND user_id=?', (firebase_provider(admin, claims['aud']), user['id'])).fetchone()
         if (identity and identity['user_id'] != user['id'] or legacy and legacy['user_id'] != user['id']
                 or other and other['subject'] != claims['sub']):
             raise HTTPException(409, 'identity_already_linked')
-        db.execute('INSERT OR IGNORE INTO identities VALUES (?,?,?,NULL)', (firebase_provider(), claims['sub'], user['id']))
+        db.execute('INSERT OR IGNORE INTO identities VALUES (?,?,?,NULL)', (firebase_provider(admin, claims['aud']), claims['sub'], user['id']))
         db.execute('DELETE FROM oauth WHERE id=?', (body.ticket,))
         audit(db, user['id'], 'firebase-link', user['id'])
     return JSONResponse({'linked': True}, headers={'Cache-Control': 'no-store'})
+
+
+@router.get('/api/v1/account/google-web/config')
+def public_google_config(response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    values = public_google_web_config()
+    if not values:
+        raise HTTPException(503, 'firebase_unconfigured')
+    return values
+
+
+@router.post('/api/v1/account/google-web/login')
+def public_google_login(body: FirebaseInput, request: Request):
+    return _firebase_login(body, request)
+
+
+@router.post('/api/v1/account/firebase/login')
+def firebase_login(body: FirebaseInput, request: Request):
+    return _firebase_login(body, request, admin=True)
+
+
+@router.post('/api/v1/account/google-web/link/start')
+def public_google_link_start(request: Request):
+    return _firebase_link_start(request)
+
+
+@router.post('/api/v1/account/firebase/link/start')
+def firebase_link_start(request: Request):
+    return _firebase_link_start(request, admin=True)
+
+
+@router.post('/api/v1/account/google-web/link/confirm')
+def public_google_link_confirm(body: FirebaseLinkInput, request: Request):
+    return _firebase_link_confirm(body, request)
+
+
+@router.post('/api/v1/account/firebase/link/confirm')
+def firebase_link_confirm(body: FirebaseLinkInput, request: Request):
+    return _firebase_link_confirm(body, request, admin=True)
+
+
+@router.get('/admin/account-link')
+def admin_account_link_page():
+    from route_lead_review import _csp
+    return FileResponse(BASE / 'account_admin_link.html', headers={'Cache-Control': 'no-store',
+        'Content-Security-Policy': _csp(), 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'})
 
 
 @router.get('/account')
 def web_account_page():
     from route_lead_review import _csp
     return FileResponse(BASE / 'account_web.html', headers={'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow',
-        'Content-Security-Policy': _csp(), 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'})
+        'Content-Security-Policy': _csp(auth_domain=(public_google_web_config() or {}).get('authDomain', '')), 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'})
 
 
 @router.get('/account/app.js')

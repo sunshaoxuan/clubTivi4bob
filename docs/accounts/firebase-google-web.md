@@ -10,21 +10,21 @@
 
 Google 邮箱和名称不会创建、合并、改名或赋予 BobTV 权限。未绑定用户返回 firebase_link_required，继续原邮箱注册/验证，再明确关联。用户前端邮箱验证成功文案为「已注册成功，等待数据包同步」。本改动不增加频道或数据包申请，不创造新的批准/授权状态。
 
-原 Google OAuth 的已绑定身份继续可登录；未绑定身份停止按同邮箱自动合并。Apple/Microsoft 原流程不改。旧 `provider=firebase` 身份没有不可变的项目元数据，不能静默升级为新项目键；需要用户原邮箱近期验证后明确确认，旧 UID 若属其他用户则拒绝，不自动迁移或转移。
+原 Google OAuth 的已绑定身份继续可登录；未绑定身份停止按同邮箱自动合并。Apple/Microsoft 原流程不改。公共身份不复用旧 `provider=firebase`，跨项目相同 UID 相互独立。旧管理员已绑定 UID 仅在原配置项目通过签名校验、原用户仍是有效管理员且已验证 Google 邮箱与原用户相同的情况下继续登录，不创建用户或迁移绑定。管理员新增绑定需要在 `/admin/account-link` 验证现有管理员邮箱并明确确认，保存为 `firebase-admin:<原配置项目>`；普通用户无权关联。
 
 ## 配置、生产影响与回退
 
-`firebase_google_web_enabled` 只有布尔 true 才开启，缺省关闭。固定公开 Web 设置在代码中，无服务端秘密。若现有 `firebase_project_id` 存在且与固定项目不同，失败关闭。原生产配置文件 `/etc/bobtv/accounts.json` 的密钥、邮件配置、所有者、权限、origin 和其他字段均不需要改变。
+`firebase_google_web_enabled` 只有布尔 true 才开启，缺省关闭。固定公开 Web 设置在代码中，无服务端秘密。管理员原 `firebase_api_key`、`firebase_auth_domain`、`firebase_project_id`、`firebase_app_id` 不参与公共配置。原生产配置文件 `/etc/bobtv/accounts.json` 的密钥、邮件配置、所有者、权限、origin 和其他字段均不需要改变。
 
-拟申请的唯一配置差异：在原原生管理员审批下加入 `"firebase_google_web_enabled": true`。这属于生产认证配置变更，本候选没有自行执行。启用前还需要确认旧 Firebase 身份的迁移影响、原邮箱登录确实可用，并完成独立安全复核。
+拟申请的唯一配置差异：在原原生管理员审批下加入 `"firebase_google_web_enabled": true`。这属于生产认证配置变更，本候选没有自行执行。启用前需要确认原邮箱与管理员登录可用，并完成独立安全复核。
 
-注意：本次替换旧 Firebase 管理员入口的自动按邮箱关联语义。旧 Firebase 登录在开关关闭时不可新建会话；已发出的原 BobTV 会话和邮箱/native 已关联 OAuth 登录仍有效。开启后，旧 Firebase 用户仍需一次明确绑定，不能用旧式自动关联作为回滚措施。
+管理员仍使用 `/api/v1/account/firebase/*`，完全独立于公共开关；公共页面改用 `/api/v1/account/google-web/*`。两个入口各选服务器配置项目、独立关联 ticket 类型与身份命名空间，不能由请求参数切换项目。原管理员会话、旧绑定以及 native 已绑定登录继续有效。未绑定管理员返回 admin_identity_link_required，使用现有已验证邮箱完成明确关联，不按 Google 邮箱创建权限。
 
-禁用回退：将本开关恢复 false 或移除，Firebase 登录和关联失败关闭，原邮箱登录及既有 BobTV 会话仍可用。新关联记录可以保留，随后重新启用可继续按稳定 UID 登录。代码回退需使用正式已审旧包，保留 accounts.sqlite3，不删用户或身份表；旧代码忽略新 provider 字符串，不能把不同项目按 UID 合并。旧 Firebase 的不安全自动按邮箱行为不会由“仅关闭开关”恢复。
+禁用回退：将公共开关恢复 false 或移除，只关闭公共 Google 登录/关联，原管理员 Firebase、邮箱登录及已发会话继续有效。无需数据库迁移或删除绑定。禁止回退到旧式按邮箱自动授予管理权限的代码。
 
-拟部署运行文件仅 accounts.py、account_web.html、account_web.js、route_lead_review.html、route_lead_review.js。后两份只补首次绑定的账号页入口与错误文案。不会发布客户端、改 EPG/字幕/线路或执行提供方搜索。
+本兼容补丁运行差异为 accounts.py、account_web.js、account_admin_link.html、route_lead_review.py、route_lead_review.html、route_lead_review.js。管理员与公共页面 CSP 各使用自身 authDomain。不会发布客户端、改 EPG/字幕/线路或执行提供方搜索。
 
-当前 resource-lifecycle 激活器 SITE 集合不包含这些账号文件，工作流也没有 auth-only scope，因此不能用其 all/epg_followup 代发，更不能临时扩大白名单。需要原网站发布角色提供现有范围相符的正式通道，并逐文件核现场 before/after、回滚包和仅网站进程恢复；没有该通道就停止生产操作。历史资源 JS 部署脚本只处理三个资源脚本，也不是此账号组通道。
+当前 resource-lifecycle 激活器 SITE 集合不包含这些账号文件，工作流也没有 auth-only scope，因此不能用其 all/epg_followup 代发，更不能临时扩大白名单。需要原网站发布角色提供现有范围相符的正式通道，并逐文件核现场 before/after、回滚包和仅网站进程恢复；没有该通道就停止生产操作。历史资源 JS 部署脚本只处理三个资源脚本。另读 `tools/deploy_accounts.py`：其固定清单缺少本次公共页面和 route-review 文件，且安装会写认证配置、维护 timer、依赖及隐私页面，因此不能作为本次窄范围补丁的原样发布入口。本轮仅核源代码，没有执行脚本、连接生产或改发布范围。
 
 ## 验证
 
@@ -34,7 +34,7 @@ Python 定向覆盖真实 RSA 签名、首次拒绝与明确绑定、重复登�
 
 本地浏览器使用独立无个人数据的 Chromium、回环应用、临时数据库、本地生成 RSA token 和 Firebase SDK 替身，实际操作 `/account` 完成邮箱验证、明确关联、退出及再次登录。测试中 signInProvider 为替身，不能算真实 Google 登录、Google Console 配置或正式域名验收。没有使用真实账号、Token 或生产验证码。
 
-上线门禁：最新 head 的 CI 和独立安全复核通过，正式发布通道/逐文件回滚批准齐全，另行批准上述认证开关；部署后用授权测试账号在正式 HTTPS 页面验证原邮箱、真实 Google 首次明确关联/重复登录/退出、普通账号不能访问管理接口、关闭开关后旧登录继续可用。没有这些证据不写上线完成。
+上线门禁：最新 head 的 CI 和独立安全复核通过，正式发布通道/逐文件回滚批准齐全，另行批准上述认证开关；部署后用授权测试账号在 Safari 和 Chromium 的正式 HTTPS 页面分别验证原管理员已绑定 Google、原邮箱、真实公共 Google 首次明确关联/重复登录/退出、普通账号不能访问管理接口、关闭开关后旧登录继续可用。没有这些证据不写上线完成。
 
 ## 平台边界与控制台
 

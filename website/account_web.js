@@ -1,6 +1,9 @@
 'use strict';
+const googleFlow = window.location.pathname === '/admin/account-link' ? 'firebase' : 'google-web';
 const $ = id => document.getElementById(id);
 const ERRORS = {
+  admin_identity_link_required: '请先验证现有管理员邮箱，再明确关联管理员 Google 身份。',
+  admin_required: '仅现有管理员账号可关联该入口。',
   firebase_link_required: '请先通过邮箱验证登录 BobTV，再明确关联 Google。',
   email_reauthentication_required: '请重新输入邮箱验证码，再关联 Google。',
   google_reauthentication_required: '请重新验证 Google 账号后再关联。',
@@ -63,16 +66,16 @@ async function google(link) {
     const provider = new firebase.auth.GoogleAuthProvider();
     provider.setCustomParameters({prompt: 'select_account'});
     const result = await client.signInWithPopup(provider);
-    const ticket = link ? await api('firebase/link/start', {}) : null;
+    const ticket = link ? await api(googleFlow + '/link/start', {}) : null;
     if (link) {
       if (!ticket.target || typeof ticket.target.id !== 'string' || typeof ticket.target.email !== 'string') throw new Error('关联目标无法核实，请重新开始。');
       if (!window.confirm('将 Google 账号 ' + (result.user.email || '') + ' 关联到 BobTV 账号 ' + ticket.target.email + '？')) return;
     }
     const idToken = await result.user.getIdToken(true);
     if (link) {
-      await api('firebase/link/confirm', {ticket: ticket.ticket, idToken, confirm: true});
+      await api(googleFlow + '/link/confirm', {ticket: ticket.ticket, idToken, confirm: true});
       status('Google 账号已关联。');
-    } else { await api('firebase/login', {idToken}); status('已登录。'); }
+    } else { await api(googleFlow + '/login', {idToken}); status('已登录。'); }
     await refresh();
   } finally { await client.signOut().catch(() => {}); }
 }
@@ -90,7 +93,7 @@ $('logout').onclick = () => action(async () => {
   await api('logout', {}); if (auth) await auth.signOut(); me = null; paint(); status('已退出登录。');
 });
 (async () => {
-  firebaseConfig = await api('firebase/config').catch(e => { if (e.code === 'firebase_unconfigured') return null; throw e; });
+  firebaseConfig = await api(googleFlow + '/config').catch(e => { if (e.code === 'firebase_unconfigured') return null; throw e; });
   if (firebaseConfig) {
     try { await sdk(); } catch (e) { status(e.message); }
   }

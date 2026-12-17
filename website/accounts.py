@@ -727,7 +727,8 @@ def firebase_link_start(request: Request):
         db.execute("DELETE FROM oauth WHERE provider='firebase_link' AND user_id=?", (user['id'],))
         db.execute('INSERT INTO oauth (id,proof,provider,state,nonce,verifier,expires,user_id) VALUES (?,?,?,?,?,?,?,?)',
                    (ticket, session, 'firebase_link', secrets.token_urlsafe(32), '', '', now + 300, user['id']))
-    return JSONResponse({'ticket': ticket, 'expiresAt': now + 300}, headers={'Cache-Control': 'no-store'})
+    return JSONResponse({'ticket': ticket, 'expiresAt': now + 300,
+                         'target': {'id': user['id'], 'email': user['email']}}, headers={'Cache-Control': 'no-store'})
 
 
 @router.post('/api/v1/account/firebase/link/confirm')

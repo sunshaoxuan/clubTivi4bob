@@ -64,7 +64,10 @@ async function google(link) {
     provider.setCustomParameters({prompt: 'select_account'});
     const result = await client.signInWithPopup(provider);
     const ticket = link ? await api('firebase/link/start', {}) : null;
-    if (link && !window.confirm('将 Google 账号 ' + (result.user.email || '') + ' 关联到 BobTV 账号 ' + me.email + '？')) return;
+    if (link) {
+      if (!ticket.target || typeof ticket.target.id !== 'string' || typeof ticket.target.email !== 'string') throw new Error('关联目标无法核实，请重新开始。');
+      if (!window.confirm('将 Google 账号 ' + (result.user.email || '') + ' 关联到 BobTV 账号 ' + ticket.target.email + '？')) return;
+    }
     const idToken = await result.user.getIdToken(true);
     if (link) {
       await api('firebase/link/confirm', {ticket: ticket.ticket, idToken, confirm: true});

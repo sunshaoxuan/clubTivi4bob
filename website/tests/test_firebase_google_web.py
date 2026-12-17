@@ -222,3 +222,23 @@ def test_certificate_download_size_is_bounded(env,monkeypatch):
     monkeypatch.setattr(a,'_firebase_keys',{'keys':{},'expires':0})
     monkeypatch.setattr(a,'urlopen',lambda *args,**kwargs:Response())
     with pytest.raises(ValueError,match='public_key_body_limit'):a.firebase_keys()
+
+def test_ticket_target_is_authoritative_after_shared_cookie_changes_account(google):
+    env,token,_,_=google;c,sent,_=env
+    def email_cookie(email):
+        assert c.post('/api/v1/account/email/code',json={'email':email}).status_code==200
+        r=c.post('/api/v1/account/email/verify',headers=headers(),json={'email':email,'code':sent[-1][1]})
+        assert r.status_code==200
+        return r.json()['user']
+    first=email_cookie('first-tab@example.com')
+    cached=c.get('/api/v1/account/me').json()
+    second=email_cookie('second-tab@example.com')
+    start=c.post('/api/v1/account/firebase/link/start',headers=headers(),json={})
+    assert start.status_code==200
+    assert start.json()['target']=={'id':second['id'],'email':second['email']}
+    assert start.json()['target']['id']!=cached['id']
+    result=c.post('/api/v1/account/firebase/link/confirm',headers=headers(),json={'ticket':start.json()['ticket'],'idToken':token(),'confirm':True})
+    assert result.status_code==200
+    with a.database() as db:
+        assert db.execute('select user_id from identities where provider=?',(a.firebase_provider(),)).fetchone()[0]==second['id']
+        assert db.execute('select count(*) from identities where user_id=?',(first['id'],)).fetchone()[0]==0

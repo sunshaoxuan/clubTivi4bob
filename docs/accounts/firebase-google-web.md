@@ -6,7 +6,7 @@
 
 服务器验证 RS256、公钥 kid、精确 issuer/audience、exp/iat/auth_time、1–128 字符 subject、Google sign_in_provider 与 email_verified。公钥仅取固定 Google 公共证书地址，缓存遵守 max-age，上限六小时，未知 kid 刷新有六十秒下限、响应有大小限制。Firebase 撤销/禁用的实时查验不在本方案中；签名 token 有效期内，BobTV 自身的禁用/撤权仍每次生效。
 
-身份键为 `(firebase:bobtv-8c79f, uid)`，沿用现有 identities 主键。绑定要求当前 BobTV 邮箱会话五分钟内重新验证、本人在页面明确确认、同源 Origin、绑定当前用户与会话的五分钟一次性 ticket。ticket 使用既有 oauth 表，不增加列或新数据库迁移。BEGIN IMMEDIATE 内重新检查会话、用户、ticket、冲突和 token 有效期。单个 UID 不能绑定其他用户，同一用户不能用第二个 Google UID 覆盖原关联。
+身份键为 `(firebase:bobtv-8c79f, uid)`，沿用现有 identities 主键。绑定要求当前 BobTV 邮箱会话五分钟内重新验证、本人在页面明确确认、同源 Origin、绑定当前用户与会话的五分钟一次性 ticket。ticket 使用既有 oauth 表，不增加列或新数据库迁移；响应携带服务端确认的目标账号，确认框只使用该目标，防止另一标签页切换共享 Cookie 后误显示旧账号。BEGIN IMMEDIATE 内重新检查会话、用户、ticket、冲突和 token 有效期。单个 UID 不能绑定其他用户，同一用户不能用第二个 Google UID 覆盖原关联。
 
 Google 邮箱和名称不会创建、合并、改名或赋予 BobTV 权限。未绑定用户返回 firebase_link_required，继续原邮箱注册/验证，再明确关联。用户前端邮箱验证成功文案为「已注册成功，等待数据包同步」。本改动不增加频道或数据包申请，不创造新的批准/授权状态。
 

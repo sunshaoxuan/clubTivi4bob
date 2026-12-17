@@ -1,0 +1,100 @@
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / 'website'), str(ROOT / 'production' / 'catalog')]
+import accounts as a
+import route_lead_review as r
+from catalog_inventory import database as inventory
+
+OLD = 'https://dead.example.org/live/index.m3u8'
+TOKEN = 'http://reseller.example.net/iptv/RNBUC63FFUYGWE/559/index.m3u8'
+BARE = 'http://203.0.113.9:8080/HBO/index.m3u8'
+sha = lambda url: hashlib.sha256(url.encode()).hexdigest()
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    path = tmp_path / 'config.json'
+    path.write_text(json.dumps({'secret': 's' * 64, 'smtp_password': 'test-only'}))
+    data = tmp_path / 'data'
+    data.mkdir()
+    monkeypatch.setenv('BOBTV_ACCOUNTS_CONFIG', str(path))
+    monkeypatch.setenv('BOBTV_DATA_DIR', str(data))
+    monkeypatch.setattr(a, 'ADMINS', frozenset({'boss@example.com'}))
+    sent = []
+    monkeypatch.setattr(a, 'send_code', lambda email, code: sent.append((email, code)))
+    with inventory(data) as conn:
+        conn.execute('CREATE TABLE IF NOT EXISTS catalog_channel_routes (digest TEXT PRIMARY KEY, channel_id TEXT, state TEXT NOT NULL, reason TEXT NOT NULL, signature TEXT NOT NULL)')
+        conn.execute("INSERT INTO routes(digest,name,url,group_name,source,received) VALUES(?,'Kino',?,'g','s',1)", (sha(OLD), OLD))
+        conn.execute("INSERT INTO catalog_channel_routes VALUES(?,'c','assigned','existing-assignment','sig')", (sha(OLD),))
+        conn.commit()
+    r.seed([{'channelId': 'c', 'name': 'Kino', 'url': TOKEN, 'source': 'lead'},
+            {'channelId': 'c', 'name': 'Kino', 'url': BARE, 'source': 'lead'}],
+           data, verifier=lambda url: url == TOKEN, framer=lambda url, target: None)
+    app = FastAPI()
+    app.include_router(a.router)
+    return TestClient(app, base_url=a.origin()), sent, data
+
+
+def login(env, email):
+    c, sent, _ = env
+    c.post('/api/v1/account/email/code', json={'email': email})
+    token = c.post('/api/v1/account/email/verify', json={'email': email, 'code': sent[-1][1]}).json()['token']
+    return {'Authorization': 'Bearer ' + token}
+
+
+def routes(data):
+    with inventory(data) as conn:
+        return {row['url']: (row['blocked'], row['channel_id'], row['reason']) for row in
+                conn.execute('SELECT r.url,r.blocked,m.channel_id,m.reason FROM routes r JOIN catalog_channel_routes m USING(digest)')}
+
+
+def test_admin_only_and_nothing_published_by_default(env):
+    c, _, data = env
+    assert c.get('/api/v1/admin/route-leads').status_code == 401
+    assert c.get('/api/v1/admin/route-leads', headers=login(env, 'person@example.com')).status_code == 403
+    page = c.get('/admin/route-leads')
+    assert page.status_code == 200 and "img-src 'self'" in page.headers['content-security-policy']
+    leads = c.get('/api/v1/admin/route-leads', headers=login(env, 'boss@example.com')).json()['leads']
+    assert {(l['reason'], l['group'], l['playable'], l['status']) for l in leads} == {
+        ('token', 'example.net', 1, 'pending'), ('bare_ip', 'bare IP', 0, 'pending')}
+    assert r.apply(data) == {'added': 0, 'withdrawn': 0, 'skipped': 0}
+    assert set(routes(data)) == {OLD}
+
+
+def test_approval_publishes_and_withdrawal_blocks_again(env):
+    c, _, data = env
+    admin = login(env, 'boss@example.com')
+    ids = {l['url']: l['id'] for l in c.get('/api/v1/admin/route-leads', headers=admin).json()['leads']}
+    assert c.post('/api/v1/admin/route-leads/decision', headers=admin, json={'ids': [ids[TOKEN]], 'status': 'bogus'}).status_code == 422
+    assert c.post('/api/v1/admin/route-leads/decision', headers=admin, json={'ids': [ids[TOKEN]], 'status': 'approved'}).json() == {'changed': 1}
+    assert r.apply(data)['added'] == 1
+    assert routes(data)[TOKEN] == (0, 'c', 'administrator-approved-lead')
+    assert routes(data)[OLD][0] == 0
+    c.post('/api/v1/admin/route-leads/decision', headers=admin, json={'ids': [ids[TOKEN]], 'status': 'rejected'})
+    assert r.apply(data)['withdrawn'] == 1
+    assert routes(data)[TOKEN][0] == 1
+    c.post('/api/v1/admin/route-leads/decision', headers=admin, json={'ids': [ids[TOKEN]], 'status': 'approved'})
+    assert r.apply(data)['added'] == 1 and routes(data)[TOKEN][0] == 0
+    csv = c.get('/api/v1/admin/route-leads.csv', headers=admin)
+    assert csv.status_code == 200 and TOKEN in csv.text and 'approved' in csv.text
+
+
+def test_unappliable_approval_is_not_retried_or_withdrawn_from_another_channel(env):
+    c, _, data = env
+    with r.database(data) as conn:
+        conn.execute("UPDATE leads SET channel_id='missing' WHERE url=?", (BARE,))
+    lead = next(l for l in c.get('/api/v1/admin/route-leads', headers=login(env, 'boss@example.com')).json()['leads'] if l['url'] == BARE)
+    r.decide([lead['id']], 'approved', 'boss@example.com', data)
+    assert r.apply(data) == {'added': 0, 'withdrawn': 0, 'skipped': 1}
+    assert r.apply(data) == {'added': 0, 'withdrawn': 0, 'skipped': 0}
+    r.decide([lead['id']], 'rejected', 'boss@example.com', data)
+    assert r.apply(data) == {'added': 0, 'withdrawn': 0, 'skipped': 0}
+    assert set(routes(data)) == {OLD}

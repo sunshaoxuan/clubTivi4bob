@@ -1,0 +1,19 @@
+[Unit]
+Description=Publish BobTV routes an administrator approved by hand
+
+[Service]
+Type=oneshot
+User=bobtv
+Group=bobtv
+WorkingDirectory=/opt/bobtv/site
+Environment=BOBTV_DATA_DIR=/var/lib/bobtv
+ExecStart=/opt/bobtv/venv/bin/python /opt/bobtv/site/route_lead_review.py apply
+TimeoutStartSec=900
+MemoryMax=256M
+Nice=10
+UMask=0022
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/bobtv

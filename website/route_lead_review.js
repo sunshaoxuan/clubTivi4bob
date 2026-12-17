@@ -6,6 +6,7 @@ const PROVIDERS = {google: '使用 Google 登录', microsoft: '使用 Microsoft 
 let firebaseAuth = null;
 const ERRORS = {login_required: '请先登录', admin_required: '该账号不是管理员，无法进入。', sso_required: '请通过单点登录（Google / Microsoft）进入管理页面。',
   provider_unconfigured: '该登录方式尚未配置', rate_limited: '操作过于频繁，请稍后重试', invalid_firebase_token: '登录凭证无效，请重试',
+  admin_identity_link_required: '请先前往管理员关联页，验证现有管理员邮箱并确认关联 Google。',
   firebase_unconfigured: '单点登录尚未配置', firebase_link_required: '请先前往账号页，通过邮箱验证后明确关联 Google。', 'auth/unauthorized-domain': 'Firebase 拒绝登录：本网域尚未获得授权。',
   'auth/popup-blocked': '请允许弹出登录窗口', 'auth/popup-closed-by-user': '登录窗口已关闭', 'auth/cancelled-popup-request': '登录已取消'};
 const MISMATCH = /不符|错误|占位|广告|测试图|未授权|试用/;

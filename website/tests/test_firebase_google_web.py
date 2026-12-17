@@ -24,19 +24,19 @@ def google(env,monkeypatch):
 
 def headers(h=None):return {**(h or {}),'Origin':a.origin()}
 def bind(c,h,token):
-    ticket=c.post('/api/v1/account/firebase/link/start',headers=headers(h),json={})
+    ticket=c.post('/api/v1/account/google-web/link/start',headers=headers(h),json={})
     assert ticket.status_code==200,ticket.text
-    return c.post('/api/v1/account/firebase/link/confirm',headers=headers(h),json={'ticket':ticket.json()['ticket'],'idToken':token,'confirm':True})
+    return c.post('/api/v1/account/google-web/link/confirm',headers=headers(h),json={'ticket':ticket.json()['ticket'],'idToken':token,'confirm':True})
 
 def test_first_and_repeated_login_requires_explicit_binding_and_logout(google):
     env,token,_,_=google;c,_,_=env;t=token()
-    assert c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':t}).status_code==409
+    assert c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':t}).status_code==409
     with a.database() as db:assert db.execute('SELECT count(*) FROM users').fetchone()[0]==0
     user,h=login(env,'member@example.com')
-    assert c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':t}).status_code==409
+    assert c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':t}).status_code==409
     assert bind(c,h,t).status_code==200
     for _ in range(2):
-        r=c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':t});assert r.status_code==200
+        r=c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':t});assert r.status_code==200
         assert r.json()['user']['id']==user['user']['id'] and not r.json()['user']['admin'] and 'token' not in r.json()
         assert all(s in r.headers['set-cookie'] for s in ['Secure','HttpOnly','SameSite=lax'])
     assert c.get('/api/v1/account/me').status_code==200
@@ -51,7 +51,7 @@ def test_claim_email_cannot_select_or_elevate_account(google):
     boss,bh=login(env,'sunsx@outlook.com');member,h=login(env,'member@example.com')
     t=token(email='sunsx@outlook.com')
     assert bind(c,h,t).status_code==200
-    r=c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':t})
+    r=c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':t})
     assert r.json()['user']['id']==member['user']['id'] and not r.json()['user']['admin']
     assert c.get('/api/v1/admin/users').status_code==403
     assert c.get('/api/v1/account/me',headers=bh).json()['id']==boss['user']['id']
@@ -65,26 +65,26 @@ def test_claim_email_cannot_select_or_elevate_account(google):
 ])
 def test_wrong_or_expired_signed_claims_are_rejected(google,change):
     env,token,_,_=google;c,_,_=env
-    r=c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':token(**change)})
+    r=c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':token(**change)})
     assert r.status_code==401 and r.json()=={'detail':'invalid_firebase_token'}
     with a.database() as db:assert db.execute('select count(*) from users').fetchone()[0]==0
 
 def test_signature_and_algorithm_are_verified(google):
     env,token,_,other=google;c,_,_=env
-    assert c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':token(signer=other)}).status_code==401
+    assert c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':token(signer=other)}).status_code==401
     wrong=a.jwt.encode({'sub':'fake'},'synthetic-hmac-key-with-at-least-thirty-two-characters',algorithm='HS256',headers={'kid':'test'})
-    assert c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':wrong}).status_code==401
+    assert c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':wrong}).status_code==401
 
 def test_link_requires_fresh_email_reauth_and_explicit_confirmation(google):
     env,token,_,_=google;c,_,_=env
     user,h=login(env)
-    start=c.post('/api/v1/account/firebase/link/start',headers=headers(h),json={});ticket=start.json()['ticket']
+    start=c.post('/api/v1/account/google-web/link/start',headers=headers(h),json={});ticket=start.json()['ticket']
     body={'ticket':ticket,'idToken':token(),'confirm':False}
-    assert c.post('/api/v1/account/firebase/link/confirm',headers=headers(h),json=body).status_code==400
-    assert c.post('/api/v1/account/firebase/link/confirm',headers={'Origin':'https://evil.example',**h},json={**body,'confirm':True}).status_code==403
+    assert c.post('/api/v1/account/google-web/link/confirm',headers=headers(h),json=body).status_code==400
+    assert c.post('/api/v1/account/google-web/link/confirm',headers={'Origin':'https://evil.example',**h},json={**body,'confirm':True}).status_code==403
     with a.database() as db:db.execute('UPDATE sessions SET created=?',(int(time.time())-301,))
-    assert c.post('/api/v1/account/firebase/link/start',headers=headers(h),json={}).status_code==403
-    assert c.post('/api/v1/account/firebase/link/confirm',headers=headers(h),json={**body,'confirm':True}).status_code==403
+    assert c.post('/api/v1/account/google-web/link/start',headers=headers(h),json={}).status_code==403
+    assert c.post('/api/v1/account/google-web/link/confirm',headers=headers(h),json={**body,'confirm':True}).status_code==403
 
 def test_expired_google_auth_cannot_link_even_with_fresh_id_token(google):
     env,token,_,_=google;c,_,_=env;_,h=login(env)
@@ -93,11 +93,11 @@ def test_expired_google_auth_cannot_link_even_with_fresh_id_token(google):
 
 def test_binding_ticket_is_one_use_and_bound_to_session_and_user(google):
     env,token,_,_=google;c,_,_=env;_,h=login(env);_,other=login(env,'other@example.com')
-    ticket=c.post('/api/v1/account/firebase/link/start',headers=headers(h),json={}).json()['ticket']
+    ticket=c.post('/api/v1/account/google-web/link/start',headers=headers(h),json={}).json()['ticket']
     body={'ticket':ticket,'idToken':token(),'confirm':True}
-    assert c.post('/api/v1/account/firebase/link/confirm',headers=headers(other),json=body).status_code==409
-    assert c.post('/api/v1/account/firebase/link/confirm',headers=headers(h),json=body).status_code==200
-    assert c.post('/api/v1/account/firebase/link/confirm',headers=headers(h),json=body).status_code==409
+    assert c.post('/api/v1/account/google-web/link/confirm',headers=headers(other),json=body).status_code==409
+    assert c.post('/api/v1/account/google-web/link/confirm',headers=headers(h),json=body).status_code==200
+    assert c.post('/api/v1/account/google-web/link/confirm',headers=headers(h),json=body).status_code==409
     assert bind(c,other,token()).status_code==409
     assert bind(c,h,token()).status_code==200
     assert bind(c,h,token(uid='another-google')).status_code==409
@@ -105,35 +105,35 @@ def test_binding_ticket_is_one_use_and_bound_to_session_and_user(google):
 
 def test_concurrent_linking_is_atomic(google):
     env,token,_,_=google;c,_,_=env;u1,h1=login(env,'one@example.com');u2,h2=login(env,'two@example.com');t=token()
-    tickets=[c.post('/api/v1/account/firebase/link/start',headers=headers(h),json={}).json()['ticket'] for h in [h1,h2]]
+    tickets=[c.post('/api/v1/account/google-web/link/start',headers=headers(h),json={}).json()['ticket'] for h in [h1,h2]]
     def finish(i):
         with TestClient(c.app,base_url=a.origin()) as client:
-            return client.post('/api/v1/account/firebase/link/confirm',headers=headers([h1,h2][i]),json={'ticket':tickets[i],'idToken':t,'confirm':True}).status_code
+            return client.post('/api/v1/account/google-web/link/confirm',headers=headers([h1,h2][i]),json={'ticket':tickets[i],'idToken':t,'confirm':True}).status_code
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:assert sorted(pool.map(finish,[0,1]))==[200,409]
     with a.database() as db:assert db.execute('select count(*) from identities').fetchone()[0]==1
 
 def test_feature_disable_and_reenable_preserves_email_accounts_and_binding(google):
     env,token,_,_=google;c,_,path=env;_,h=login(env);assert bind(c,h,token()).status_code==200
     cfg=json.loads(path.read_text());cfg['firebase_google_web_enabled']=False;path.write_text(json.dumps(cfg))
-    assert c.get('/api/v1/account/firebase/config').status_code==503
-    assert c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':token()}).status_code==503
+    assert c.get('/api/v1/account/google-web/config').status_code==503
+    assert c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':token()}).status_code==503
     assert c.get('/api/v1/account/me',headers=h).status_code==200
     assert login(env,'still-email@example.com')[0]['user']['verified']
     cfg['firebase_google_web_enabled']=True;path.write_text(json.dumps(cfg))
-    assert c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':token()}).status_code==200
+    assert c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':token()}).status_code==200
 
 @pytest.mark.parametrize('bad',['tiny','x'*8193,{'synthetic':'token'}])
 def test_invalid_token_input_is_not_echoed(google,bad):
     env,_,_,_=google;c,_,_=env
-    r=c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':bad})
+    r=c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':bad})
     assert r.status_code==422 and r.json()=={'detail':'invalid_account_input'}
 
 def test_disabled_and_unverified_bobtv_accounts_cannot_sign_in(google):
     env,token,_,_=google;c,_,_=env;user,h=login(env);assert bind(c,h,token()).status_code==200
     with a.database() as db:db.execute('UPDATE users SET disabled=1')
-    assert c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':token()}).status_code==403
+    assert c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':token()}).status_code==403
     with a.database() as db:db.execute('UPDATE users SET disabled=0,verified=0')
-    assert c.post('/api/v1/account/firebase/login',headers=headers(),json={'idToken':token()}).status_code==403
+    assert c.post('/api/v1/account/google-web/login',headers=headers(),json={'idToken':token()}).status_code==403
 
 def test_web_page_has_safe_headers_no_inline_code_and_no_embedded_keys_or_tokens(google):
     env,_,_,_=google;c,_,_=env;r=c.get('/account')
@@ -141,32 +141,32 @@ def test_web_page_has_safe_headers_no_inline_code_and_no_embedded_keys_or_tokens
     assert 'no-store' in r.headers['cache-control'] and 'noindex' in r.headers['x-robots-tag']
     assert 'onload=' not in r.text and 'firebase-app-compat.js' not in r.text
     assert c.get('/account/app.js').status_code==200
-    assert set(c.get('/api/v1/account/firebase/config').json())==set(a.FIREBASE_WEB)
+    assert set(c.get('/api/v1/account/google-web/config').json())==set(a.FIREBASE_WEB)
 
 @pytest.mark.parametrize('flag',[None,False,'true',1])
 def test_google_feature_is_strict_opt_in(env,flag):
     c,_,path=env;cfg=json.loads(path.read_text())
     if flag is not None:cfg['firebase_google_web_enabled']=flag
     path.write_text(json.dumps(cfg))
-    assert c.get('/api/v1/account/firebase/config').status_code==503
+    assert c.get('/api/v1/account/google-web/config').status_code==503
     assert c.get('/account').status_code==200
     assert c.get('/api/v1/account/config').json()['email']
 
-def test_legacy_uid_cannot_be_reassigned_to_different_account(google):
+def test_legacy_admin_uid_does_not_collide_with_public_project_uid(google):
     env,token,_,_=google;c,_,_=env;one,h1=login(env,'one@example.com');two,h2=login(env,'two@example.com')
     with a.database() as db:db.execute('INSERT INTO identities VALUES (?,?,?,NULL)',('firebase','firebase-user',one['user']['id']))
-    assert bind(c,h2,token()).status_code==409
-    assert bind(c,h1,token()).status_code==200
+    assert bind(c,h2,token()).status_code==200
+    assert bind(c,h1,token()).status_code==409
 
-def test_project_configuration_mismatch_disables_new_flow(google):
+def test_admin_project_configuration_does_not_disable_public_flow(google):
     env,_,_,_=google;c,_,path=env;cfg=json.loads(path.read_text());cfg['firebase_project_id']='different-project';path.write_text(json.dumps(cfg))
-    assert c.get('/api/v1/account/firebase/config').status_code==503
+    assert c.get('/api/v1/account/google-web/config').json()['projectId']==a.FIREBASE_WEB['projectId']
 
 def test_expired_binding_ticket_does_not_modify_identity(google):
     env,token,_,_=google;c,_,_=env;_,h=login(env)
-    ticket=c.post('/api/v1/account/firebase/link/start',headers=headers(h),json={}).json()['ticket']
+    ticket=c.post('/api/v1/account/google-web/link/start',headers=headers(h),json={}).json()['ticket']
     with a.database() as db:db.execute('UPDATE oauth SET expires=0')
-    assert c.post('/api/v1/account/firebase/link/confirm',headers=headers(h),json={'ticket':ticket,'idToken':token(),'confirm':True}).status_code==409
+    assert c.post('/api/v1/account/google-web/link/confirm',headers=headers(h),json={'ticket':ticket,'idToken':token(),'confirm':True}).status_code==409
     with a.database() as db:assert db.execute('select count(*) from identities').fetchone()[0]==0
 
 def test_original_google_oidc_cannot_auto_merge_matching_email(google,monkeypatch):
@@ -233,12 +233,124 @@ def test_ticket_target_is_authoritative_after_shared_cookie_changes_account(goog
     first=email_cookie('first-tab@example.com')
     cached=c.get('/api/v1/account/me').json()
     second=email_cookie('second-tab@example.com')
-    start=c.post('/api/v1/account/firebase/link/start',headers=headers(),json={})
+    start=c.post('/api/v1/account/google-web/link/start',headers=headers(),json={})
     assert start.status_code==200
     assert start.json()['target']=={'id':second['id'],'email':second['email']}
     assert start.json()['target']['id']!=cached['id']
-    result=c.post('/api/v1/account/firebase/link/confirm',headers=headers(),json={'ticket':start.json()['ticket'],'idToken':token(),'confirm':True})
+    result=c.post('/api/v1/account/google-web/link/confirm',headers=headers(),json={'ticket':start.json()['ticket'],'idToken':token(),'confirm':True})
     assert result.status_code==200
     with a.database() as db:
         assert db.execute('select user_id from identities where provider=?',(a.firebase_provider(),)).fetchone()[0]==second['id']
         assert db.execute('select count(*) from identities where user_id=?',(first['id'],)).fetchone()[0]==0
+
+
+def configure_admin(env):
+    c, _, path = env
+    cfg = json.loads(path.read_text())
+    cfg.update(firebase_api_key='synthetic', firebase_auth_domain='legacy-project.firebaseapp.com',
+               firebase_project_id='legacy-project', firebase_app_id='synthetic')
+    path.write_text(json.dumps(cfg))
+
+
+def admin_token(token, **kw):
+    return token(email='sunsx@outlook.com', aud='legacy-project',
+                 iss='https://securetoken.google.com/legacy-project', **kw)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_admin_public_flags_projects_and_existing_sessions_are_independent(google, enabled):
+    env, token, _, _ = google
+    c, _, path = env
+    configure_admin(env)
+    boss, h = login(env, 'sunsx@outlook.com')
+    with a.database() as db:
+        db.execute('INSERT INTO identities VALUES (?,?,?,NULL)', ('firebase', 'firebase-user', boss['user']['id']))
+    cfg = json.loads(path.read_text()); cfg['firebase_google_web_enabled'] = enabled; path.write_text(json.dumps(cfg))
+    assert c.get('/api/v1/account/firebase/config').json()['projectId'] == 'legacy-project'
+    assert c.get('/api/v1/account/google-web/config').status_code == (200 if enabled else 503)
+    assert c.post('/api/v1/account/firebase/login', headers=headers(), json={'idToken': admin_token(token)}).status_code == 200
+    assert c.get('/api/v1/admin/users').status_code == 200
+    assert c.get('/api/v1/account/me', headers=h).status_code == 200
+    assert c.post('/api/v1/account/firebase/login', headers=headers(), json={'idToken': token()}).status_code == 401
+    assert c.post('/api/v1/account/google-web/login', headers=headers(), json={'idToken': admin_token(token)}).status_code == (401 if enabled else 503)
+    with a.database() as db:
+        assert db.execute('SELECT count(*) FROM identities').fetchone()[0] == 1
+
+
+def test_unbound_admin_requires_existing_email_proof_and_cross_flow_tickets_fail(google):
+    env, token, _, _ = google
+    c, _, _ = env
+    configure_admin(env)
+    assert c.post('/api/v1/account/firebase/login', headers=headers(), json={'idToken': admin_token(token)}).json()['detail'] == 'admin_identity_link_required'
+    with a.database() as db:
+        assert db.execute('SELECT count(*) FROM users').fetchone()[0] == 0
+    _, member = login(env, 'member@example.com')
+    assert c.post('/api/v1/account/firebase/link/start', headers=headers(member), json={}).status_code == 403
+    boss, h = login(env, 'sunsx@outlook.com')
+    public = c.post('/api/v1/account/google-web/link/start', headers=headers(h), json={}).json()['ticket']
+    body = {'ticket':public, 'idToken':admin_token(token), 'confirm':True}
+    assert c.post('/api/v1/account/firebase/link/confirm', headers=headers(h), json=body).status_code == 409
+    start = c.post('/api/v1/account/firebase/link/start', headers=headers(h), json={}).json()
+    assert start['target']['id'] == boss['user']['id']
+    body['ticket'] = start['ticket']
+    assert c.post('/api/v1/account/firebase/link/confirm', headers=headers(h), json=body).status_code == 200
+    assert c.post('/api/v1/account/firebase/login', headers=headers(), json={'idToken':admin_token(token)}).status_code == 200
+    with a.database() as db:
+        assert db.execute('SELECT provider FROM identities').fetchone()[0] == 'firebase-admin:legacy-project'
+
+
+def test_equal_raw_uid_in_different_projects_does_not_cross_accounts(google):
+    env, token, _, _ = google
+    c, _, _ = env
+    configure_admin(env)
+    boss, h = login(env, 'sunsx@outlook.com')
+    with a.database() as db:
+        db.execute('INSERT INTO identities VALUES (?,?,?,NULL)', ('firebase', 'firebase-user', boss['user']['id']))
+    member, mh = login(env, 'member@example.com')
+    assert bind(c, mh, token()).status_code == 200
+    public = c.post('/api/v1/account/google-web/login', headers=headers(), json={'idToken':token()})
+    assert public.json()['user']['id'] == member['user']['id']
+    assert not public.json()['user']['admin']
+    admin = c.post('/api/v1/account/firebase/login', headers=headers(), json={'idToken':admin_token(token)})
+    assert admin.json()['user']['id'] == boss['user']['id']
+
+
+def test_csp_and_link_page_use_their_own_project(google):
+    env, _, _, _ = google
+    c, _, _ = env
+    configure_admin(env)
+    assert 'frame-src https://legacy-project.firebaseapp.com;' in c.get('/admin/account-link').headers['content-security-policy']
+    assert 'frame-src https://bobtv-8c79f.firebaseapp.com;' in c.get('/account').headers['content-security-policy']
+    assert '/admin/account-link' in c.get('/admin/route-leads').text
+
+
+def test_admin_link_requires_same_verified_admin_email_and_confirmation(google):
+    env, token, _, _ = google
+    c, _, _ = env
+    configure_admin(env)
+    _, h = login(env, 'sunsx@outlook.com')
+    ticket = c.post('/api/v1/account/firebase/link/start', headers=headers(h), json={}).json()['ticket']
+    body = {'ticket':ticket, 'idToken':admin_token(token), 'confirm':False}
+    assert c.post('/api/v1/account/firebase/link/confirm', headers=headers(h), json=body).status_code == 400
+    body.update(confirm=True, idToken=token(email='different@example.com', aud='legacy-project', iss='https://securetoken.google.com/legacy-project'))
+    assert c.post('/api/v1/account/firebase/link/confirm', headers=headers(h), json=body).status_code == 403
+    body['idToken'] = token()
+    assert c.post('/api/v1/account/firebase/link/confirm', headers=headers(h), json=body).status_code == 401
+    with a.database() as db:
+        assert db.execute('SELECT count(*) FROM identities').fetchone()[0] == 0
+
+
+def test_public_binding_and_session_survive_administrator_config_removal(google):
+    env, token, _, _ = google
+    c, _, path = env
+    configure_admin(env)
+    user, h = login(env, 'member@example.com')
+    assert bind(c, h, token()).status_code == 200
+    assert c.post('/api/v1/account/google-web/login', headers=headers(), json={'idToken':token()}).status_code == 200
+    cfg = json.loads(path.read_text())
+    for key in ('firebase_api_key', 'firebase_project_id', 'firebase_app_id', 'firebase_auth_domain'):
+        cfg.pop(key)
+    path.write_text(json.dumps(cfg))
+    assert c.get('/api/v1/account/firebase/config').status_code == 503
+    assert c.get('/api/v1/account/me').json()['id'] == user['user']['id']
+    assert c.post('/api/v1/account/google-web/login', headers=headers(), json={'idToken':token()}).status_code == 200

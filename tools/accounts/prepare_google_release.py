@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import tarfile
+import zlib
 
 FILES = ('website/accounts.py', 'website/account_web.html', 'website/account_web.js',
          'website/account_admin_link.html', 'website/route_lead_review.py',
@@ -67,7 +68,7 @@ def build(repo, sha):
                      'production_approved': False, 'production_modified': False}
 
 
-def preflight(manifest, archive, baseline, recovery):
+def preflight(manifest, archive, baseline, recovery, repo):
     """Validate technical evidence only. A valid result never authorizes execution."""
     if not isinstance(manifest, dict) or not isinstance(baseline, dict):
         raise ValueError('evidence_missing')
@@ -79,6 +80,9 @@ def preflight(manifest, archive, baseline, recovery):
     candidate = unpack(archive, FILES)
     if manifest.get('archive_sha256') != digest(archive) or manifest.get('files') != {n:digest(v) for n,v in candidate.items()}:
         raise ValueError('candidate_hash_mismatch')
+    _, trusted = build(repo, sha)
+    if trusted['files'] != manifest['files']:
+        raise ValueError('source_identity_mismatch')
     # There is no install path. Receipt identifiers are for later independent
     # human verification; accepting a string never claims that verification.
     for key in ('formal_role_receipt', 'exclusive_maintenance_receipt', 'secure_recovery_receipt', 'safe_login_recovery_receipt'):
@@ -151,8 +155,8 @@ def main():
             if args.baseline is None or args.recovery is None:
                 raise ValueError('evidence_missing')
             print(json.dumps(preflight(json.loads((args.directory/'manifest.json').read_text()),
-                (args.directory/'candidate.tar.gz').read_bytes(), json.loads(args.baseline.read_text()), args.recovery.read_bytes())))
-    except (ValueError, OSError, tarfile.TarError, subprocess.SubprocessError, TypeError, KeyError):
+                (args.directory/'candidate.tar.gz').read_bytes(), json.loads(args.baseline.read_text()), args.recovery.read_bytes(), args.repo)))
+    except (ValueError, OSError, tarfile.TarError, EOFError, zlib.error, subprocess.SubprocessError, TypeError, KeyError):
         # No paths, original exceptions, baselines or tokens in failure output.
         print(json.dumps({'status':'blocked','reason':'invalid_or_missing_handoff_evidence','production_modified':False}))
         return 2

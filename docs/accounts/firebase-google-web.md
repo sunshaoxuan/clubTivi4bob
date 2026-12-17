@@ -24,7 +24,7 @@
 
 ## 可执行的离线交付准备
 
-`tools/accounts/prepare_google_release.py` 提供 build / preflight 两个本机入口，仅生成工件与技术前检结果，没有网络、安装、SSH、systemctl 或授权能力。build 从固定 Git SHA 取精确七文件并给逐文件摘要；不会覆盖原交接目录。preflight 绑定包/提交/现场摘要、存在性/元数据、配置原开关/元数据、网站原状态、已核加载范围及恢复包。缺项或漂移拒绝，不输出原异常、路径或凭据。恢复计划保留原 active 或 inactive 状态及缺文件状态，不依据 timer enabled 猜测启动状态。
+`tools/accounts/prepare_google_release.py` 提供 build / preflight 两个本机入口，仅生成工件与技术前检结果，没有网络、安装、SSH、systemctl 或授权能力。build 从固定 Git SHA 取精确七文件并给逐文件摘要；不会覆盖原交接目录。preflight 从指定的可信本地仓库复核具名提交的七文件真实字节，再绑定包/提交/现场摘要、存在性/元数据、配置原开关/元数据、网站原状态、已核加载范围及恢复包。缺项或漂移拒绝，不输出原异常、路径或凭据；gzip 截断、压缩损坏也返回相同的脱敏 blocked JSON。恢复计划保留原 active 或 inactive 状态及缺文件状态，不依据 timer enabled 猜测启动状态。
 
 即便技术前检通过也始终输出 `production_approved:false`。审批回执编号需由正式网站发布角色独立确认真实性与权限，不因输入一个编号获得批准。工具不修改或绕过现行发布校验器/白名单，不安装常驻权限，不替代正式维护流程。原 resource-lifecycle 通道不接纳账号组，旧 deploy_accounts.py 还会写其他配置/任务，均不原样执行。
 

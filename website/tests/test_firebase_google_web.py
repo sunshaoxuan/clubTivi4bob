@@ -387,3 +387,18 @@ def test_one_dedicated_identity_has_one_owner_across_admin_and_public_flows(goog
     assert login(env,'sunsx@outlook.com')[0]['user']['admin']
     with a.database() as db:
         assert db.execute('SELECT count(*) FROM identities').fetchone()[0] == 1
+
+
+def test_existing_conflicting_dedicated_project_mappings_require_review_not_login(google):
+    env, token, _, _ = google
+    c, _, _ = env
+    boss, bh=login(env,'sunsx@outlook.com');member,mh=login(env,'member@example.com')
+    with a.database() as db:
+        db.execute('INSERT INTO identities VALUES (?,?,?,NULL)',('firebase-admin:bobtv-8c79f','firebase-user',boss['user']['id']))
+        db.execute('INSERT INTO identities VALUES (?,?,?,NULL)',('firebase:bobtv-8c79f','firebase-user',member['user']['id']))
+    for flow in ('firebase','google-web'):
+        result=c.post('/api/v1/account/'+flow+'/login',headers=headers(),json={'idToken':admin_token(token)})
+        assert result.status_code==409 and result.json()['detail']=='identity_already_linked'
+    assert c.get('/api/v1/admin/users',headers=bh).status_code==200
+    assert c.get('/api/v1/account/me',headers=mh).status_code==200
+    with a.database() as db:assert db.execute('SELECT count(*) FROM identities').fetchone()[0]==2

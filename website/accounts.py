@@ -686,6 +686,10 @@ def _firebase_login(body: FirebaseInput, request: Request, admin=False):
             raise HTTPException(401, 'invalid_firebase_token')
         identity = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
                               (firebase_provider(), claims['sub'])).fetchone()
+        previous = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
+                              ('firebase-admin:' + FIREBASE_WEB['projectId'], claims['sub'])).fetchone()
+        if identity and previous and identity['user_id'] != previous['user_id']:
+            raise HTTPException(409, 'identity_already_linked')
         if not identity:
             if admin:
                 raise HTTPException(409, 'admin_identity_link_required')

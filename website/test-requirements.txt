@@ -1,0 +1,4 @@
+-r requirements.txt
+# The existing production-origin catalog regression imports this parser.
+# Keep this test-only dependency out of the auth deployment environment.
+m3u-ipytv==1.0.2

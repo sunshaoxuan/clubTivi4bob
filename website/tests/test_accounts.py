@@ -195,6 +195,10 @@ def test_real_signed_oidc_validation(env, monkeypatch, bad):
     encoded = a.jwt.encode(claims, other if bad == 'signature' else key, algorithm='RS256')
     monkeypatch.setattr(a, 'post_provider', lambda *args: {'id_token': encoded})
     monkeypatch.setattr(a.jwt, 'PyJWKClient', lambda *args, **kw: SimpleNamespace(get_signing_key_from_jwt=lambda token: SimpleNamespace(key=key.public_key())))
+    if not bad:
+        existing, _ = login(env, 'person@gmail.com')
+        with a.database() as db:
+            db.execute('INSERT INTO identities VALUES (?,?,?,NULL)', ('google', 'google-subject', existing['user']['id']))
     r = c.get('/api/v1/account/oauth/google/callback', params={'state': row['state'], 'code': 'exchanged-code'})
     assert r.status_code == (400 if bad else 200)
     result = c.post('/api/v1/account/oauth/poll', json={'ticket': tid, 'proof': proof})

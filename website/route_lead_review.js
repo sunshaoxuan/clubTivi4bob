@@ -1,61 +1,147 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const STATUS = {pending:'待核准', approved:'已核准', rejected:'已拒绝'};
-const REASON = {token:'带令牌', bare_ip:'裸 IP', unlisted_origin:'未列名单来源'};
-let leads = [];
-function status(m){ $('status').textContent = m; }
-async function api(path, method='GET', body){
-  const r = await fetch('/api/v1/'+path, {method, credentials:'same-origin', cache:'no-store', headers: body?{'Content-Type':'application/json'}:{}, body: body?JSON.stringify(body):undefined});
-  const data = await r.json().catch(()=>({}));
-  if(r.status===401){ const e=Error('login'); e.login=true; throw e; }
-  if(!r.ok) throw Error(r.status===403?'该账号没有管理员权限':(data.detail||'请求失败'));
+const STATUS = {pending: '待核准', approved: '已核准', rejected: '已拒绝'};
+const REASON = {token: '带令牌', bare_ip: '裸 IP', unlisted_origin: '来源未列名单'};
+const PROVIDERS = {google: '使用 Google 登录', microsoft: '使用 Microsoft 登录', apple: '使用 Apple 登录'};
+const ERRORS = {login_required: '请先登录', admin_required: '该账号不是管理员，无法进入。', sso_required: '请通过单点登录（Google / Microsoft）进入管理页面。',
+  provider_unconfigured: '该登录方式尚未配置', rate_limited: '操作过于频繁，请稍后重试'};
+const MISMATCH = /不符|错误|占位|广告|测试图|未授权|试用/;
+let leads = [], filter = '', generation = 0;
+
+function status(message) { $('status').textContent = message || ''; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function tag(text, cls) { return el('span', 'tag ' + (cls || ''), text); }
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api/v1/' + path, {method, credentials: 'same-origin', cache: 'no-store',
+    headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = Error(ERRORS[data.detail] || (typeof data.detail === 'string' ? data.detail : '请求失败')); e.code = data.detail; throw e; }
   return data;
 }
-function el(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!==undefined)e.textContent=text; return e; }
-function tag(text, cls){ return el('span','tag '+(cls||''),text); }
-async function decide(ids, next){
-  if(!ids.length) return;
-  if(next==='approved' && ids.length>1 && !confirm(`核准 ${ids.length} 条线路进入公开目录？`)) return;
-  try{ const r=await api('admin/route-leads/decision','POST',{ids,status:next}); status(`已更新 ${r.changed} 条`); await load(); }catch(e){ status(e.message); }
-}
-function row(l){
-  const d=el('div','lead');
-  if(l.frame){ const img=el('img'); img.loading='lazy'; img.alt=l.channel+' 画面'; img.src=`/api/v1/admin/route-leads/${l.id}/frame`; d.append(img); }
-  else d.append(el('div','noframe', l.playable?'未截到画面':'无法播放'));
-  const info=el('div');
-  const title=el('div'); title.append(el('strong',null,l.channel+' ')); 
-  title.append(tag(STATUS[l.status], l.status==='approved'?'approved':''), tag(REASON[l.reason]||l.reason,'warn'),
-    tag(l.playable===1?'复测能播':l.playable===0?'复测不能播':'未复测', l.playable===1?'ok':'bad'));
-  if(l.content) title.append(tag(l.content, /不符|广告|黑屏|静态|错误|占位/.test(l.content)?'bad':''));
-  if(l.published) title.append(tag('已在目录','ok'));
-  if(l.outcome.startsWith('skip:')) title.append(tag('未能加入：'+l.outcome.slice(5),'bad'));
-  info.append(title, el('div','url',l.url), el('div','url','来源：'+l.source));
-  if(l.decidedBy) info.append(el('div','url',`${STATUS[l.status]}：${l.decidedBy} ${new Date(l.decidedAt*1000).toLocaleString()}`));
-  d.append(info);
-  const a=el('div','actions');
-  for(const [s,label] of [['approved','核准'],['rejected','拒绝'],['pending','改回待核准']]){
-    if(l.status===s) continue; const b=el('button',null,label); b.onclick=()=>decide([l.id],s); a.append(b);
+
+async function showSignin(message) {
+  $('review').hidden = true; $('session').hidden = true; $('signin').hidden = false; status(message);
+  const config = await api('account/config').catch(() => ({}));
+  $('providers').replaceChildren();
+  for (const p of ['google', 'microsoft', 'apple']) {
+    if (!config[p]) continue;
+    const b = el('button', 'button primary', PROVIDERS[p]); b.type = 'button';
+    b.onclick = () => providerLogin(p).catch(e => status(e.message));
+    $('providers').append(b);
   }
-  d.append(a); return d;
+  $('provider-hint').hidden = $('providers').children.length > 0;
 }
-function render(){
-  const fs=$('filter-status').value, fp=$('filter-playable').checked;
-  const shown=leads.filter(l=>(!fs||l.status===fs)&&(!fp||l.playable===1));
-  const groups=new Map(); for(const l of shown){ if(!groups.has(l.group))groups.set(l.group,[]); groups.get(l.group).push(l); }
-  $('summary').textContent=`共 ${leads.length} 条：待核准 ${leads.filter(l=>l.status==='pending').length}，已核准 ${leads.filter(l=>l.status==='approved').length}，已拒绝 ${leads.filter(l=>l.status==='rejected').length}；复测能播 ${leads.filter(l=>l.playable===1).length}。当前显示 ${shown.length} 条。`;
-  const open=new Set([...document.querySelectorAll('details[open]')].map(d=>d.dataset.group));
+
+async function providerLogin(provider) {
+  // A client-held proof binds the one-time login ticket to this browser.
+  const b64 = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+  const proof = b64(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(proof))));
+  const win = window.open('about:blank', '_blank'); if (!win) throw Error('请允许弹出登录窗口');
+  let start;
+  try { start = await api('account/oauth/start', 'POST', {provider, proof: challenge}); win.location = start.url; } catch (e) { win.close(); throw e; }
+  status('请在新窗口完成登录…');
+  const run = ++generation;
+  for (let i = 0; i < 100 && run === generation; i++) {
+    await new Promise(r => setTimeout(r, 3000));
+    const result = await api('account/oauth/poll', 'POST', {ticket: start.ticket, proof});
+    if (!result.pending) { win.close(); status(''); await enter(); return; }
+  }
+  throw Error('登录已过期，请重试');
+}
+
+async function enter() {
+  try {
+    const me = await api('account/me');
+    leads = (await api('admin/route-leads')).leads;
+    $('who').textContent = me.email || ''; $('session').hidden = false;
+    $('signin').hidden = true; $('review').hidden = false; render();
+  } catch (e) {
+    if (e.code === 'sso_required' || e.code === 'admin_required') await api('account/logout', 'POST').catch(() => {});
+    await showSignin(e.code === 'login_required' ? '' : e.message);
+  }
+}
+
+async function decide(ids, next) {
+  if (!ids.length) return;
+  if (next === 'approved' && ids.length > 1 && !confirm(`确认核准 ${ids.length} 条线路进入公开目录？`)) return;
+  try {
+    const r = await api('admin/route-leads/decision', 'POST', {ids, status: next});
+    status(next === 'approved' ? `已核准 ${r.changed} 条，约 10 分钟内进入目录。` : `已更新 ${r.changed} 条。`);
+    leads = (await api('admin/route-leads')).leads; render();
+  } catch (e) { if (e.code === 'login_required' || e.code === 'sso_required') await showSignin(e.message); else status(e.message); }
+}
+
+function matches(l) { return l.playable === 1 && l.content.includes('相符') && !MISMATCH.test(l.content); }
+
+function card(l) {
+  const c = el('article', 'card ' + l.status);
+  const f = el('div', 'frame');
+  if (l.frame) {
+    const a = el('a'); a.href = `/api/v1/admin/route-leads/${l.id}/frame`; a.target = '_blank'; a.rel = 'noopener';
+    const img = el('img'); img.loading = 'lazy'; img.alt = l.channel + ' 截图'; img.src = a.href; a.append(img); f.append(a);
+  } else f.append(el('span', null, l.playable === 1 ? '未截到画面' : '无法播放'));
+  f.append(tag(STATUS[l.status], 'state' + (l.status === 'approved' ? ' lilac' : '')));
+  c.append(f);
+  const b = el('div', 'body');
+  b.append(el('h3', null, l.channel));
+  const t = el('div', 'tags');
+  t.append(tag(l.playable === 1 ? '复测能播' : l.playable === 0 ? '复测不能播' : '未复测', l.playable === 1 ? 'ok' : 'bad'));
+  if (l.content) t.append(tag(l.content, MISMATCH.test(l.content) ? 'bad' : l.content.includes('相符') ? 'ok' : 'warn'));
+  t.append(tag(REASON[l.reason] || l.reason, 'warn'));
+  if (l.published) t.append(tag('已在目录', 'ok'));
+  if (l.outcome && l.outcome.startsWith('skip:')) t.append(tag('未能加入：' + l.outcome.slice(5), 'bad'));
+  b.append(t);
+  const u = el('div', 'url', l.url); u.title = l.url; b.append(u);
+  if (l.decidedBy) b.append(el('div', 'decided', `${STATUS[l.status]} · ${l.decidedBy} · ${new Date(l.decidedAt * 1000).toLocaleString()}`));
+  const a = el('div', 'actions');
+  for (const [s, label] of [['approved', '核准'], ['rejected', '拒绝'], ['pending', '待定']]) {
+    if (l.status === s) continue;
+    const btn = el('button', s === 'approved' ? 'approve' : '', label); btn.type = 'button'; btn.onclick = () => decide([l.id], s); a.append(btn);
+  }
+  b.append(a); c.append(b);
+  return c;
+}
+
+function stat(value, label, accent) { const s = el('div', 'stat' + (accent ? ' accent' : '')); s.append(el('b', null, value), el('span', null, label)); return s; }
+
+function render() {
+  const count = f => leads.filter(f).length;
+  $('stats').replaceChildren(stat(leads.length, '线路总数'), stat(count(l => l.status === 'pending'), '待核准', true),
+    stat(count(l => l.status === 'approved'), '已核准'), stat(count(l => l.playable === 1), '复测能播'), stat(count(matches), '画面相符'));
+  const q = $('search').value.trim().toLowerCase();
+  const shown = leads.filter(l => (!filter || l.status === filter) && (!$('playable').checked || l.playable === 1) &&
+    (!$('matching').checked || matches(l)) && (!q || [l.channel, l.url, l.source, l.group].join(' ').toLowerCase().includes(q)));
+  const groups = new Map();
+  for (const l of shown) { if (!groups.has(l.group)) groups.set(l.group, []); groups.get(l.group).push(l); }
+  const open = new Set([...document.querySelectorAll('details.group[open]')].map(d => d.dataset.group));
   $('groups').replaceChildren();
-  for(const [g,list] of [...groups].sort((a,b)=>b[1].length-a[1].length)){
-    const det=el('details'); det.dataset.group=g; det.open=open.has(g);
-    const s=el('summary'); s.append(el('strong',null,g), el('span','meta',`${list.length} 条 · 能播 ${list.filter(l=>l.playable===1).length} · 已核准 ${list.filter(l=>l.status==='approved').length}`));
-    const acts=el('span','actions');
-    const ok=el('button',null,'整组核准（能播的）'); ok.onclick=e=>{e.preventDefault(); decide(list.filter(l=>l.playable===1&&l.status!=='approved').map(l=>l.id),'approved');};
-    const no=el('button',null,'整组拒绝'); no.onclick=e=>{e.preventDefault(); decide(list.filter(l=>l.status!=='rejected').map(l=>l.id),'rejected');};
-    acts.append(ok,no); s.append(acts); det.append(s);
-    for(const l of list) det.append(row(l));
-    $('groups').append(det);
+  for (const [g, list] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+    const d = el('details', 'group'); d.dataset.group = g; d.open = open.has(g) || groups.size === 1;
+    const s = el('summary');
+    const all = leads.filter(l => l.group === g), done = all.filter(l => l.status !== 'pending').length;
+    s.append(el('h2', null, g), el('span', 'meta', `${list.length} 条 · 能播 ${list.filter(l => l.playable === 1).length} · 画面相符 ${list.filter(matches).length} · 已核准 ${list.filter(l => l.status === 'approved').length}`));
+    const p = el('span', 'progress'); const i = el('i'); i.style.width = `${Math.round(100 * done / all.length)}%`; p.append(i); p.title = `已处理 ${done}/${all.length}`; s.append(p);
+    const bulk = el('span', 'bulk');
+    const ok = el('button', 'button primary small', '核准画面相符的'); ok.type = 'button';
+    ok.onclick = e => { e.preventDefault(); decide(list.filter(l => matches(l) && l.status !== 'approved').map(l => l.id), 'approved'); };
+    const every = el('button', 'button secondary small', '整组核准'); every.type = 'button';
+    every.onclick = e => { e.preventDefault(); decide(list.filter(l => l.playable === 1 && l.status !== 'approved').map(l => l.id), 'approved'); };
+    const no = el('button', 'button secondary small', '整组拒绝'); no.type = 'button';
+    no.onclick = e => { e.preventDefault(); decide(list.filter(l => l.status !== 'rejected').map(l => l.id), 'rejected'); };
+    bulk.append(ok, every, no); s.append(bulk); d.append(s);
+    const cards = el('div', 'cards'); for (const l of list) cards.append(card(l)); d.append(cards);
+    $('groups').append(d);
   }
+  $('empty').hidden = shown.length > 0;
 }
-async function load(){ leads=(await api('admin/route-leads')).leads; render(); }
-$('filter-status').onchange=render; $('filter-playable').onchange=render;
-(async()=>{ try{ await load(); $('review').hidden=false; }catch(e){ if(e.login) $('login').hidden=false; else status(e.message); } })();
+
+for (const b of $('status-filter').querySelectorAll('button')) b.onclick = () => {
+  filter = b.dataset.status;
+  for (const x of $('status-filter').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+  render();
+};
+$('search').oninput = render; $('playable').onchange = render; $('matching').onchange = render;
+$('logout').onclick = async () => { await api('account/logout', 'POST').catch(() => {}); location.reload(); };
+enter();

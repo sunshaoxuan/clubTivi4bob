@@ -43,11 +43,19 @@ def env(tmp_path, monkeypatch):
     return TestClient(app, base_url=a.origin()), sent, data
 
 
-def login(env, email):
+def login(env, email, method='google'):
+    """An email-code login; with a provider, also a session as single sign-on would issue it."""
     c, sent, _ = env
+    with a.database() as db:
+        user = db.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()
+        if user and method != 'email':
+            return {'Authorization': 'Bearer ' + a.issue_session(db, user['id'], method)['token']}
     c.post('/api/v1/account/email/code', json={'email': email})
-    token = c.post('/api/v1/account/email/verify', json={'email': email, 'code': sent[-1][1]}).json()['token']
-    return {'Authorization': 'Bearer ' + token}
+    value = c.post('/api/v1/account/email/verify', json={'email': email, 'code': sent[-1][1]}).json()
+    if method != 'email':
+        with a.database() as db:
+            value = a.issue_session(db, value['user']['id'], method)
+    return {'Authorization': 'Bearer ' + value['token']}
 
 
 def routes(data):
@@ -60,6 +68,9 @@ def test_admin_only_and_nothing_published_by_default(env):
     c, _, data = env
     assert c.get('/api/v1/admin/route-leads').status_code == 401
     assert c.get('/api/v1/admin/route-leads', headers=login(env, 'person@example.com')).status_code == 403
+    refused = c.get('/api/v1/admin/route-leads', headers=login(env, 'boss@example.com', 'email'))
+    assert refused.status_code == 403 and refused.json()['detail'] == 'sso_required'
+    assert c.get('/api/v1/admin/route-leads', headers=login(env, 'boss@example.com', 'microsoft')).status_code == 200
     page = c.get('/admin/route-leads')
     assert page.status_code == 200 and "img-src 'self'" in page.headers['content-security-policy']
     leads = c.get('/api/v1/admin/route-leads', headers=login(env, 'boss@example.com')).json()['leads']

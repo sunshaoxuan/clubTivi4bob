@@ -170,7 +170,8 @@ def apply(directory=None, now=None):
 
 def _admin(request):
     from accounts import current
-    return current(request, admin=True)
+    # Only the listed administrators, and only in a session opened through single sign-on.
+    return current(request, admin=True, sso=True)
 
 
 def _public(row):

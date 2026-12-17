@@ -38,7 +38,7 @@ def login(env, email='person@example.com'):
 
 def test_optional_no_secrets_or_implicit_admin(env):
     c, _, _ = env
-    assert c.get('/api/v1/account/config').json() == {'email': True, 'google': True, 'apple': False, 'optional': True}
+    assert c.get('/api/v1/account/config').json() == {'email': True, 'google': True, 'apple': False, 'microsoft': False, 'optional': True}
     assert c.get('/api/v1/account/me').status_code == 401
     assert c.get('/api/v1/admin/users').status_code == 401
     r = c.get('/admin')
@@ -222,3 +222,36 @@ def test_apple_refresh_encrypted_and_revoke_failure_preserves_account(env, monke
     assert c.delete('/api/v1/account/me', headers=headers).status_code == 200
     assert calls[0][0] == 'https://appleid.apple.com/auth/revoke'
     assert calls[0][1]['token'] == 'refresh-secret'
+
+
+@pytest.mark.parametrize('bad', [None, 'work_tenant', 'issuer', 'no_email'])
+def test_microsoft_personal_account_sign_in_opens_an_sso_session(env, monkeypatch, bad):
+    from types import SimpleNamespace
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    c, _, path = env
+    values = json.loads(path.read_text()); values.update(microsoft_client_id='ms-client', microsoft_client_secret='ms-secret'); path.write_text(json.dumps(values))
+    proof = 'w' * 43
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(proof.encode()).digest()).decode().rstrip('=')
+    start = c.post('/api/v1/account/oauth/start', json={'provider': 'microsoft', 'proof': challenge})
+    assert start.status_code == 200 and start.json()['url'].startswith('https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?')
+    tid = start.json()['ticket']
+    with a.database() as db:
+        row = db.execute('SELECT * FROM oauth WHERE id=?', (tid,)).fetchone()
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = int(time.time())
+    claims = {'iss': f'https://login.microsoftonline.com/{a.MICROSOFT_CONSUMERS}/v2.0', 'aud': 'ms-client', 'sub': 'ms-subject',
+              'tid': a.MICROSOFT_CONSUMERS, 'iat': now, 'exp': now + 300, 'nonce': row['nonce'], 'email': 'sunsx@outlook.com', 'name': 'User'}
+    if bad == 'work_tenant': claims['tid'] = '11111111-2222-3333-4444-555555555555'
+    if bad == 'issuer': claims['iss'] = 'https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0'
+    if bad == 'no_email': del claims['email']
+    calls = []
+    monkeypatch.setattr(a, 'post_provider', lambda url, form: calls.append((url, form)) or {'id_token': a.jwt.encode(claims, key, algorithm='RS256')})
+    monkeypatch.setattr(a.jwt, 'PyJWKClient', lambda *args, **kw: SimpleNamespace(get_signing_key_from_jwt=lambda token: SimpleNamespace(key=key.public_key())))
+    r = c.get('/api/v1/account/oauth/microsoft/callback', params={'state': row['state'], 'code': 'exchanged-code'})
+    assert r.status_code == (400 if bad else 200)
+    assert calls[0][0] == 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token' and calls[0][1]['code_verifier']
+    result = c.post('/api/v1/account/oauth/poll', json={'ticket': tid, 'proof': proof})
+    assert result.status_code == (400 if bad else 200)
+    if not bad:
+        with a.database() as db:
+            assert [tuple(row) for row in db.execute('SELECT method FROM sessions')] == [('microsoft',)]

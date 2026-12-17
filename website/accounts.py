@@ -28,6 +28,9 @@ from pydantic import BaseModel, Field
 
 router = APIRouter()
 ADMINS = frozenset({'sunsx@outlook.com', 'sunshaoxuan@gmail.com'})
+SSO_PROVIDERS = ('google', 'apple', 'microsoft')
+# Personal Microsoft accounts only: in that tenant the email claim is the account's own sign-in address.
+MICROSOFT_CONSUMERS = '9188040d-6c67-4c5b-b112-36a304b66dad'
 BASE = Path(__file__).resolve().parent
 SESSION_SECONDS = 30 * 86400
 
@@ -90,6 +93,8 @@ def database():
       CREATE TABLE IF NOT EXISTS account_audit (
         id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, created INTEGER NOT NULL);
     ''')
+    if 'method' not in {row[1] for row in conn.execute('PRAGMA table_info(sessions)')}:
+        conn.execute("ALTER TABLE sessions ADD COLUMN method TEXT NOT NULL DEFAULT 'email'")
     conn.execute('DELETE FROM account_audit WHERE created < ?', (int(time.time()) - 180 * 86400,))
     conn.commit()
     try:
@@ -136,7 +141,7 @@ def csrf(request):
         raise HTTPException(403, 'invalid_origin')
 
 
-def current(request, admin=False):
+def current(request, admin=False, sso=False):
     authorization = request.headers.get('authorization', '')
     bearer = authorization.startswith('Bearer ')
     if authorization and not bearer:
@@ -145,23 +150,26 @@ def current(request, admin=False):
     if not bearer and request.method not in ('GET', 'HEAD'):
         csrf(request)
     with database() as db:
-        row = db.execute('SELECT users.*, sessions.created AS authenticated_at FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND expires>?',
+        row = db.execute('SELECT users.*, sessions.created AS authenticated_at, sessions.method FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND expires>?',
                          (digest(token), int(time.time()))).fetchone()
     if not row or row['disabled']:
         raise HTTPException(401, 'login_required')
     if admin and not (row['verified'] and row['email'] in ADMINS):
         raise HTTPException(403, 'admin_required')
+    if sso and row['method'] not in SSO_PROVIDERS:
+        raise HTTPException(403, 'sso_required')
     return row
 
 
-def issue_session(db, user_id):
+def issue_session(db, user_id, method='email'):
     row = db.execute('SELECT * FROM users WHERE id=?', (user_id,)).fetchone()
     if row['disabled']:
         raise HTTPException(403, 'account_disabled')
     now = int(time.time())
     db.execute('DELETE FROM sessions WHERE expires < ?', (now,))
     token = secrets.token_urlsafe(48)
-    db.execute('INSERT INTO sessions VALUES (?,?,?,?)', (digest(token), user_id, now, now + SESSION_SECONDS))
+    db.execute('INSERT INTO sessions(token_hash,user_id,created,expires,method) VALUES (?,?,?,?,?)',
+               (digest(token), user_id, now, now + SESSION_SECONDS, method))
     return {'token': token, 'expiresAt': now + SESSION_SECONDS, 'user': public_user(row)}
 
 
@@ -185,7 +193,7 @@ class UserInput(EmailInput):
 
 
 class OAuthInput(BaseModel):
-    provider: str = Field(pattern='^(google|apple)$')
+    provider: str = Field(pattern='^(google|apple|microsoft)$')
     proof: str = Field(min_length=43, max_length=128, pattern=r'^[A-Za-z0-9_-]+$')
 
 
@@ -201,6 +209,7 @@ def account_config(response: Response):
     return {'email': bool(c.get('smtp_password') and c.get('secret')),
             'google': bool(c.get('google_client_id') and c.get('google_client_secret') and c.get('secret')),
             'apple': bool(c.get('apple_client_id') and c.get('apple_team_id') and c.get('apple_key_id') and c.get('apple_private_key') and c.get('secret')),
+            'microsoft': bool(c.get('microsoft_client_id') and c.get('microsoft_client_secret') and c.get('secret')),
             'optional': True}
 
 
@@ -340,10 +349,11 @@ def oauth_start(body: OAuthInput, request: Request):
         db.execute('INSERT INTO oauth (id,proof,provider,state,nonce,verifier,expires) VALUES (?,?,?,?,?,?,?)',
                    (ticket, body.proof, body.provider, state, nonce, verifier, int(time.time()) + 300))
     params = {'client_id': c[body.provider + '_client_id'], 'redirect_uri': origin() + '/api/v1/account/oauth/' + body.provider + '/callback',
-              'response_type': 'code', 'scope': 'openid email profile' if body.provider == 'google' else 'name email', 'state': state, 'nonce': nonce}
-    if body.provider == 'google':
+              'response_type': 'code', 'scope': 'name email' if body.provider == 'apple' else 'openid email profile', 'state': state, 'nonce': nonce}
+    if body.provider in ('google', 'microsoft'):
         params.update(code_challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('='), code_challenge_method='S256')
-        endpoint = 'https://accounts.google.com/o/oauth2/v2/auth'
+        endpoint = ('https://accounts.google.com/o/oauth2/v2/auth' if body.provider == 'google'
+                    else 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize')
     else:
         params['response_mode'] = 'form_post'
         endpoint = 'https://appleid.apple.com/auth/authorize'
@@ -363,19 +373,28 @@ def finish_oauth(provider, fields):
             raise ValueError('cancelled')
         c = config()
         form = {'code': fields['code'], 'grant_type': 'authorization_code', 'client_id': c[provider + '_client_id'],
-                'client_secret': c['google_client_secret'] if provider == 'google' else apple_secret(c),
+                'client_secret': apple_secret(c) if provider == 'apple' else c[provider + '_client_secret'],
                 'redirect_uri': origin() + '/api/v1/account/oauth/' + provider + '/callback'}
-        if provider == 'google':
+        if provider in ('google', 'microsoft'):
             form['code_verifier'] = flow['verifier']
-        tokens = post_provider('https://oauth2.googleapis.com/token' if provider == 'google' else 'https://appleid.apple.com/auth/token', form)
-        jwks = jwt.PyJWKClient('https://www.googleapis.com/oauth2/v3/certs' if provider == 'google' else 'https://appleid.apple.com/auth/keys', timeout=10)
+        token_url, keys_url, issuer = {
+            'google': ('https://oauth2.googleapis.com/token', 'https://www.googleapis.com/oauth2/v3/certs', ['https://accounts.google.com', 'accounts.google.com']),
+            'apple': ('https://appleid.apple.com/auth/token', 'https://appleid.apple.com/auth/keys', 'https://appleid.apple.com'),
+            'microsoft': ('https://login.microsoftonline.com/consumers/oauth2/v2.0/token',
+                          'https://login.microsoftonline.com/consumers/discovery/v2.0/keys',
+                          f'https://login.microsoftonline.com/{MICROSOFT_CONSUMERS}/v2.0')}[provider]
+        tokens = post_provider(token_url, form)
+        jwks = jwt.PyJWKClient(keys_url, timeout=10)
         key = jwks.get_signing_key_from_jwt(tokens['id_token']).key
         claims = jwt.decode(tokens['id_token'], key, algorithms=['RS256'], audience=c[provider + '_client_id'],
-                            issuer=['https://accounts.google.com', 'accounts.google.com'] if provider == 'google' else 'https://appleid.apple.com',
-                            options={'require': ['exp', 'iat', 'sub', 'iss', 'aud', 'nonce']})
+                            issuer=issuer, options={'require': ['exp', 'iat', 'sub', 'iss', 'aud', 'nonce']})
         if not hmac.compare_digest(claims['nonce'], flow['nonce']):
             raise ValueError('nonce')
-        if claims.get('email_verified') not in (True, 'true'):
+        if provider == 'microsoft':
+            # Microsoft sends no email_verified; only the personal-account tenant's own address is trusted.
+            if claims.get('tid') != MICROSOFT_CONSUMERS or not claims.get('email'):
+                raise ValueError('unverified')
+        elif claims.get('email_verified') not in (True, 'true'):
             raise ValueError('unverified')
         email = clean_email(claims['email'])
         # External Google emails can be stale even when email_verified is true.
@@ -418,6 +437,11 @@ def google_callback(request: Request):
     return finish_oauth('google', dict(request.query_params))
 
 
+@router.get('/api/v1/account/oauth/microsoft/callback')
+def microsoft_callback(request: Request):
+    return finish_oauth('microsoft', dict(request.query_params))
+
+
 @router.post('/api/v1/account/oauth/apple/callback')
 async def apple_callback(request: Request):
     raw = bytearray()
@@ -443,7 +467,7 @@ def oauth_poll(body: TicketInput, request: Request):
             raise HTTPException(400, 'provider_login_failed')
         if flow['status'] != 'ready':
             return {'pending': True}
-        result = issue_session(db, flow['user_id'])
+        result = issue_session(db, flow['user_id'], flow['provider'])
         db.execute('DELETE FROM oauth WHERE id=?', (body.ticket,))
         response = JSONResponse(result, headers={'Cache-Control': 'no-store'})
         if request.headers.get('origin') == origin():

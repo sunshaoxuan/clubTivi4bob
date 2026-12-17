@@ -35,11 +35,13 @@ CONTROL_HOSTS = ('www.iana.org', 'www.cloudflare.com')
 def renewed_by_client(url):
     """The player opens a fresh session for these, so the stored one may be 404.
 
+    A stored master address is what the player itself opens, so it is checked.
+
     Keep in step with isReviewedRakutenUkMovieSource in hls_buffer_proxy.dart.
     """
     parts = urlsplit(url)
     return (parts.hostname or '').endswith('-rakuten-tv-uk.fast.rakuten.tv') and re.search(
-        r'/production-(?:LiveChannel-\d+|hls-aes128-rtv-\d+-playout)/', parts.path) is not None
+        r'/v1/manifest/[^/]+/production-(?:LiveChannel-\d+|hls-aes128-rtv-\d+-playout)/', parts.path) is not None
 
 
 def schema(conn):
@@ -97,6 +99,18 @@ def record(conn, results, now):
              now if outcome in ('gone', 'no_host') else None))
 
 
+def interleave(rows):
+    """Spread suspected routes among the others, so every batch can show that
+    the network works. A batch of known failures alone proves nothing."""
+    suspected = [row for row in rows if row['failures']]
+    others = [row for row in rows if not row['failures']]
+    if not suspected or not others:
+        return rows
+    ranked = [((i + .5) / len(group), n, row) for n, group in enumerate((suspected, others))
+              for i, row in enumerate(group)]
+    return [row for _, _, row in sorted(ranked, key=lambda item: item[:2])]
+
+
 def run(data_dir=DATA, limit=1200, workers=16, checker=inspect, now=None, recheck=False):
     fixed_now = now
     with (data_dir / 'route-liveness.lock').open('a') as lock:
@@ -110,12 +124,14 @@ def run(data_dir=DATA, limit=1200, workers=16, checker=inspect, now=None, rechec
         with database(data_dir, timeout=LOCK_WAIT) as conn:
             schema(conn)
             # Suspected routes first, so a verdict or a recovery is prompt.
-            rows = conn.execute('''SELECT r.digest,r.url FROM routes r LEFT JOIN route_liveness l USING(digest)
+            rows = conn.execute('''SELECT r.digest,r.url,coalesce(l.failures,0) failures FROM routes r LEFT JOIN route_liveness l USING(digest)
                 WHERE r.blocked=0 AND r.deleted=0 AND r.success_at IS NOT NULL
                   AND (?=0 OR l.failures>0)
-                  AND (l.checked_at IS NULL OR l.checked_at<=?-CASE WHEN l.failures>0 THEN 1500 ELSE 21600 END)
+                  AND (l.checked_at IS NULL OR l.checked_at<=?-CASE WHEN l.failures>0
+                       AND l.checked_at-coalesce(l.first_failure,l.checked_at)<? THEN 1500 ELSE 21600 END)
                 ORDER BY coalesce(l.failures,0)>0 DESC,l.checked_at IS NOT NULL,l.checked_at,r.digest LIMIT ?''',
-                (int(recheck), now, limit)).fetchall()
+                (int(recheck), now, CHANNEL_SPAN, limit)).fetchall()
+            rows = interleave(rows)
         counts = collections.Counter()
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             for start in range(0, len(rows), BATCH):
@@ -124,7 +140,8 @@ def run(data_dir=DATA, limit=1200, workers=16, checker=inspect, now=None, rechec
                 # Losing the network or the resolver midway must not look like dead routes.
                 if checker is inspect and not resolver_works():
                     return {'state': 'resolver_unavailable', 'checked': counts.total(), **counts}
-                if len(outcomes) >= 50 and not recheck and 'ok' not in outcomes:
+                healthy = [o for row, o in zip(batch, outcomes) if not row['failures']]
+                if len(healthy) >= 50 and 'ok' not in healthy:
                     return {'state': 'no_successful_check', 'checked': counts.total(), **counts}
                 now = int(time.time()) if fixed_now is None else fixed_now
                 with database(data_dir, timeout=LOCK_WAIT) as conn:

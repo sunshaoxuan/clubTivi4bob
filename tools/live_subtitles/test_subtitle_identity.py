@@ -24,7 +24,7 @@ class IdentityTests(unittest.TestCase):
     def test_release_year_requires_exact_imdb_title_and_movie_type(self):
         film=dict(title='Nighthawks',year=2020,imdbId='tt6801218')
         exact=dict(id='tt6801218',l='Nighthawks',y=2019,qid='movie')
-        for rows,expected in [([exact],2019),([dict(exact,id='tt0082817')],None),([dict(exact,l='Nighthawks II')],None),([dict(exact,qid='tvSeries')],None)]:
+        for rows,expected in [([exact],2019),([dict(exact,qid='tvMovie')],2019),([dict(exact,id='tt0082817')],None),([dict(exact,l='Nighthawks II')],None),([dict(exact,qid='tvSeries')],None)]:
             with tempfile.TemporaryDirectory() as root,patch('subtitle_identity.read',return_value=dict(d=rows)) as fetch:
                 for _ in range(2):self.assertEqual(release_year(film,root),expected)
                 self.assertEqual(fetch.call_count,1)

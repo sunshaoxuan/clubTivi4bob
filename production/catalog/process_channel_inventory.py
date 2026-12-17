@@ -77,9 +77,22 @@ class _Redirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _clip_key(opener, text, base):
+    """None for a clear playlist, else whether its AES-128 clip key is served."""
+    keys = [line for line in text.splitlines() if line.startswith('#EXT-X-KEY:')]
+    if not keys or 'METHOD=NONE' in keys[-1]: return None
+    uri = re.search(r'URI="([^"]+)"', keys[-1])
+    if 'METHOD=AES-128' not in keys[-1] or not uri: return False
+    url = urljoin(base, uri[1])
+    _public_target(url)
+    with opener.open(urllib.request.Request(url, headers={"User-Agent": "BobTV-Catalog/1.0"}), timeout=6) as response:
+        return len(response.read(17)) == 16
+
+
 def probe(url):
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Redirect(), _HTTPHandler(), _HTTPSHandler())
+        key = None
         for depth in range(4):
             if placeholder_url(url): return False
             _public_target(url)
@@ -92,9 +105,13 @@ def probe(url):
                 text = body.decode("utf-8-sig")
                 targets = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
                 if not targets: return False
+                if "#EXTINF" in text: key = _clip_key(opener, text, base)
                 # Follow the newest segment, avoiding obsolete sliding-window URLs.
                 url = urljoin(base, targets[-1] if "#EXTINF" in text else targets[0])
                 continue
+            if key is not None:
+                # Encrypted clips have no signature; whole cipher blocks and a served key do.
+                return key and len(body) >= 512 and len(body) % 16 == 0 and body[:1] not in (b"<", b"{")
             return len(body) >= 512 and (body[:1] == b"G" or b"ftyp" in body[:32] or b"styp" in body[:32] or b"moof" in body[:32] or b"ID3" in body[:16] or body[:1] == b"\xff")
     except Exception:
         return False

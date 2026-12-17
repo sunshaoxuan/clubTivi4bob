@@ -76,9 +76,10 @@ def plays(url, opener=None):
         return False
 
 
-def add(conn, item, now):
+def add(conn, item, now, *, reason='reviewed-lead-addition', check_origin=True):
+    """check_origin=False only for an address an administrator approved by hand."""
     url = item['url']
-    if not origin_allowed(url):
+    if check_origin and not origin_allowed(url):
         return 'refused_origin'
     digest = hashlib.sha256(url.encode()).hexdigest()
     if conn.execute('SELECT 1 FROM routes WHERE digest=?', (digest,)).fetchone():
@@ -95,7 +96,7 @@ def add(conn, item, now):
                   failure_votes=0, merge_id=None, transferred=0)
     conn.execute(f"INSERT INTO routes({','.join(values)}) VALUES({','.join('?' * len(values))})", list(values.values()))
     conn.execute('INSERT INTO catalog_channel_routes VALUES(?,?,?,?,?)',
-                 (digest, item['channelId'], 'assigned', 'reviewed-lead-addition', template['signature']))
+                 (digest, item['channelId'], 'assigned', reason, template['signature']))
     return 'added'
 
 

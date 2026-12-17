@@ -1,0 +1,8 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BobTV 线路人工核准</title><link rel="stylesheet" href="/admin/accounts.css"><link rel="stylesheet" href="/admin/route-leads.css"><script src="/admin/route-leads.js" defer></script>
+<header><strong>BobTV</strong><span>线路人工核准</span><a href="/admin">用户管理</a></header><main>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="login" hidden><h1>请先登录</h1><p>此页面仅限管理员。请先在 <a href="/admin">管理页面</a> 登录，再回到这里。</p></section>
+<section id="review" hidden><h1>待核准线路</h1>
+<p>这些地址带有账号令牌、使用裸 IP，或来自未列入公开分发平台名单的来源，所以默认不进公开目录。只有在这里核准的才会加入对应频道，核准后约 10 分钟内出现在目录里。撤回核准会再次停用该线路，不删除任何记录。</p>
+<div class="toolbar"><label>状态<select id="filter-status"><option value="">全部</option><option value="pending">待核准</option><option value="approved">已核准</option><option value="rejected">已拒绝</option></select></label><label class="check"><input id="filter-playable" type="checkbox">只看能播的</label><a class="button" href="/api/v1/admin/route-leads.csv">导出清单</a></div>
+<p id="summary"></p><div id="groups"></div></section></main></html>

@@ -522,3 +522,8 @@ def update_user(uid: str, body: UserInput, request: Request):
             db.execute('DELETE FROM oauth WHERE user_id=?', (uid,))
         audit(db, actor['id'], 'update', uid)
         return public_user(db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone())
+
+
+# Administrator approval of replacement routes; its handlers check admin access per request.
+from route_lead_review import router as _route_lead_router  # noqa: E402
+router.include_router(_route_lead_router)

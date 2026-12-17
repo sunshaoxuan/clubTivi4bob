@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply administrator route approvals every few minutes
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

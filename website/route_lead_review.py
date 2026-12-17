@@ -187,10 +187,20 @@ class Decision(BaseModel):
     status: str
 
 
+def _csp():
+    # The Firebase web SDK signs in through Google in a popup from the shared project's auth domain.
+    from accounts import firebase_web_config
+    auth_domain = (firebase_web_config() or {}).get('authDomain', '')
+    frame = f" frame-src https://{auth_domain};" if re.fullmatch(r'[a-z0-9.-]+', auth_domain) else ''
+    return ("default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self'; "
+            "img-src 'self' data: https://*.googleusercontent.com; "
+            "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com;"
+            f"{frame} base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+
+
 @router.get('/admin/route-leads')
 def page():
-    return FileResponse(BASE / 'route_lead_review.html', headers={**_HEADERS,
-        'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+    return FileResponse(BASE / 'route_lead_review.html', headers={**_HEADERS, 'Content-Security-Policy': _csp()})
 
 
 @router.get('/admin/route-leads.js')

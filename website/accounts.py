@@ -28,7 +28,11 @@ from pydantic import BaseModel, Field
 
 router = APIRouter()
 ADMINS = frozenset({'sunsx@outlook.com', 'sunshaoxuan@gmail.com'})
-SSO_PROVIDERS = ('google', 'apple', 'microsoft')
+SSO_PROVIDERS = ('google', 'apple', 'microsoft', 'firebase')
+FIREBASE_CERTS = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+# Administrators sign in to the shared Firebase project with Google only.
+FIREBASE_SSO = ('google.com',)
+_firebase_keys = {'expires': 0.0, 'keys': {}}
 # Personal Microsoft accounts only: in that tenant the email claim is the account's own sign-in address.
 MICROSOFT_CONSUMERS = '9188040d-6c67-4c5b-b112-36a304b66dad'
 BASE = Path(__file__).resolve().parent
@@ -551,3 +555,88 @@ def update_user(uid: str, body: UserInput, request: Request):
 # Administrator approval of replacement routes; its handlers check admin access per request.
 from route_lead_review import router as _route_lead_router  # noqa: E402
 router.include_router(_route_lead_router)
+
+
+def firebase_web_config():
+    """Public web settings of the shared Firebase project, or None when not configured."""
+    c = config()
+    values = {'apiKey': c.get('firebase_api_key'), 'authDomain': c.get('firebase_auth_domain'),
+              'projectId': c.get('firebase_project_id'), 'appId': c.get('firebase_app_id')}
+    return values if all(values.values()) and c.get('secret') else None
+
+
+def firebase_keys():
+    now = time.time()
+    if _firebase_keys['keys'] and _firebase_keys['expires'] > now:
+        return _firebase_keys['keys']
+    from cryptography import x509
+    with urlopen(UrlRequest(FIREBASE_CERTS), timeout=10) as response:
+        certs = json.loads(response.read())
+        age = re.search(r'max-age=(\d+)', response.headers.get('Cache-Control', ''))
+    _firebase_keys['keys'] = {kid: x509.load_pem_x509_certificate(pem.encode()).public_key() for kid, pem in certs.items()}
+    _firebase_keys['expires'] = now + min(int(age[1]) if age else 3600, 6 * 3600)
+    return _firebase_keys['keys']
+
+
+def verify_firebase_token(token, project):
+    key = firebase_keys().get(jwt.get_unverified_header(token).get('kid'))
+    if key is None:
+        raise ValueError('unknown_key')
+    claims = jwt.decode(token, key, algorithms=['RS256'], audience=project, issuer='https://securetoken.google.com/' + project,
+                        leeway=30, options={'require': ['exp', 'iat', 'sub', 'aud', 'iss', 'auth_time']})
+    if not claims['sub'] or claims['auth_time'] > time.time() + 30:
+        raise ValueError('invalid_subject')
+    return claims
+
+
+class FirebaseInput(BaseModel):
+    idToken: str = Field(min_length=20, max_length=8192)
+
+
+@router.get('/api/v1/account/firebase/config')
+def firebase_config_endpoint(response: Response):
+    response.headers['Cache-Control'] = 'no-store'
+    values = firebase_web_config()
+    if not values:
+        raise HTTPException(503, 'firebase_unconfigured')
+    return values
+
+
+@router.post('/api/v1/account/firebase/login')
+def firebase_login(body: FirebaseInput, request: Request):
+    """Administrator sign-in through the shared Firebase project (Google), limited to ADMINS."""
+    csrf(request)
+    throttle('firebase:' + client_key(request), 30, 600)
+    values = firebase_web_config()
+    if not values:
+        raise HTTPException(503, 'firebase_unconfigured')
+    try:
+        claims = verify_firebase_token(body.idToken, values['projectId'])
+    except Exception:
+        raise HTTPException(401, 'invalid_firebase_token') from None
+    provider = (claims.get('firebase') or {}).get('sign_in_provider')
+    if provider not in FIREBASE_SSO or claims.get('email_verified') is not True:
+        raise HTTPException(403, 'sso_required')
+    try:
+        email = clean_email(str(claims.get('email', '')))
+    except HTTPException:
+        raise HTTPException(403, 'admin_required') from None
+    if email not in ADMINS:
+        raise HTTPException(403, 'admin_required')
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT * FROM users WHERE email=?', (email,)).fetchone()
+        now = int(time.time())
+        if row is None:
+            uid = secrets.token_hex(16)
+            db.execute('INSERT INTO users VALUES (?,?,?,1,0,?,?)', (uid, email, str(claims.get('name', ''))[:100], now, now))
+        else:
+            uid = row['id']
+            if not row['verified']:
+                db.execute('UPDATE users SET verified=1,updated=? WHERE id=?', (now, uid))
+        db.execute('INSERT OR IGNORE INTO identities VALUES (?,?,?,NULL)', ('firebase', claims['sub'], uid))
+        result = issue_session(db, uid, 'firebase')
+        audit(db, uid, 'firebase-login', uid)
+    response = JSONResponse({'user': result['user'], 'expiresAt': result['expiresAt']}, headers={'Cache-Control': 'no-store'})
+    cookie(response, result['token'])
+    return response

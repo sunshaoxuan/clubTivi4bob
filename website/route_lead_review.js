@@ -3,8 +3,11 @@ const $ = id => document.getElementById(id);
 const STATUS = {pending: '待核准', approved: '已核准', rejected: '已拒绝'};
 const REASON = {token: '带令牌', bare_ip: '裸 IP', unlisted_origin: '来源未列名单'};
 const PROVIDERS = {google: '使用 Google 登录', microsoft: '使用 Microsoft 登录', apple: '使用 Apple 登录'};
+let firebaseAuth = null;
 const ERRORS = {login_required: '请先登录', admin_required: '该账号不是管理员，无法进入。', sso_required: '请通过单点登录（Google / Microsoft）进入管理页面。',
-  provider_unconfigured: '该登录方式尚未配置', rate_limited: '操作过于频繁，请稍后重试'};
+  provider_unconfigured: '该登录方式尚未配置', rate_limited: '操作过于频繁，请稍后重试', invalid_firebase_token: '登录凭证无效，请重试',
+  firebase_unconfigured: '单点登录尚未配置', 'auth/unauthorized-domain': '此网站尚未加入 Firebase 的授权网域，暂时无法登录。',
+  'auth/popup-blocked': '请允许弹出登录窗口', 'auth/popup-closed-by-user': '登录窗口已关闭', 'auth/cancelled-popup-request': '登录已取消'};
 const MISMATCH = /不符|错误|占位|广告|测试图|未授权|试用/;
 let leads = [], filter = '', generation = 0;
 
@@ -23,14 +26,32 @@ async function api(path, method = 'GET', body) {
 async function showSignin(message) {
   $('review').hidden = true; $('session').hidden = true; $('signin').hidden = false; status(message);
   const config = await api('account/config').catch(() => ({}));
+  const fb = await api('account/firebase/config').catch(() => null);
   $('providers').replaceChildren();
-  for (const p of ['google', 'microsoft', 'apple']) {
+  if (fb && window.firebase) {
+    if (!firebaseAuth) { firebase.initializeApp(fb); firebaseAuth = firebase.auth(); }
+    const b = el('button', 'button primary', '使用 Google 登录'); b.type = 'button';
+    b.onclick = () => firebaseLogin(b).catch(e => { b.disabled = false; status(ERRORS[e.code] || e.message); });
+    $('providers').append(b);
+  }
+  for (const p of fb ? [] : ['google', 'microsoft', 'apple']) {
     if (!config[p]) continue;
     const b = el('button', 'button primary', PROVIDERS[p]); b.type = 'button';
     b.onclick = () => providerLogin(p).catch(e => status(e.message));
     $('providers').append(b);
   }
   $('provider-hint').hidden = $('providers').children.length > 0;
+}
+
+async function firebaseLogin(button) {
+  button.disabled = true;
+  const provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({prompt: 'select_account'});
+  const result = await firebaseAuth.signInWithPopup(provider);
+  const idToken = await result.user.getIdToken();
+  // The server keeps its own session; the browser's Firebase sign-in is not kept.
+  try { await api('account/firebase/login', 'POST', {idToken}); } finally { await firebaseAuth.signOut().catch(() => {}); }
+  button.disabled = false; status(''); await enter();
 }
 
 async function providerLogin(provider) {

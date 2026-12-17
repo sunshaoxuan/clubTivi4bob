@@ -14,6 +14,7 @@ import smtplib
 import sqlite3
 import ssl
 import time
+import threading
 from contextlib import contextmanager
 from email.message import EmailMessage
 from pathlib import Path
@@ -23,16 +24,31 @@ from urllib.request import Request as UrlRequest, urlopen
 import jwt
 from cryptography.fernet import Fernet
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-router = APIRouter()
+class AccountRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        async def safe_handler(request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # Validation details can echo an ID token, code or email.
+                return JSONResponse({'detail': 'invalid_account_input'}, status_code=422)
+        return safe_handler
+
+
+router = APIRouter(route_class=AccountRoute)
 ADMINS = frozenset({'sunsx@outlook.com', 'sunshaoxuan@gmail.com'})
 SSO_PROVIDERS = ('google', 'apple', 'microsoft', 'firebase')
 FIREBASE_CERTS = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
 # Administrators sign in to the shared Firebase project with Google only.
 FIREBASE_SSO = ('google.com',)
 _firebase_keys = {'expires': 0.0, 'keys': {}}
+_firebase_key_lock = threading.Lock()
 # Personal Microsoft accounts only: in that tenant the email claim is the account's own sign-in address.
 MICROSOFT_CONSUMERS = '9188040d-6c67-4c5b-b112-36a304b66dad'
 BASE = Path(__file__).resolve().parent
@@ -411,6 +427,8 @@ def finish_oauth(provider, fields):
             existing = db.execute('SELECT * FROM users WHERE email=?', (email,)).fetchone()
             if identity:
                 uid = identity['user_id']
+            elif provider == 'google':
+                raise ValueError('explicit_link_required')
             elif existing and existing['verified']:
                 uid = existing['id']
             elif existing:
@@ -557,35 +575,76 @@ from route_lead_review import router as _route_lead_router  # noqa: E402
 router.include_router(_route_lead_router)
 
 
+# Public Firebase Web SDK settings. These identify the project, never a server key.
+FIREBASE_WEB = {
+    'apiKey': 'AIzaSyBpNnKAXfbgvQ9JrGoVRVl3kbEmn7mV1gU',
+    'authDomain': 'bobtv-8c79f.firebaseapp.com', 'projectId': 'bobtv-8c79f',
+    'storageBucket': 'bobtv-8c79f.firebasestorage.app', 'messagingSenderId': '905968561683',
+    'appId': '1:905968561683:web:fbb2e72f540d69a93f99e6',
+}
+
+
 def firebase_web_config():
-    """Public web settings of the shared Firebase project, or None when not configured."""
+    """Explicit opt-in; disabling does not affect email/native OAuth sessions."""
     c = config()
-    values = {'apiKey': c.get('firebase_api_key'), 'authDomain': c.get('firebase_auth_domain'),
-              'projectId': c.get('firebase_project_id'), 'appId': c.get('firebase_app_id')}
-    return values if all(values.values()) and c.get('secret') else None
+    if c.get('firebase_google_web_enabled') is not True or not c.get('secret'):
+        return None
+    if c.get('firebase_project_id', FIREBASE_WEB['projectId']) != FIREBASE_WEB['projectId']:
+        return None
+    return dict(FIREBASE_WEB)
 
 
-def firebase_keys():
-    now = time.time()
-    if _firebase_keys['keys'] and _firebase_keys['expires'] > now:
-        return _firebase_keys['keys']
-    from cryptography import x509
-    with urlopen(UrlRequest(FIREBASE_CERTS), timeout=10) as response:
-        certs = json.loads(response.read())
-        age = re.search(r'max-age=(\d+)', response.headers.get('Cache-Control', ''))
-    _firebase_keys['keys'] = {kid: x509.load_pem_x509_certificate(pem.encode()).public_key() for kid, pem in certs.items()}
-    _firebase_keys['expires'] = now + min(int(age[1]) if age else 3600, 6 * 3600)
-    return _firebase_keys['keys']
+def firebase_keys(refresh=False):
+    # Only Google's fixed public certificate endpoint. Bounded cache/body and
+    # refresh floor prevent an unknown-kid request from becoming an HTTP loop.
+    with _firebase_key_lock:
+        now = time.time()
+        valid = _firebase_keys['keys'] and _firebase_keys['expires'] > now
+        if valid and not refresh:
+            return _firebase_keys['keys']
+        if now < _firebase_keys.get('last_attempt', 0) + 60:
+            if valid:
+                return _firebase_keys['keys']
+            raise ValueError('public_keys_temporarily_unavailable')
+        _firebase_keys['last_attempt'] = now
+        from cryptography import x509
+        with urlopen(UrlRequest(FIREBASE_CERTS), timeout=10) as response:
+            raw = response.read(256 * 1024 + 1)
+            if len(raw) > 256 * 1024:
+                raise ValueError('public_key_body_limit')
+            certs = json.loads(raw)
+            age = re.search(r'max-age=(\d+)', response.headers.get('Cache-Control', ''))
+        if not isinstance(certs, dict) or not 1 <= len(certs) <= 16:
+            raise ValueError('invalid_public_keys')
+        keys = {kid: x509.load_pem_x509_certificate(pem.encode()).public_key() for kid, pem in certs.items()}
+        _firebase_keys.update(keys=keys, expires=now + min(int(age[1]) if age else 3600, 6 * 3600))
+        return keys
 
 
 def verify_firebase_token(token, project):
-    key = firebase_keys().get(jwt.get_unverified_header(token).get('kid'))
+    if project != FIREBASE_WEB['projectId']:
+        raise ValueError('invalid_project')
+    header = jwt.get_unverified_header(token)
+    kid = header.get('kid')
+    if header.get('alg') != 'RS256' or not isinstance(kid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', kid):
+        raise ValueError('invalid_header')
+    key = firebase_keys().get(kid)
+    if key is None:
+        key = firebase_keys(refresh=True).get(kid)
     if key is None:
         raise ValueError('unknown_key')
     claims = jwt.decode(token, key, algorithms=['RS256'], audience=project, issuer='https://securetoken.google.com/' + project,
-                        leeway=30, options={'require': ['exp', 'iat', 'sub', 'aud', 'iss', 'auth_time']})
-    if not claims['sub'] or claims['auth_time'] > time.time() + 30:
-        raise ValueError('invalid_subject')
+                        options={'require': ['exp', 'iat', 'sub', 'aud', 'iss', 'auth_time']})
+    now = time.time()
+    if (not isinstance(claims['sub'], str) or not 1 <= len(claims['sub']) <= 128
+            or claims['aud'] != project
+            or type(claims['auth_time']) not in (int, float) or claims['auth_time'] > now
+            or type(claims['iat']) not in (int, float) or type(claims['exp']) not in (int, float)
+            or claims['iat'] < claims['auth_time'] or claims['exp'] <= claims['iat']):
+        raise ValueError('invalid_claims')
+    firebase = claims.get('firebase')
+    if not isinstance(firebase, dict) or firebase.get('sign_in_provider') != 'google.com' or claims.get('email_verified') is not True:
+        raise ValueError('invalid_provider')
     return claims
 
 
@@ -602,41 +661,118 @@ def firebase_config_endpoint(response: Response):
     return values
 
 
-@router.post('/api/v1/account/firebase/login')
-def firebase_login(body: FirebaseInput, request: Request):
-    """Administrator sign-in through the shared Firebase project (Google), limited to ADMINS."""
-    csrf(request)
-    throttle('firebase:' + client_key(request), 30, 600)
+def firebase_claims(token):
     values = firebase_web_config()
     if not values:
         raise HTTPException(503, 'firebase_unconfigured')
     try:
-        claims = verify_firebase_token(body.idToken, values['projectId'])
+        return verify_firebase_token(token, values['projectId'])
     except Exception:
         raise HTTPException(401, 'invalid_firebase_token') from None
-    provider = (claims.get('firebase') or {}).get('sign_in_provider')
-    if provider not in FIREBASE_SSO or claims.get('email_verified') is not True:
-        raise HTTPException(403, 'sso_required')
-    try:
-        email = clean_email(str(claims.get('email', '')))
-    except HTTPException:
-        raise HTTPException(403, 'admin_required') from None
-    if email not in ADMINS:
-        raise HTTPException(403, 'admin_required')
+
+
+def firebase_provider():
+    return 'firebase:' + FIREBASE_WEB['projectId']
+
+
+@router.post('/api/v1/account/firebase/login')
+def firebase_login(body: FirebaseInput, request: Request):
+    csrf(request)
+    throttle('firebase:' + client_key(request), 30, 600)
+    claims = firebase_claims(body.idToken)
     with database() as db:
         db.execute('BEGIN IMMEDIATE')
-        row = db.execute('SELECT * FROM users WHERE email=?', (email,)).fetchone()
-        now = int(time.time())
-        if row is None:
-            uid = secrets.token_hex(16)
-            db.execute('INSERT INTO users VALUES (?,?,?,1,0,?,?)', (uid, email, str(claims.get('name', ''))[:100], now, now))
-        else:
-            uid = row['id']
-            if not row['verified']:
-                db.execute('UPDATE users SET verified=1,updated=? WHERE id=?', (now, uid))
-        db.execute('INSERT OR IGNORE INTO identities VALUES (?,?,?,NULL)', ('firebase', claims['sub'], uid))
-        result = issue_session(db, uid, 'firebase')
-        audit(db, uid, 'firebase-login', uid)
+        if claims['exp'] <= time.time():
+            raise HTTPException(401, 'invalid_firebase_token')
+        identity = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
+                              (firebase_provider(), claims['sub'])).fetchone()
+        if not identity:
+            # Neither email equality nor Google claims create/merge a BobTV user.
+            raise HTTPException(409, 'firebase_link_required')
+        user = db.execute('SELECT * FROM users WHERE id=?', (identity['user_id'],)).fetchone()
+        if not user or not user['verified']:
+            raise HTTPException(403, 'verified_account_required')
+        result = issue_session(db, user['id'], 'firebase')
+        audit(db, user['id'], 'firebase-login', user['id'])
     response = JSONResponse({'user': result['user'], 'expiresAt': result['expiresAt']}, headers={'Cache-Control': 'no-store'})
     cookie(response, result['token'])
     return response
+
+
+class FirebaseLinkInput(FirebaseInput):
+    ticket: str = Field(min_length=32, max_length=32, pattern=r'^[a-f0-9]+$')
+    confirm: bool = Field(default=False, strict=True)
+
+
+def fresh_email_session(request):
+    user = current(request)
+    if user['method'] != 'email' or not user['verified'] or user['authenticated_at'] < time.time() - 300:
+        raise HTTPException(403, 'email_reauthentication_required')
+    token = request.headers.get('authorization', '')
+    token = token[7:] if token.startswith('Bearer ') else request.cookies.get('bobtv_session', '')
+    return user, digest(token)
+
+
+@router.post('/api/v1/account/firebase/link/start')
+def firebase_link_start(request: Request):
+    csrf(request)
+    if not firebase_web_config():
+        raise HTTPException(503, 'firebase_unconfigured')
+    user, session = fresh_email_session(request)
+    throttle('firebase-link:' + user['id'], 12, 600)
+    ticket, now = secrets.token_hex(16), int(time.time())
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('DELETE FROM oauth WHERE expires < ?', (now,))
+        db.execute("DELETE FROM oauth WHERE provider='firebase_link' AND user_id=?", (user['id'],))
+        db.execute('INSERT INTO oauth (id,proof,provider,state,nonce,verifier,expires,user_id) VALUES (?,?,?,?,?,?,?,?)',
+                   (ticket, session, 'firebase_link', secrets.token_urlsafe(32), '', '', now + 300, user['id']))
+    return JSONResponse({'ticket': ticket, 'expiresAt': now + 300,
+                         'target': {'id': user['id'], 'email': user['email']}}, headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/api/v1/account/firebase/link/confirm')
+def firebase_link_confirm(body: FirebaseLinkInput, request: Request):
+    csrf(request)
+    if body.confirm is not True:
+        raise HTTPException(400, 'explicit_confirmation_required')
+    user, session = fresh_email_session(request)
+    claims = firebase_claims(body.idToken)
+    if claims['auth_time'] < time.time() - 300:
+        raise HTTPException(403, 'google_reauthentication_required')
+    with database() as db:
+        db.execute('BEGIN IMMEDIATE')
+        # Re-read the session/user inside the same write transaction.
+        live = db.execute("SELECT users.* FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=? AND sessions.expires>? AND sessions.created>? AND sessions.method='email'",
+                          (session, int(time.time()), int(time.time()) - 300)).fetchone()
+        if claims['exp'] <= time.time():
+            raise HTTPException(401, 'invalid_firebase_token')
+        if not live or live['id'] != user['id'] or live['disabled'] or not live['verified']:
+            raise HTTPException(401, 'login_required')
+        flow = db.execute("SELECT * FROM oauth WHERE id=? AND provider='firebase_link' AND status='pending' AND expires>?",
+                          (body.ticket, int(time.time()))).fetchone()
+        if not flow or flow['user_id'] != user['id'] or not hmac.compare_digest(flow['proof'], session):
+            raise HTTPException(409, 'invalid_link_ticket')
+        identity = db.execute('SELECT user_id FROM identities WHERE provider=? AND subject=?',
+                              (firebase_provider(), claims['sub'])).fetchone()
+        legacy = db.execute("SELECT user_id FROM identities WHERE provider='firebase' AND subject=?", (claims['sub'],)).fetchone()
+        other = db.execute('SELECT subject FROM identities WHERE provider=? AND user_id=?', (firebase_provider(), user['id'])).fetchone()
+        if (identity and identity['user_id'] != user['id'] or legacy and legacy['user_id'] != user['id']
+                or other and other['subject'] != claims['sub']):
+            raise HTTPException(409, 'identity_already_linked')
+        db.execute('INSERT OR IGNORE INTO identities VALUES (?,?,?,NULL)', (firebase_provider(), claims['sub'], user['id']))
+        db.execute('DELETE FROM oauth WHERE id=?', (body.ticket,))
+        audit(db, user['id'], 'firebase-link', user['id'])
+    return JSONResponse({'linked': True}, headers={'Cache-Control': 'no-store'})
+
+
+@router.get('/account')
+def web_account_page():
+    from route_lead_review import _csp
+    return FileResponse(BASE / 'account_web.html', headers={'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow',
+        'Content-Security-Policy': _csp(), 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff'})
+
+
+@router.get('/account/app.js')
+def web_account_script():
+    return FileResponse(BASE / 'account_web.js', headers={'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})

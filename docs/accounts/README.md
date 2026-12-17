@@ -10,7 +10,7 @@
 
 ## 第三方身份流程
 
-使用系统浏览器和服务端授权码交换，各个平台不内置 OAuth client secret。Google 采用 PKCE，服务端校验 ID token 的签名、issuer、audience、有效期及 nonce。提供方的 `sub` 为绑定身份的稳定标识。完成身份验证后，已验证的同邮箱账号可合并使用；Apple 隐藏邮箱会形成独立账号，不猜测真实邮箱。非 Gmail / Workspace 的 Google 邮箱需改用邮箱验证码证明当前邮箱所有权。
+使用系统浏览器和服务端授权码交换，各个平台不内置 OAuth client secret。Google 采用 PKCE，服务端校验 ID token 的签名、issuer、audience、有效期及 nonce。提供方的 `sub` 为绑定身份的稳定标识。Google 登录只复用已明确绑定的稳定身份，不按同邮箱自动合并；Firebase Web 的新绑定须近期邮箱验证后明确确认，详见 [Web 接入与上线门禁](firebase-google-web.md)。Apple/Microsoft 原流程保留，Apple 隐藏邮箱会形成独立账号，不猜测真实邮箱。非 Gmail / Workspace 的 Google 邮箱需改用邮箱验证码证明当前邮箱所有权。
 
 客户端以随机 proof 的 SHA-256 摘要申请一次性 ticket，实际 proof 留在客户端；授权后轮询领取会话需要原始 proof，ticket 五分钟过期且只能领取一次。网页管理登录使用 Secure、HttpOnly、SameSite=Lax Cookie，所有通过 Cookie 执行的写操作检查同源 Origin。应用使用 Bearer，禁止跟随重定向。账号和管理员接口不走公共资源镜像，凭据只发送到主站身份服务。
 

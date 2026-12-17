@@ -112,36 +112,38 @@ def test_unappliable_approval_is_not_retried_or_withdrawn_from_another_channel(e
 
 
 @pytest.mark.parametrize('case', ['ok', 'not_admin', 'other_project', 'unverified', 'password', 'microsoft', 'bad_signature'])
-def test_firebase_google_sign_in_admits_only_listed_administrators(env, monkeypatch, case):
+def test_firebase_google_bound_identity_preserves_administrator_authorization(env, monkeypatch, case):
     import time
     from cryptography.hazmat.primitives.asymmetric import rsa
     c, _, data = env
     path = Path(a.os.environ['BOBTV_ACCOUNTS_CONFIG'])
-    values = json.loads(path.read_text())
-    values.update(firebase_api_key='public-key', firebase_auth_domain='demo-project.firebaseapp.com',
-                  firebase_project_id='demo-project', firebase_app_id='1:2:web:3')
+    values = json.loads(path.read_text()); values['firebase_google_web_enabled'] = True
     path.write_text(json.dumps(values))
-    assert c.get('/api/v1/account/firebase/config').json()['projectId'] == 'demo-project'
-    assert 'frame-src https://demo-project.firebaseapp.com' in c.get('/admin/route-leads').headers['content-security-policy']
+    assert c.get('/api/v1/account/firebase/config').json()['projectId'] == a.FIREBASE_WEB['projectId']
+    assert 'frame-src https://bobtv-8c79f.firebaseapp.com' in c.get('/admin/route-leads').headers['content-security-policy']
+    email = 'person@example.com' if case == 'not_admin' else 'boss@example.com'
+    login(env, email, 'email')
+    with a.database() as db:
+        uid = db.execute('SELECT id FROM users WHERE email=?', (email,)).fetchone()[0]
+        db.execute('INSERT INTO identities VALUES (?,?,?,NULL)', (a.firebase_provider(), 'uid-1', uid))
+        db.execute('DELETE FROM sessions')
     key, other = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
-    monkeypatch.setattr(a, 'firebase_keys', lambda: {'k1': key.public_key()})
-    now = int(time.time())
-    claims = {'iss': 'https://securetoken.google.com/demo-project', 'aud': 'demo-project', 'sub': 'uid-1', 'iat': now,
-              'exp': now + 3600, 'auth_time': now, 'email': 'Boss@example.com', 'email_verified': True,
+    monkeypatch.setattr(a, 'firebase_keys', lambda **kw: {'k1': key.public_key()})
+    now = int(time.time()); project=a.FIREBASE_WEB['projectId']
+    claims = {'iss': 'https://securetoken.google.com/'+project, 'aud': project, 'sub': 'uid-1', 'iat': now,
+              'exp': now + 3600, 'auth_time': now, 'email': 'boss@example.com', 'email_verified': True,
               'firebase': {'sign_in_provider': 'google.com'}}
-    if case == 'not_admin': claims['email'] = 'someone@example.com'
     if case == 'other_project': claims.update(aud='game-project', iss='https://securetoken.google.com/game-project')
     if case == 'unverified': claims['email_verified'] = False
     if case == 'password': claims['firebase'] = {'sign_in_provider': 'password'}
     if case == 'microsoft': claims['firebase'] = {'sign_in_provider': 'microsoft.com'}
     token = a.jwt.encode(claims, other if case == 'bad_signature' else key, algorithm='RS256', headers={'kid': 'k1'})
     assert c.post('/api/v1/account/firebase/login', json={'idToken': token}, headers={'Origin': 'https://evil.example'}).status_code == 403
-    r = c.post('/api/v1/account/firebase/login', json={'idToken': token}, headers={'Origin': a.origin()})
-    expected = {'ok': 200, 'not_admin': 403, 'other_project': 401, 'unverified': 403, 'password': 403, 'microsoft': 403, 'bad_signature': 401}[case]
-    assert r.status_code == expected, r.text
-    if case == 'ok':
-        assert 'token' not in r.json() and r.json()['user']['email'] == 'boss@example.com'
-        assert c.get('/api/v1/admin/route-leads', headers={'Origin': a.origin()}).status_code == 200
+    result = c.post('/api/v1/account/firebase/login', json={'idToken': token}, headers={'Origin': a.origin()})
+    assert result.status_code == (200 if case in ('ok','not_admin') else 401)
+    if result.status_code == 200:
+        assert 'token' not in result.json() and result.json()['user']['email'] == email
+        assert c.get('/api/v1/admin/route-leads').status_code == (200 if case=='ok' else 403)
         with a.database() as db:
             assert [tuple(row) for row in db.execute('SELECT method FROM sessions')] == [('firebase',)]
     else:

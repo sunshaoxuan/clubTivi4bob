@@ -43,3 +43,11 @@
 - https://firebase.google.com/docs/auth/web/google-signin
 - https://firebase.google.com/docs/auth/admin/verify-id-tokens
 - https://firebase.google.com/docs/auth/web/auth-state-persistence
+
+## 线路核准页切换到专用项目（2026-12-18）
+
+生产机 ccnode 的网站仍是提交 `19f358a2`/`ccf92380` 的版本（`/admin/route-leads` 用 Firebase Google 登录，管理员按 `ADMINS` 邮箱白名单），上面的专用项目重写尚未部署。该版本的网页端 Firebase 配置、页面 CSP 中的 authDomain 和服务器校验 ID token 时用的项目 ID 都读 `/etc/bobtv/accounts.json` 的四个字段，原值指向共享项目 `r-hospital-c8069`，`bobtv.briconbric.com` 不在它的授权网域里，于是报 `auth/unauthorized-domain`。
+
+`tools/accounts/configure_firebase.py --key KEY [--dry-run]` 只把这四个字段换成 `bobtv-8c79f`：先核对线上 accounts.py 的白名单仍为 sunshaoxuan@gmail.com、sunsx@outlook.com 且按配置读项目 ID，再把原文件和现场四个网页文件的摘要备份到 `/var/lib/bobtv/deployment-backups/firebase-bobtv-8c79f-<UTC时间>/`，原子替换并保留属主和权限。代码、白名单、服务和其他配置都不变，每次请求都重读配置，不需要重启。回退：把备份的 `accounts.json` 复制回 `/etc/bobtv/accounts.json`（root:bobtv 0640）。
+
+切换后新项目的 Google UID 与旧项目不同；该版本按邮箱找到已有管理员账号，新增一条 `firebase` 身份记录，旧记录保留。

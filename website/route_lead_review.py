@@ -10,8 +10,14 @@ Usage:
   python route_lead_review.py seed leads.json   # add or re-check candidates
   python route_lead_review.py notes notes.json  # record content observations
   python route_lead_review.py apply             # publish approvals (timer)
+  python route_lead_review.py status            # where each approved address stands
+
+Each approved address moves through three places: this review database, the
+route inventory (written by ``apply``) and the catalogue snapshot clients
+download (written by the catalogue timer). ``route_states`` reports all three.
 """
 import csv
+import gzip
 import hashlib
 import io
 import json
@@ -20,6 +26,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -168,6 +175,86 @@ def apply(directory=None, now=None):
     return done
 
 
+# Where an approved address stands, from earliest to latest step.
+STAGES = ('awaiting_apply', 'skipped', 'missing', 'blocked', 'in_inventory', 'live')
+_published = {'sha256': None, 'routes': {}, 'version': None, 'generatedAt': None}
+_published_lock = threading.Lock()
+
+
+def published_routes(directory=None):
+    """URL -> (catalogue channel id, route id) in the snapshot clients currently download."""
+    root = Path(directory or data_dir()) / 'channel-catalog'
+    try:
+        manifest = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))
+        name = str(manifest['snapshotUrl']).rsplit('/', 1)[-1]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'version': None, 'generatedAt': None, 'routes': {}}
+    with _published_lock:
+        if _published['sha256'] != manifest.get('sha256') or not manifest.get('sha256'):
+            try:
+                with gzip.open(root / 'snapshots' / name) as handle:
+                    snapshot = json.load(handle)
+            except (OSError, ValueError):
+                return {'version': None, 'generatedAt': None, 'routes': {}}
+            _published.update(sha256=manifest.get('sha256'), version=manifest.get('version'),
+                              generatedAt=manifest.get('generatedAt'),
+                              routes={route.get('url'): (channel.get('id'), route.get('id'))
+                                      for channel in snapshot.get('channels') or [] for route in channel.get('routes') or []})
+        return {'version': _published['version'], 'generatedAt': _published['generatedAt'], 'routes': _published['routes']}
+
+
+def route_states(rows, directory=None):
+    """Lead id -> where that approved address stands in the inventory and the live catalogue."""
+    directory = Path(directory or data_dir())
+    approved = [row for row in rows if row['status'] == 'approved']
+    states, live = {}, published_routes(directory)
+    inventory = {}
+    path = directory / 'channel_inventory.sqlite3'
+    if approved and path.is_file():
+        conn = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True, timeout=30)
+        try:
+            for row in approved:
+                digest = hashlib.sha256(row['url'].encode()).hexdigest()
+                found = conn.execute('SELECT r.blocked,r.deleted,m.channel_id,m.state FROM routes r '
+                                     'LEFT JOIN catalog_channel_routes m USING(digest) WHERE r.digest=?', (digest,)).fetchone()
+                if found:
+                    inventory[row['id']] = found
+        finally:
+            conn.close()
+    for row in approved:
+        found = inventory.get(row['id'])
+        # A later channel merge may move the route to another card; it is still this approved address.
+        in_inventory = bool(found and not found[1] and found[3] == 'assigned')
+        catalogue = live['routes'].get(row['url'])
+        if (row['outcome'] or '').startswith('skip:'):
+            stage = 'skipped'
+        elif row['applied_at'] is None:
+            stage = 'awaiting_apply'
+        elif not in_inventory:
+            stage = 'missing'
+        elif found[0]:
+            stage = 'blocked'
+        else:
+            stage = 'live' if catalogue else 'in_inventory'
+        states[row['id']] = {'stage': stage, 'inInventory': in_inventory, 'live': stage == 'live',
+                             'catalogChannelId': catalogue[0] if catalogue and stage == 'live' else None,
+                             'routeId': catalogue[1] if catalogue and stage == 'live' else None}
+    return states, {'version': live['version'], 'generatedAt': live['generatedAt']}
+
+
+def approved_report(directory=None, stage=None):
+    with database(directory) as conn:
+        rows = conn.execute("SELECT * FROM leads WHERE status='approved' ORDER BY decided_at, id").fetchall()
+    states, catalogue = route_states(rows, directory)
+    routes = [{'id': row['id'], 'channelId': row['channel_id'], 'channel': row['channel_name'], 'url': row['url'],
+               'source': row['source'], 'group': row['grp'], 'decidedBy': row['decided_by'], 'decidedAt': row['decided_at'],
+               'appliedAt': row['applied_at'], 'outcome': row['outcome'], **states[row['id']]} for row in rows]
+    counts = {name: sum(route['stage'] == name for route in routes) for name in STAGES}
+    if stage:
+        routes = [route for route in routes if route['stage'] == stage]
+    return {'catalogue': catalogue, 'approved': len(rows), 'counts': counts, 'routes': routes}
+
+
 def _admin(request):
     from accounts import current
     # Only the listed administrators, and only in a session opened through single sign-on.
@@ -179,7 +266,7 @@ def _public(row):
             'channel': row['channel_name'], 'url': row['url'], 'source': row['source'], 'playable': row['playable'],
             'checkedAt': row['checked_at'], 'frame': bool(row['frame']), 'content': row['content'], 'status': row['status'],
             'decidedBy': row['decided_by'], 'decidedAt': row['decided_at'], 'published': row['applied_at'] is not None,
-            'outcome': row['outcome']}
+            'outcome': row['outcome'], 'stage': None, 'inInventory': False, 'live': False}
 
 
 class Decision(BaseModel):
@@ -219,7 +306,19 @@ def list_leads(request: Request, response: Response):
     _admin(request)
     response.headers['Cache-Control'] = 'no-store'
     with database() as conn:
-        return {'leads': [_public(row) for row in conn.execute('SELECT * FROM leads ORDER BY grp, channel_name, id')]}
+        rows = conn.execute('SELECT * FROM leads ORDER BY grp, channel_name, id').fetchall()
+    states, catalogue = route_states(rows)
+    return {'leads': [{**_public(row), **states.get(row['id'], {})} for row in rows], 'catalogue': catalogue}
+
+
+@router.get('/api/v1/admin/route-leads/approved')
+def list_approved(request: Request, response: Response, stage: str | None = None):
+    """Every approved address with whether it is in the route inventory and in the live catalogue."""
+    _admin(request)
+    if stage is not None and stage not in STAGES:
+        raise HTTPException(422, 'invalid_stage')
+    response.headers['Cache-Control'] = 'no-store'
+    return approved_report(stage=stage)
 
 
 @router.post('/api/v1/admin/route-leads/decision')
@@ -246,12 +345,16 @@ def export(request: Request):
     _admin(request)
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(['分组', '原因', '频道', '频道ID', '地址', '来源', '复测能播', '画面', '状态', '已发布', '核准人', '结果'])
+    writer.writerow(['分组', '原因', '频道', '频道ID', '地址', '来源', '复测能播', '画面', '状态', '已入库', '已上线', '核准人', '结果'])
     with database() as conn:
-        for row in conn.execute('SELECT * FROM leads ORDER BY grp, channel_name, id'):
-            writer.writerow([row['grp'], row['reason'], row['channel_name'], row['channel_id'], row['url'], row['source'],
-                             {1: '是', 0: '否'}.get(row['playable'], ''), row['content'], row['status'],
-                             '是' if row['applied_at'] else '否', row['decided_by'] or '', row['outcome']])
+        rows = conn.execute('SELECT * FROM leads ORDER BY grp, channel_name, id').fetchall()
+    states, _ = route_states(rows)
+    for row in rows:
+        state = states.get(row['id'], {})
+        writer.writerow([row['grp'], row['reason'], row['channel_name'], row['channel_id'], row['url'], row['source'],
+                         {1: '是', 0: '否'}.get(row['playable'], ''), row['content'], row['status'],
+                         '是' if state.get('inInventory') else '否', '是' if state.get('live') else '否',
+                         row['decided_by'] or '', row['outcome']])
     return Response('﻿' + out.getvalue(), media_type='text/csv; charset=utf-8',
                     headers={**_HEADERS, 'Content-Disposition': 'attachment; filename="route-leads.csv"'})
 
@@ -264,5 +367,7 @@ if __name__ == '__main__':
         print(record_notes(json.loads(Path(sys.argv[2]).read_text(encoding='utf-8'))))
     elif command == 'apply':
         print(json.dumps(apply()))
+    elif command == 'status':
+        print(json.dumps(approved_report(), ensure_ascii=False, indent=2))
     else:
         sys.exit(__doc__)

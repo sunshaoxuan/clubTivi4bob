@@ -111,6 +111,51 @@ def test_unappliable_approval_is_not_retried_or_withdrawn_from_another_channel(e
     assert set(routes(data)) == {OLD}
 
 
+
+def publish(data, *urls, sha256='a' * 64):
+    """A catalogue snapshot as the publisher writes it, carrying the given addresses."""
+    root = data / 'channel-catalog'
+    (root / 'snapshots').mkdir(parents=True, exist_ok=True)
+    import gzip
+    with gzip.open(root / 'snapshots' / f'{sha256}.json.gz', 'wt', encoding='utf-8') as handle:
+        json.dump({'schemaVersion': 1, 'version': 'v-' + sha256[:4], 'categories': [], 'channels': [
+            {'id': 'merged-card', 'routes': [{'id': 'route-' + sha(u)[:24], 'url': u} for u in urls]}]}, handle)
+    (root / 'manifest.json').write_text(json.dumps({'version': 'v-' + sha256[:4], 'generatedAt': 'now', 'sha256': sha256,
+        'snapshotUrl': f'/api/v1/channel-catalog/snapshots/{sha256}.json.gz'}))
+
+
+def test_approved_routes_report_inventory_and_live_catalogue(env):
+    c, _, data = env
+    assert c.get('/api/v1/admin/route-leads/approved').status_code == 401
+    assert c.get('/api/v1/admin/route-leads/approved', headers=login(env, 'person@example.com')).status_code == 403
+    admin = login(env, 'boss@example.com')
+    assert c.get('/api/v1/admin/route-leads/approved?stage=bogus', headers=admin).status_code == 422
+    ids = {l['url']: l['id'] for l in c.get('/api/v1/admin/route-leads', headers=admin).json()['leads']}
+    c.post('/api/v1/admin/route-leads/decision', headers=admin, json={'ids': [ids[TOKEN]], 'status': 'approved'})
+    stage = lambda: {x['url']: x['stage'] for x in c.get('/api/v1/admin/route-leads/approved', headers=admin).json()['routes']}
+    assert stage() == {TOKEN: 'awaiting_apply'}
+    r.apply(data)
+    assert stage() == {TOKEN: 'in_inventory'}
+    publish(data, OLD, TOKEN)
+    report = c.get('/api/v1/admin/route-leads/approved', headers=admin).json()
+    route = report['routes'][0]
+    assert (route['stage'], route['inInventory'], route['live'], route['catalogChannelId'], route['routeId']) == (
+        'live', True, True, 'merged-card', 'route-' + sha(TOKEN)[:24])
+    assert report['counts']['live'] == 1 and report['approved'] == 1 and report['catalogue']['version'] == 'v-aaaa'
+    assert c.get('/api/v1/admin/route-leads/approved?stage=in_inventory', headers=admin).json()['routes'] == []
+    lead = {l['url']: l for l in c.get('/api/v1/admin/route-leads', headers=admin).json()['leads']}
+    assert lead[TOKEN]['stage'] == 'live' and lead[BARE]['stage'] is None and lead[BARE]['live'] is False
+    with inventory(data) as conn:
+        conn.execute('UPDATE routes SET blocked=1 WHERE digest=?', (sha(TOKEN),)); conn.commit()
+    assert stage() == {TOKEN: 'blocked'}
+    publish(data, OLD, sha256='b' * 64)
+    with inventory(data) as conn:
+        conn.execute('UPDATE routes SET blocked=0 WHERE digest=?', (sha(TOKEN),)); conn.commit()
+    assert stage() == {TOKEN: 'in_inventory'}
+    text = c.get('/api/v1/admin/route-leads.csv', headers=admin).text
+    assert '已入库' in text and '已上线' in text
+
+
 @pytest.mark.parametrize('case', ['ok', 'not_admin', 'other_project', 'unverified', 'password', 'microsoft', 'bad_signature'])
 def test_firebase_google_bound_identity_preserves_administrator_authorization(env, monkeypatch, case):
     import time

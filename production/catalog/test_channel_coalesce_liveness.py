@@ -70,6 +70,21 @@ class CoalesceTests(unittest.TestCase):
                         {'categorized': {'guide', 'split'}}):
             self.assertEqual(len(merged(cards[:2], group, **context)), 2)
 
+    def test_hong_kong_relays_that_name_the_station_join_its_guide_card(self):
+        cards = [card('guide', 'TVB翡翠台', ['http://a/hls/92/index.m3u8', 'http://p/TVOD/iptv.php?id=fct'],
+                      epg='TVB翡翠台', country='HK'),
+                 card('fct', 'TVB翡翠台', 'http://cdn5.x/163189/fct', country='HK'),
+                 card('jade', 'TVB翡翠台', 'https://cdn.y/163189/jade', country='HK'),
+                 card('php', 'TVB翡翠台', 'https://cdn.y/163189.php?id=fct', country='HK'),
+                 card('unknown', 'TVB翡翠台', 'http://z/other.m3u8', country='HK'),
+                 card('phoenix', '凤凰香港', 'http://p/TVOD/iptv.php?id=fhhk', epg='凤凰香港', country='HK'),
+                 card('phk', '凤凰香港', 'http://h/qctv.fengshows.cn/live/0701phk72.m3u8', country='HK'),
+                 card('hr', '凤凰香港', 'https://hrtv.x/hr/5Yek5Yew6aaZ5riv.m3u8', country='HK')]
+        result = merged(cards, '国际 / 香港')
+        self.assertEqual(set(result), {'guide', 'unknown', 'phoenix'})
+        self.assertEqual(len(result['guide']['routes']), 5)
+        self.assertEqual(len(result['phoenix']['routes']), 3)
+
     def test_regional_editions_and_4k_stay_separate(self):
         result = merged([card('main', 'CCTV-4', 'http://a/1', epg='CCTV-4'),
             card('us', 'CCTV-4', 'http://a/2', epg='CCTV4America.cn@SD'),

@@ -410,3 +410,18 @@ def test_cache_refresh_cannot_starve_later_channel_with_batch_one(tmp_path):
     assert worker.run(tmp_path, now=NOW + 1800, batch_size=1)['changedChannels'] == 1
     with epg.database(tmp_path) as conn:
         assert conn.execute("SELECT title FROM epg_programmes WHERE channel_id='c0' ORDER BY starts LIMIT 1").fetchone()[0] == 'third 0'
+
+
+def test_one_run_empties_the_queue_before_payloads_expire(tmp_path):
+    setup(tmp_path, count=7)
+    outcome = worker.run(tmp_path, now=NOW, max_batches=20)
+    assert outcome['selectedChannels'] == outcome['changedChannels'] == 7
+    assert worker.run(tmp_path, now=NOW + 60, max_batches=20)['selectedChannels'] == 0
+
+
+def test_a_failing_batch_is_tried_once_per_run(tmp_path):
+    setup(tmp_path, count=2)
+    (tmp_path / 'payload-cache' / 'licensed-fixture.bin').write_bytes(b'damaged')
+    outcome = worker.run(tmp_path, now=NOW, max_batches=20)
+    assert outcome['failedChannels'] == outcome['selectedChannels'] == 2
+    assert outcome['error'] == 'payload_cache_checksum_mismatch'

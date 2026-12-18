@@ -64,5 +64,18 @@ EPG 库使用 WAL。最后一个连接关闭时 SQLite 会删除 `-wal` 和 `-sh
 
 ## 12 月 18 日补充
 
-- **Top Movies 节目单。** 目录地址是 Rakuten 英国站服务 5987（`top-movies-rakuten-tv-uk`），但卡片被归为美国，原有的 Rakuten 英国官方节目单因此不会接入。12 月 18 日 00:55 UTC 实测：流的字幕分片标注 `epid=the-last-witch-hunter`，与官方节目单该时段（23:50–01:51 UTC）一致。现在启用 5987 的英国版绑定，并登记新的播出地址。证据见 `docs/epg-reviews/top-movies-rakuten-uk-20261218.json`。流本身带英文字幕轨（`eng_full`）。部署后仍需在服务器上运行 `tools/epg/activate_rakuten_review.py` 批准映射。
+- **Top Movies 节目单。** 目录地址是 Rakuten 英国站服务 5987（`top-movies-rakuten-tv-uk`），但卡片被归为美国，原有的 Rakuten 英国官方节目单因此不会接入。12 月 18 日 00:55 UTC 实测：流的字幕分片标注 `epid=the-last-witch-hunter`，与官方节目单该时段（23:50–01:51 UTC）一致。现在启用 5987 的英国版绑定，并登记新的播出地址。证据见 `docs/epg-reviews/top-movies-rakuten-uk-20261218.json`。流本身带英文字幕轨（`eng_full`）。
 - **香港重复频道。** TVB翡翠台、凤凰香港、ViuTV、无线新闻各有 3 至 7 张没有节目单标识的卡片，地址本身写明台名（`fct`/`jade`、`fhhk`、`viu`、`wxxw`，`hrtv` 路径是台名的 base64）。这些地址列入 `_SAME_BROADCAST`，按快照模拟会把 17 张卡并入已有节目单的 4 张卡。
+
+### 部署记录（12 月 18 日 10:12–10:25 JST）
+
+- 部署前生产机上的两个文件与合并前 main 逐字节一致。替换后哈希与合并提交一致。备份在 `/var/lib/bobtv/deployment-backups/pr63-20261218T011252Z/`（旧文件、`epg.sqlite3`、`channel_inventory.sqlite3`，均通过 quick_check）。
+- 重新发布后频道由 9,444 张变为 9,426 张，线路数 11,693 不变。香港 4 个台各剩 1 张卡。
+- Top Movies 有一条旧配置的 MediaTailor 别名线路（`LiveChannel-5987`，404，失效检查已判定失效 37 小时），市场审核工具因此拒绝执行。该线路改为 `blocked=1`，记录保留。随后由 `market_review_admin` 解除审核锁定，国家由 US 改为 GB，回执在备份目录 `market-receipt.json`。
+- `activate_rakuten_review.py` 使用 01:21 UTC 的观测（流 `epid=the-last-witch-hunter`，节目单事件 1020859394）。映射 `rakuten:uk:5987` 已批准并导入。公开节目单由 43 个频道增至 44 个，Top Movies 有 26 条节目。
+
+### 复查（12 月 18 日）
+
+- **失效撤下与补回。** 12 月 17 日 20:11 与 21:17 JST 两份快照对比：撤下 712 张卡，被暂停的线路由 142 条增至 857 条；同期补回 152 张此前因满额推迟的卡。目录在上限以下，当前没有推迟的卡。
+- **字幕同步。** 48 小时内 342 次锁定、3,871 句对白，相对拟合时钟的误差中位数 0.13 秒，90% 在 0.40 秒以内，最大 0.88 秒。字幕搜索的内存不足推迟集中在 12 月 16 日 13–14 时（UTC），之后只有 3 次。
+- **磁盘。** 根分区 202 GB 已用 119 GB（62%）。BobTV 数据 51 GB，其中安装包 38 GB；其余大项为 `server-desk-backups` 28 GB、containerd 17 GB，不属于 BobTV。

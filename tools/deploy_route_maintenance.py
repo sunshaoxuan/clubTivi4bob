@@ -19,10 +19,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = 'root@ccnode.briconbric.com'
-PREVIOUS = 'ed743ec7'  # what the server runs now; raise it after each deployment
+PREVIOUS = '68c82061'  # what the server runs now; raise it after each deployment
 # Files the server took from another commit. Empty this after a deployment has replaced them.
-LIVE = {'website/epg_rakuten.py': 'bb309c1c', 'website/epg_schedule_worker.py': '7e7041f8',
-        'website/epg_runtime_health.py': '799cff64'}
+LIVE = {}
 CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_catalog.py', 'add_route_leads.py')
 WEBSITE = ('admin_console.py', 'admin_console.html', 'admin_console.js', 'admin_console.css',
            'route_lead_review.py', 'route_lead_review.js', 'route_lead_review.css')
@@ -68,11 +67,12 @@ def undo(backup):
 '''
 
 INSTALL = COMMON + r'''
-changed,new,dry=json.loads(sys.argv[1]),json.loads(sys.argv[2]),sys.argv[3]=='1'
+dry=sys.argv[1]=='1'
+with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as t:files={'/'+i.name:t.extractfile(i).read() for i in t}
+changed,new=json.loads(files.pop('/expected.json'))
 drift=[n for n,h in changed.items() if hashlib.sha256(Path(n).read_bytes()).hexdigest()!=h]
 present=[n for n in new if Path(n).exists()]
 if drift or present:print(json.dumps({'refused':True,'differs':drift,'alreadyPresent':present}));sys.exit(2)
-with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as t:files={'/'+i.name:t.extractfile(i).read() for i in t}
 assert set(files)==set(changed)|set(new)
 for n,d in files.items():
  if n.endswith('.py'):compile(d,n,'exec')
@@ -133,6 +133,7 @@ def archive(files):
 
 
 def ssh(key, script, *values, data=None):
+    # Windows cuts the command off at 8 KB, so anything that grows goes through data.
     command = ' '.join(['python3 -c', shlex.quote(script), *map(shlex.quote, values)])
     return subprocess.run(['ssh', '-i', key, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', HOST, command],
                           input=data, capture_output=True)
@@ -154,7 +155,8 @@ def main():
         subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', args.commit, 'origin/main'], check=True)
         expected, new = compare(args.previous)
         files = {name: git_show(args.commit, path) for name, path in FILES.items()}
-        result = ssh(args.key, INSTALL, json.dumps(expected), json.dumps(new), '1' if args.dry_run else '0', data=archive(files))
+        result = ssh(args.key, INSTALL, '1' if args.dry_run else '0',
+                     data=archive({**files, 'expected.json': json.dumps([expected, new]).encode()}))
     sys.stdout.write(result.stdout.decode())
     sys.stderr.write(result.stderr.decode()[-2000:])
     sys.exit(result.returncode)

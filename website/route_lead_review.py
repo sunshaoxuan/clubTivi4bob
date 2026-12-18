@@ -34,7 +34,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 router = APIRouter()
@@ -288,7 +288,8 @@ def _csp(auth_domain=None):
 
 @router.get('/admin/route-leads')
 def page():
-    return FileResponse(BASE / 'route_lead_review.html', headers={**_HEADERS, 'Content-Security-Policy': _csp()})
+    # Route review is a section of the /admin console now; old links and bookmarks land there.
+    return RedirectResponse('/admin#route-leads', status_code=302, headers=_HEADERS)
 
 
 @router.get('/admin/route-leads.js')

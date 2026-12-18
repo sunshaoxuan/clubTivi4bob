@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0d101e">
+  <title>BobTV | 管理后台</title>
+  <link rel="icon" type="image/png" href="/assets/favicon.png?v=2">
+  <link rel="stylesheet" href="/assets/site.css?v=22">
+  <link rel="stylesheet" href="/admin/route-leads.css?v=6">
+  <link rel="stylesheet" href="/admin/console.css?v=1">
+  <script src="https://www.gstatic.com/firebasejs/12.1.0/firebase-app-compat.js" defer></script>
+  <script src="https://www.gstatic.com/firebasejs/12.1.0/firebase-auth-compat.js" defer></script>
+  <!-- Route review defines its panel first; the console script then signs in and routes. -->
+  <script src="/admin/route-leads.js?v=6" defer></script>
+  <script src="/admin/console.js?v=1" defer></script>
+</head>
+<body class="admin-page">
+  <header class="site-header"><div class="container header-inner">
+    <a class="brand" href="/" aria-label="BobTV 官网"><span class="brand-mark" aria-hidden="true">▶</span><span>Bob<span class="gradient-text">TV</span></span></a>
+    <nav class="admin-tabs" id="tabs" aria-label="管理后台" hidden>
+      <a href="#overview" data-panel="overview">概览</a>
+      <a href="#accounts" data-panel="accounts">账号管理</a>
+      <a href="#route-leads" data-panel="route-leads">线路审核<span class="badge" id="tab-pending" hidden></span></a>
+    </nav>
+    <span class="session" id="session" hidden><span class="who" id="who"></span><button class="button secondary small" id="logout" type="button">退出</button></span>
+    <span class="admin-pill" id="guest-pill">管理后台</span>
+  </div></header>
+
+  <main>
+    <section class="admin-hero" aria-labelledby="page-title"><div class="container">
+      <p class="eyebrow"><span class="live-dot"></span><span id="page-eyebrow">BobTV 管理后台</span></p>
+      <h1 id="page-title">管理后台</h1>
+      <p class="admin-lead" id="page-lead">仅限指定的管理员账号。登录后可以管理用户账号、核准替代线路。</p>
+      <p class="notice" id="status" role="status" aria-live="polite"></p>
+    </div></section>
+
+    <section class="admin-signin" id="signin" hidden><div class="container">
+      <aside class="signin-card" aria-labelledby="signin-title">
+        <p class="eyebrow">管理员登录</p>
+        <h2 id="signin-title">登录管理后台</h2>
+        <p class="signin-lead">仅限指定的管理员账号。线路审核需要通过单点登录进入。</p>
+        <div class="providers" id="providers"></div>
+        <p class="hint" id="provider-hint" hidden>网站尚未配置任何单点登录方式，暂时无法进入。</p>
+        <div class="signin-note" id="signin-note" role="alert" aria-live="assertive"></div>
+        <!-- Shown only when the server asks for an explicit Google link (deployments that offer that page). -->
+        <p class="hint" id="link-hint" hidden><a href="/admin/account-link">首次关联 Google（需先验证管理员邮箱）</a></p>
+        <details class="email-login">
+          <summary>使用邮箱验证码登录（只能进入账号管理）</summary>
+          <form id="email-form">
+            <label>邮箱<input id="email" type="email" required autocomplete="email" maxlength="254"></label>
+            <div class="code-row">
+              <label>验证码<input id="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" maxlength="6"></label>
+              <button class="button secondary small" id="send-code" type="button">发送验证码</button>
+            </div>
+            <button class="button primary" type="submit">验证并登录</button>
+          </form>
+        </details>
+        <p class="signin-foot">登录只验证已有管理员身份，不会授予新的管理权限；本站不保留 Google 登录状态。</p>
+      </aside>
+    </div></section>
+
+    <section class="admin-panel" id="panel-overview" hidden><div class="container">
+      <h2 class="panel-heading">用户账号</h2>
+      <div class="stats" id="ov-users"></div>
+      <h2 class="panel-heading">线路审核</h2>
+      <div class="stats" id="ov-leads"></div>
+      <p class="panel-foot" id="ov-catalogue"></p>
+    </div></section>
+
+    <section class="admin-panel" id="panel-accounts" hidden><div class="container">
+      <div class="toolbar">
+        <div class="chips" role="group" aria-label="按类型筛选" id="acct-filter">
+          <button type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" data-filter="admin" aria-pressed="false">管理员</button>
+          <button type="button" data-filter="active" aria-pressed="false">当前有登录</button>
+          <button type="button" data-filter="unverified" aria-pressed="false">未验证</button>
+          <button type="button" data-filter="disabled" aria-pressed="false">已禁用</button>
+        </div>
+        <label class="search"><span class="visually-hidden">搜索邮箱或名称</span><input id="acct-search" type="search" placeholder="搜索邮箱或名称" maxlength="100"></label>
+        <label class="select"><span class="visually-hidden">排序</span><select id="acct-sort">
+          <option value="created">最新注册</option><option value="login">最近登录</option><option value="email">按邮箱</option>
+        </select></label>
+        <button class="button primary small" id="acct-new" type="button">创建用户</button>
+      </div>
+      <div class="table-card">
+        <table class="admin-table">
+          <thead><tr><th>用户</th><th>登录方式</th><th>状态</th><th>最近登录</th><th>注册时间</th><th><span class="visually-hidden">操作</span></th></tr></thead>
+          <tbody id="acct-rows"></tbody>
+        </table>
+        <p class="empty" id="acct-empty" hidden>没有符合条件的用户。</p>
+      </div>
+      <div class="pager"><span id="acct-range"></span><button class="button secondary small" id="acct-prev" type="button">上一页</button><button class="button secondary small" id="acct-next" type="button">下一页</button></div>
+
+      <h2 class="panel-heading">最近操作</h2>
+      <div class="table-card">
+        <table class="admin-table compact">
+          <thead><tr><th>时间</th><th>操作人</th><th>操作</th><th>对象</th></tr></thead>
+          <tbody id="audit-rows"></tbody>
+        </table>
+        <p class="empty" id="audit-empty" hidden>还没有操作记录。</p>
+      </div>
+      <div class="pager"><button class="button secondary small" id="audit-more" type="button" hidden>加载更多</button></div>
+    </div></section>
+
+    <section class="admin-panel review-section" id="panel-route-leads" hidden><div class="container">
+      <div class="sso-required" id="sso-required" hidden>
+        <p>线路审核需要通过 Google 等单点登录进入，当前是邮箱验证码登录。</p>
+        <button class="button primary small" id="sso-switch" type="button">退出并用单点登录重新登录</button>
+      </div>
+      <div id="review">
+        <div class="stats" id="stats"></div>
+        <div class="toolbar">
+          <div class="chips" role="group" aria-label="按状态筛选" id="status-filter">
+            <button type="button" data-status="" aria-pressed="true">全部</button>
+            <button type="button" data-status="pending" aria-pressed="false">待核准</button>
+            <button type="button" data-status="approved" aria-pressed="false">已核准</button>
+            <button type="button" data-status="rejected" aria-pressed="false">已拒绝</button>
+          </div>
+          <label class="search"><span class="visually-hidden">搜索频道或地址</span><input id="search" type="search" placeholder="搜索频道、来源或地址" maxlength="100"></label>
+          <label class="toggle"><input id="playable" type="checkbox"><span>只看能播</span></label>
+          <label class="toggle"><input id="matching" type="checkbox"><span>只看画面相符</span></label>
+          <a class="button secondary small" href="/api/v1/admin/route-leads.csv">导出清单 <span aria-hidden="true">↓</span></a>
+          <button class="button secondary small" id="refresh" type="button">刷新状态</button>
+          <span class="refreshed" id="refreshed" aria-live="polite"></span>
+        </div>
+        <div id="groups"></div>
+        <p class="empty" id="empty" hidden>没有符合条件的线路。</p>
+      </div>
+    </div></section>
+
+    <dialog class="admin-dialog" id="editor" aria-labelledby="edit-title">
+      <form id="edit-form" method="dialog">
+        <h2 id="edit-title">编辑用户</h2>
+        <label>邮箱<input id="edit-email" type="email" required maxlength="254"></label>
+        <label>名称<input id="edit-name" maxlength="100"></label>
+        <label class="check"><input id="edit-verified" type="checkbox">邮箱已验证</label>
+        <label class="check"><input id="edit-disabled" type="checkbox">禁用账号（同时撤销该用户所有登录）</label>
+        <p class="hint">修改邮箱或验证状态也会撤销该用户已有的登录。通过第三方登录的账号，邮箱由身份提供方管理，不能在这里修改。管理员身份由服务器上的管理员名单决定。</p>
+        <p class="form-error" id="edit-error" role="alert"></p>
+        <div class="dialog-actions"><button class="button secondary small" id="edit-cancel" type="button">取消</button><button class="button primary small" id="edit-save" type="submit">保存</button></div>
+      </form>
+    </dialog>
+
+    <dialog class="admin-dialog wide" id="detail" aria-labelledby="detail-title">
+      <div class="detail-head"><h2 id="detail-title">用户详情</h2><button class="button secondary small" id="detail-close" type="button">关闭</button></div>
+      <dl class="facts" id="detail-facts"></dl>
+      <h3>当前有效的登录</h3>
+      <table class="admin-table compact"><thead><tr><th>方式</th><th>登录时间</th><th>到期</th></tr></thead><tbody id="detail-sessions"></tbody></table>
+      <h3>操作记录</h3>
+      <table class="admin-table compact"><thead><tr><th>时间</th><th>操作人</th><th>操作</th></tr></thead><tbody id="detail-audit"></tbody></table>
+      <p class="form-error" id="detail-error" role="alert"></p>
+      <div class="dialog-actions"><button class="button secondary small" id="detail-revoke" type="button">撤销全部登录</button><button class="button primary small" id="detail-edit" type="button">编辑</button></div>
+    </dialog>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div class="footer-about"><strong>BobTV</strong><span>管理后台 · 仅限管理员</span></div>
+      <div class="footer-corner"><nav aria-label="站点"><a href="/">官网首页</a><a href="/downloads">下载</a><a href="/release-notes">版本记录</a></nav></div>
+    </div>
+  </footer>
+</body>
+</html>

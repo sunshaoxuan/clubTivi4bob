@@ -497,23 +497,6 @@ def oauth_poll(body: TicketInput, request: Request):
         return response
 
 
-@router.get('/admin')
-def admin_page():
-    return FileResponse(BASE / 'account_admin.html', headers={'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow',
-                        'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-                        'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'})
-
-
-@router.get('/admin/accounts.js')
-def admin_script():
-    return FileResponse(BASE / 'account_admin.js', media_type='text/javascript', headers={'Cache-Control': 'no-store'})
-
-
-@router.get('/admin/accounts.css')
-def admin_style():
-    return FileResponse(BASE / 'account_admin.css', media_type='text/css')
-
-
 @router.get('/api/v1/admin/users')
 def list_users(request: Request, response: Response, q: str = '', offset: int = 0):
     current(request, admin=True)
@@ -573,6 +556,9 @@ def update_user(uid: str, body: UserInput, request: Request):
 # Administrator approval of replacement routes; its handlers check admin access per request.
 from route_lead_review import router as _route_lead_router  # noqa: E402
 router.include_router(_route_lead_router)
+# The /admin console page and its account views; handlers check admin access per request.
+from admin_console import router as _admin_console_router  # noqa: E402
+router.include_router(_admin_console_router)
 
 
 # Public Firebase Web SDK settings. These identify the project, never a server key.

@@ -38,7 +38,7 @@ if dry or before==incoming:print(json.dumps(result));sys.exit()
 stamp=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
 folder=backups/('firebase-bobtv-8c79f-'+stamp);folder.mkdir(mode=0o700,parents=True)
 backup=folder/'accounts.json';shutil.copy2(path,backup);os.chmod(backup,0o600)
-files={n:hashlib.sha256((site/n).read_bytes()).hexdigest() for n in ('accounts.py','route_lead_review.py','route_lead_review.js','route_lead_review.html')}
+files={n:hashlib.sha256((site/n).read_bytes()).hexdigest() for n in ('accounts.py','route_lead_review.py','route_lead_review.js','route_lead_review.html','admin_console.py','admin_console.html','admin_console.js') if (site/n).is_file()}
 (folder/'manifest.json').write_text(json.dumps({'accountsJsonSha256':hashlib.sha256(raw).hexdigest(),'siteFiles':files,'before':before},indent=2),encoding='utf-8')
 st=path.stat();values.update(incoming)
 temporary=path.with_name('.accounts-firebase-'+secrets.token_hex(8))

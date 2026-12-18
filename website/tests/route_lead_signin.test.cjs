@@ -1,5 +1,5 @@
 const test=require('node:test'), assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
-const source=fs.readFileSync(process.env.BOBTV_SIGNIN_SOURCE||path.join(__dirname,'../route_lead_review.js'),'utf8');
+const source=fs.readFileSync(process.env.BOBTV_SIGNIN_SOURCE||path.join(__dirname,'../admin_console.js'),'utf8');
 async function fixture({fb=true,sdk=true,initFails=false,popupFails=false,providers={google:true,microsoft:true,apple:true},configError=null,projectId="bobtv-8c79f",persistenceFails=false,persistencePending=false,loginPending=false}={}) {
  const elements=new Map(),calls=[];let signouts=0,persistence=null,resolvePersistence;const events=[];
  function node(){return {children:[],hidden:false,disabled:false,value:'',append(...v){this.children.push(...v)},prepend(...v){this.children.unshift(...v)},replaceChildren(...v){this.children=v},setAttribute(){},querySelectorAll(){return []},get firstChild(){return this.children[0]}}}
@@ -20,7 +20,7 @@ test('popup failure clears temporary state, restores Google button and preserves
 test('zero configured providers leaves visible unavailable hint and no email bypass',async()=>{const f=await fixture({fb:false,providers:{}});assert.equal(f.buttons().length,0);assert.equal(f.el('provider-hint').hidden,false);assert.equal(f.calls.filter(c=>c.url.includes('/email/')).length,0)});
 
 test('old shared Firebase project is never used as Google fallback',async()=>{const f=await fixture({projectId:'retired-shared-project'});assert.deepEqual(f.buttons(),['使用 Microsoft 登录','使用 Apple 登录']);assert.match(f.text(f.el('signin-note')), /项目配置不符/)});
-test('email association link does not promise email-only access to SSO review',()=>{const html=fs.readFileSync(path.join(__dirname,'../route_lead_review.html'),'utf8');assert.ok(html.includes('/admin/account-link'));assert.ok(html.includes('需先验证管理员邮箱'));assert.equal(html.includes('或使用邮箱账号'),false)});
+test('email sign-in is offered only for account management, never as a route review bypass',()=>{const html=fs.readFileSync(path.join(__dirname,'../admin_console.html'),'utf8');assert.ok(html.includes('只能进入账号管理'));assert.ok(html.includes('线路审核需要通过单点登录进入'));assert.equal(html.includes('或使用邮箱账号'),false)});
 
 test('Google readiness waits for memory-only persistence without hiding alternatives',async()=>{const f=await fixture({persistencePending:true});assert.equal(f.persistence(),'none');assert.deepEqual(f.buttons(),['使用 Microsoft 登录','使用 Apple 登录']);f.resolvePersistence();for(let i=0;i<12;i++)await new Promise(setImmediate);assert.equal(f.buttons().filter(t=>t.includes('Google')).length,1)});
 test('persistence failure keeps alternatives and does not enable native Google',async()=>{const f=await fixture({persistenceFails:true});assert.equal(f.persistence(),'none');assert.deepEqual(f.buttons(),['使用 Microsoft 登录','使用 Apple 登录']);assert.equal(f.calls.filter(c=>c.url.includes('oauth/start')).length,0)});

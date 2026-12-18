@@ -1,0 +1,89 @@
+/* The /admin console shell. Builds on /assets/site.css and the route review styles (route-leads.css). */
+.admin-page .header-inner { gap: 18px; }
+.admin-tabs { display: flex; gap: 4px; margin-inline: auto; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: #131525; }
+.admin-tabs a { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 18px; border-radius: 999px; color: var(--muted); font-weight: 750; text-decoration: none; white-space: nowrap; }
+.admin-tabs a:hover { color: var(--ink); background: #ffffff0d; }
+.admin-tabs a[aria-current="page"] { background: var(--accent); color: #1a102c; }
+.admin-tabs .badge { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: #ff9ee1; color: #2a0a22; font-size: .74rem; text-align: center; }
+.admin-tabs a[aria-current="page"] .badge { background: #1a102c; color: #ffd3f1; }
+.admin-page .session { margin-inline-start: auto; }
+.admin-page.signed-in .admin-pill { display: none; }
+.admin-page:not(.signed-in) .header-inner > .admin-pill { margin-inline-start: auto; }
+
+.admin-hero { padding-block: clamp(36px, 4.5vw, 64px) clamp(18px, 2.4vw, 30px); }
+.admin-hero h1 { margin-block: 16px 12px; font-size: clamp(2rem, 3.6vw, 3.2rem); }
+.admin-lead { max-width: 72ch; color: var(--muted); line-height: 1.7; }
+
+.admin-signin { padding-bottom: clamp(56px, 7vw, 96px); }
+.admin-signin .signin-card { max-width: 520px; }
+.email-login { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.email-login summary { cursor: pointer; color: var(--muted); font-size: .9rem; font-weight: 650; }
+.email-login form { display: grid; gap: 12px; margin-top: 14px; }
+.email-login label, .admin-dialog label { display: grid; gap: 6px; color: var(--muted); font-size: .88rem; font-weight: 650; }
+.email-login input, .admin-dialog input:not([type="checkbox"]), .select select {
+  min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: #131525; color: var(--ink); font: inherit; }
+.code-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
+
+.admin-panel { padding-bottom: clamp(56px, 7vw, 96px); }
+.panel-heading { margin-block: 34px 4px; font-size: 1.2rem; letter-spacing: -.01em; }
+.panel-heading:first-child { margin-top: 8px; }
+.admin-panel .stats { margin-top: 14px; }
+.stat.tile { text-align: start; color: inherit; font: inherit; cursor: pointer; transition: border-color .2s, transform .2s; }
+.stat.tile:hover { border-color: #c3aaff66; transform: translateY(-2px); }
+.panel-foot { margin-top: 16px; color: var(--muted); font-size: .86rem; }
+.select select { min-width: 140px; border-radius: 999px; }
+
+.table-card { margin-top: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; overflow-x: auto; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.admin-table th { padding: 14px 18px; text-align: start; color: var(--muted); font-size: .78rem; font-weight: 750; letter-spacing: .04em; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.admin-table td { padding: 14px 18px; border-bottom: 1px solid #ffffff0d; vertical-align: middle; }
+.admin-table tr:last-child td { border-bottom: 0; }
+.admin-table tbody tr:hover { background: #ffffff06; }
+.admin-table tr.muted td { opacity: .55; }
+.admin-table.compact td, .admin-table.compact th { padding: 10px 14px; }
+#panel-accounts .toolbar { position: static; padding-top: 4px; background: none; }
+.admin-table .tag { white-space: nowrap; }
+.who-cell { display: grid; gap: 2px; min-width: 220px; }
+.who-cell strong { overflow-wrap: anywhere; }
+.who-cell span { color: var(--muted); font-size: .82rem; }
+.row-actions { white-space: nowrap; text-align: end; }
+.row-actions .button + .button { margin-inline-start: 6px; }
+.table-card .empty, .empty-cell { margin: 0; padding: 26px; text-align: center; color: var(--muted); }
+.pager { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 14px; color: var(--muted); font-size: .88rem; }
+.pager span { margin-inline-end: auto; }
+
+.sso-required { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 18px 22px; border-radius: 18px; background: #ffc8571a; border: 1px solid #ffc85744; color: #ffe0a0; }
+
+/* Group heading figures: same fields as the badges on each card. */
+.group-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.group-counts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.group-counts .sep { color: #6d7288; }
+
+.admin-dialog { width: min(560px, calc(100vw - 32px)); padding: 0; border: 1px solid #c7a6ff52; border-radius: 22px; background: linear-gradient(150deg, #262044, #1a1f3a); color: var(--ink); box-shadow: var(--shadow); }
+.admin-dialog.wide { width: min(820px, calc(100vw - 32px)); padding: 26px; }
+.admin-dialog::backdrop { background: #07081099; backdrop-filter: blur(3px); }
+.admin-dialog form { display: grid; gap: 14px; padding: 26px; }
+.admin-dialog h2 { font-size: 1.35rem; overflow-wrap: anywhere; }
+.admin-dialog h3 { margin-block: 22px 8px; font-size: 1rem; color: var(--muted); }
+.admin-dialog .check { display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 650; }
+.admin-dialog .check input { width: 18px; height: 18px; accent-color: #c0a2ff; }
+.admin-dialog input[readonly] { opacity: .6; }
+.admin-dialog .hint { margin: 0; font-size: .84rem; line-height: 1.6; }
+.form-error:empty { display: none; }
+.form-error { padding: 10px 14px; border-radius: 12px; background: #ff6b8a1a; border: 1px solid #ff6b8a4d; color: #ffd0da; font-size: .9rem; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.detail-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin-top: 18px; font-size: .92rem; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .admin-page .header-inner { flex-wrap: wrap; }
+  .admin-tabs { order: 3; width: 100%; margin-inline: 0; overflow-x: auto; }
+  /* The header wraps here; a sticky toolbar below it would cover the cards. */
+  .admin-page .toolbar { position: static; }
+}
+@media (max-width: 720px) {
+  .admin-table th:nth-child(5), .admin-table td:nth-child(5) { display: none; }
+  .code-row { grid-template-columns: 1fr; }
+}

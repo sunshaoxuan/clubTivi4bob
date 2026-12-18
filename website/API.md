@@ -256,7 +256,7 @@ The already distributed `1.1.3+96` packages do not contain this new client path.
 
 ## 管理员：已核准线路状态
 
-`GET /api/v1/admin/route-leads/approved[?stage=STAGE]` 仅限管理员单点登录会话（在 `/admin/route-leads` 登录后，同一浏览器直接打开即可）。返回每条已核准地址所处的位置：
+`GET /api/v1/admin/route-leads/approved[?stage=STAGE]` 仅限管理员单点登录会话（在 `/admin` 的线路审核中登录后，同一浏览器直接打开即可；旧地址 `/admin/route-leads` 跳转到 `/admin#route-leads`）。返回每条已核准地址所处的位置：
 
 - `awaiting_apply`：已核准，等待 `bobtv-route-leads.timer`（每 2 分钟）写入线路库
 - `skipped`：无法写入线路库，原因见 `outcome`（如频道不存在）

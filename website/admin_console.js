@@ -208,7 +208,7 @@ const FIGURES = {
   'public-sources': f => [`更新 ${f.refreshed || 0} 个来源`, `新线路 ${f.newRoutes || 0}`, f.failed ? `失败 ${f.failed} 个` : ''],
   'route-supply': f => [`测试 ${f.tested || 0}`, `能播 ${f.playing || 0}`, `直接上线 ${f.routesOnline || 0}`, `新频道 ${f.channelsOnline || 0}`, `待核准 ${f.toReview || 0}`],
   'route-leads': f => [`入库 ${f.added || 0}`, `撤回 ${f.withdrawn || 0}`, f.skipped ? `未能入库 ${f.skipped}` : ''],
-  'route-liveness': f => [`检测 ${f.checked || 0}`, `正常 ${f.ok || 0}`, `无信号 ${f.failing || 0}`, f.denied ? `拒绝访问 ${f.denied}` : ''],
+  'route-liveness': f => [`检测 ${f.checked || 0}`, `正常 ${f.ok || 0}`, `失败 ${f.failing || 0}（含已停用的复测）`, f.denied ? `拒绝访问 ${f.denied}` : ''],
   catalog: f => [`新增线路 ${f.routesAdded || 0}`, `淘汰 ${f.routesRemoved || 0}`, `复核 ${f.checked || 0}`],
   'epg-schedules': f => [`更新 ${f.updated || 0} 个频道`, f.failed ? `失败 ${f.failed}` : ''],
   'epg-publisher': f => [f.published ? `发布 ${f.published} 次` : '无变化'],
@@ -240,11 +240,11 @@ function runHistory(j) {
 }
 
 function renderMaintenance(m) {
-  const jobs = m ? m.jobs : [], of = (job, key) => jobs.find(j => j.job === job)?.totals[key] || 0;
+  const day = (m && m.day) || {}, jobs = m ? m.jobs : [], of = (job, key) => jobs.find(j => j.job === job)?.totals[key] || 0;
   const covered = jobs.find(j => j.job === 'epg-schedules')?.figures.covered || 0;
   const figure = (value, label) => { const s = el('div', 'stat'); s.append(el('b', null, value), el('span', null, label)); return s; };
-  $('ov-day').replaceChildren(figure(of('catalog', 'routesAdded'), '24 小时新增线路'), figure(of('catalog', 'channelsAdded'), '24 小时新增频道'),
-    figure(of('catalog', 'routesRemoved'), '24 小时淘汰线路'), figure(of('epg-schedules', 'updated'), '24 小时节目单更新次数'), figure(covered, '有节目单的频道'));
+  $('ov-day').replaceChildren(figure(day.routesAdded || 0, '24 小时新增线路'), figure(day.channelsAdded || 0, '24 小时新增频道'),
+    figure(day.routesRemoved || 0, '24 小时淘汰线路'), figure(of('epg-schedules', 'updated'), '24 小时节目单更新次数'), figure(covered, '有节目单的频道'));
   $('ov-jobs').replaceChildren(...(jobs.length ? jobs.flatMap(j => {
     const tr = el('tr'), name = el('div', 'who-cell'), last = el('div', 'who-cell when-cell'), history = runHistory(j);
     const cell = content => { const td = el('td'); td.append(content); return td; };

@@ -65,6 +65,9 @@ class SupplyTests(unittest.TestCase):
         published = process(self.data, limit=0)
         self.assertEqual((published['changes']['routesAdded'], published['changes']['channelsAdded']), (2, 1))
         self.assertEqual(published['changes']['channelsAddedNames'], ['Fresh One'])
+        if WEBSITE.is_dir():
+            from maintenance_log import overview
+            self.assertEqual(overview(self.data)['changes'][0]['channelsAddedNames'], ['Fresh One'])
         live = self.live()
         self.assertEqual(live[PLATFORM], live[OLD])
         self.assertNotIn(UNLISTED, live)

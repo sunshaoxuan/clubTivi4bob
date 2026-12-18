@@ -3,8 +3,8 @@ const $ = id => document.getElementById(id);
 const STATUS = {pending: '待核准', approved: '已核准', rejected: '已拒绝'};
 const REASON = {token: '带令牌', bare_ip: '裸 IP', unlisted_origin: '来源未列名单'};
 const PROVIDERS = {google: '使用 Google 登录', microsoft: '使用 Microsoft 登录', apple: '使用 Apple 登录'};
-let firebaseAuth = null;
-const ERRORS = {login_required: '请先登录', admin_required: '该账号不是管理员，无法进入。', sso_required: '请通过单点登录（Google / Microsoft）进入管理页面。',
+let firebaseApp = null, firebaseAuth = null;
+const ERRORS = {login_required: '请先登录', admin_required: '该账号不是管理员，无法进入。', sso_required: '请通过已配置的单点登录方式进入管理页面。',
   provider_unconfigured: '该登录方式尚未配置', rate_limited: '操作过于频繁，请稍后重试', invalid_firebase_token: '登录凭证无效，请重试',
   admin_identity_link_required: '请先前往管理员关联页，验证现有管理员邮箱并确认关联 Google。',
   firebase_unconfigured: '单点登录尚未配置', firebase_link_required: '请先前往账号页，通过邮箱验证后明确关联 Google。', 'auth/unauthorized-domain': 'Firebase 拒绝登录：本网域尚未获得授权。',
@@ -42,33 +42,63 @@ async function showSignin(message, code) {
   document.body.classList.remove('signed-in');
   $('review').hidden = true; $('stats').hidden = true; $('session').hidden = true; $('signin').hidden = false; status(message, code);
   const config = await api('account/config').catch(() => ({}));
-  const fb = await api('account/firebase/config').catch(() => null);
-  $('providers').replaceChildren();
-  if (fb && window.firebase) {
-    if (!firebaseAuth) { firebase.initializeApp(fb); firebaseAuth = firebase.auth(); }
-    const b = el('button', 'button primary'); b.type = 'button';
-    b.append(el('span', 'g', 'G'), '使用 Google 登录'); b.firstChild.setAttribute('aria-hidden', 'true');
-    b.onclick = () => firebaseLogin(b).catch(e => { b.disabled = false; status(ERRORS[e.code] || e.message, e.code); });
-    $('providers').append(b);
+  let fb = null, firebaseState = 'unknown';
+  try {
+    fb = await api('account/firebase/config');
+    firebaseState = fb ? 'configured' : 'unknown';
+  } catch (e) {
+    // Only an explicit server-disabled response restores the existing native
+    // Google choice. SDK/config transport failures must not silently switch it.
+    if (e.code === 'firebase_unconfigured') firebaseState = 'disabled';
+    else if (!message) status('Google 登录配置暂时无法读取，可使用其他已配置的单点登录方式。');
   }
-  for (const p of fb ? [] : ['google', 'microsoft', 'apple']) {
+  $('providers').replaceChildren();
+  const nativeProviders = firebaseState === 'disabled' ? ['google', 'microsoft', 'apple'] : ['microsoft', 'apple'];
+  for (const p of nativeProviders) {
     if (!config[p]) continue;
     const b = el('button', 'button primary', PROVIDERS[p]); b.type = 'button';
     b.onclick = () => providerLogin(p).catch(e => status(e.message));
     $('providers').append(b);
   }
+  if (fb) {
+    try {
+      if (fb.projectId !== 'bobtv-8c79f') throw Object.assign(Error(), {code: 'firebase_project_mismatch'});
+      if (!window.firebase) throw Object.assign(Error(), {code: 'firebase_sdk_unavailable'});
+      if (!firebaseAuth) {
+        if (!firebaseApp) firebaseApp = firebase.initializeApp(fb, 'bobtv-admin-review');
+        const client = firebaseApp.auth();
+        await client.setPersistence(firebase.auth.Auth.Persistence.NONE);
+        firebaseAuth = client;
+      }
+      const b = el('button', 'button primary'); b.type = 'button';
+      b.append(el('span', 'g', 'G'), '使用 Google 登录'); b.firstChild.setAttribute('aria-hidden', 'true');
+      b.onclick = () => firebaseLogin(b).catch(e => { status(ERRORS[e.code] || 'Google 登录暂时不可用，请使用其他已配置的单点登录方式或稍后重试。', e.code); });
+      $('providers').prepend(b);
+    } catch (e) {
+      if (!message) status(e.code === 'firebase_project_mismatch' ? 'Google 项目配置不符，已停止该入口。请使用其他已配置的单点登录方式。' : 'Google 登录组件暂时不可用，请使用其他已配置的单点登录方式或稍后重试。');
+    }
+  }
   $('provider-hint').hidden = $('providers').children.length > 0;
+  if (!$('provider-hint').hidden) $('provider-hint').textContent = '当前没有可用的单点登录入口，请稍后重试或联系管理员。';
 }
 
 async function firebaseLogin(button) {
+  if (button.disabled) return;
   button.disabled = true; status('');
-  const provider = new firebase.auth.GoogleAuthProvider();
-  provider.setCustomParameters({prompt: 'select_account'});
-  const result = await firebaseAuth.signInWithPopup(provider);
-  const idToken = await result.user.getIdToken();
-  // The server keeps its own session; the browser's Firebase sign-in is not kept.
-  try { await api('account/firebase/login', 'POST', {idToken}); } finally { await firebaseAuth.signOut().catch(() => {}); }
-  button.disabled = false; status(''); await enter();
+  try {
+    const provider = new firebase.auth.GoogleAuthProvider();
+    provider.setCustomParameters({prompt: 'select_account'});
+    const result = await firebaseAuth.signInWithPopup(provider);
+    const idToken = await result.user.getIdToken();
+    // Capture the proof, then clear the SDK identity before server/network or
+    // business-page work can block. The final cleanup also covers every failure.
+    await firebaseAuth.signOut();
+    await api('account/firebase/login', 'POST', {idToken});
+    status(''); await enter();
+  } finally {
+    try { await firebaseAuth.signOut(); } catch {}
+    button.disabled = false;
+  }
 }
 
 async function providerLogin(provider) {

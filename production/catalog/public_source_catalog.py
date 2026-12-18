@@ -194,11 +194,14 @@ def fetch_playlist(url):
 
 
 def _store(source, candidates, discovered, skipped, data_dir, now):
+    from add_route_leads import needs_approval
     with database(data_dir) as conn:
         new_routes = [item for item in candidates if item["access"]["network"] != "operator-multicast"
                       and not conn.execute("SELECT 1 FROM routes WHERE digest=?", (item["digest"],)).fetchone()]
         if conn.execute("SELECT count(*) FROM routes").fetchone()[0] + len(new_routes) > 250000:
             raise ValueError("Inventory capacity reached")
+        fresh = {item["digest"] for item in new_routes}
+        added = 0
         conn.execute("UPDATE public_source_routes SET active=0 WHERE source_id=?", (source["id"],))
         conn.execute("DELETE FROM public_source_routes WHERE source_id=? AND digest NOT IN (SELECT digest FROM routes)", (source["id"],))
         for item in candidates:
@@ -208,15 +211,21 @@ def _store(source, candidates, discovered, skipped, data_dir, now):
                 source["id"], item["digest"], item["url"], item["name"], item["group"], json.dumps(item["access"])))
             if item["access"]["network"] == "operator-multicast":
                 continue
+            if item["digest"] in fresh and item["access"]["network"] == "public" and needs_approval(item["url"]):
+                # A new bare-IP or token address waits for an administrator: route_supply.py
+                # reads it from public_source_routes and puts it on the review page.
+                continue
             conn.execute("""INSERT INTO routes(digest,name,url,group_name,source,epg_id,logo_url,received)
                 VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(digest) DO UPDATE SET received=excluded.received""",
                 (item["digest"], item["name"], item["url"], item["group"], source["name"], item["epg"], item["logo"], now))
+            added += item["digest"] in fresh
             conn.execute("INSERT OR IGNORE INTO route_origins VALUES(?,?)", (item["digest"], source["name"]))
         conn.execute("""INSERT INTO public_source_refreshes VALUES(?,?,?,'ok',?,?,?)
             ON CONFLICT(source_id) DO UPDATE SET attempted_at=excluded.attempted_at,
             succeeded_at=excluded.succeeded_at,status='ok',discovered=excluded.discovered,
             retained=excluded.retained,skipped=excluded.skipped""",
             (source["id"], now, now, discovered, len(candidates), skipped))
+    return added
 
 
 def refresh(data_dir=DATA, fetcher=fetch_playlist, force=False):
@@ -235,9 +244,9 @@ def refresh(data_dir=DATA, fetcher=fetch_playlist, force=False):
                 continue
             try:
                 candidates, discovered, skipped = parse_playlist(fetcher(source["playlistUrl"]), source)
-                _store(source, candidates, discovered, skipped, directory, now)
+                added = _store(source, candidates, discovered, skipped, directory, now)
                 results.append({"sourceId": source["id"], "status": "ok", "discovered": discovered,
-                                "retained": len(candidates), "skipped": skipped})
+                                "retained": len(candidates), "skipped": skipped, "new": added})
             except Exception:
                 # Never persist exception text, playlist bodies, or credentials.
                 with database(directory) as conn:

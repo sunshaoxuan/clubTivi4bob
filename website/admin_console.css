@@ -46,6 +46,15 @@
 .who-cell { display: grid; gap: 2px; min-width: 220px; }
 .who-cell strong { overflow-wrap: anywhere; }
 .who-cell span { color: var(--muted); font-size: .82rem; }
+.when-cell { min-width: 150px; }
+.when-cell .tag { justify-self: start; }
+.history-toggle { justify-self: start; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-align: start; cursor: pointer; }
+.history-toggle::after { content: ' ▸'; color: var(--muted); }
+.history-toggle[aria-expanded="true"]::after { content: ' ▾'; }
+.history-toggle:disabled { cursor: default; }
+.history-toggle:disabled::after { content: ''; }
+.admin-table tr.history > td { padding: 0 14px 12px 34px; }
+.admin-table .names { max-width: 46ch; color: var(--muted); font-size: .84rem; overflow-wrap: anywhere; }
 .row-actions { white-space: nowrap; text-align: end; }
 .row-actions .button + .button { margin-inline-start: 6px; }
 .table-card .empty, .empty-cell { margin: 0; padding: 26px; text-align: center; color: var(--muted); }

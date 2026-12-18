@@ -187,6 +187,62 @@ class LivenessTests(unittest.TestCase):
             self.check('inconclusive', after)
         self.assertEqual(self.failed(10 * 21600), {})
 
+    def test_a_silent_route_goes_after_a_day_and_an_unreachable_one_after_three(self):
+        hour = 3600
+        for outcome, last_kept, first_gone in (('no_signal', 18 * hour, 24 * hour), ('unreachable', 66 * hour, 72 * hour)):
+            with database(self.data) as conn:
+                route_liveness.schema(conn)
+                conn.execute('DELETE FROM route_liveness')
+                conn.execute('UPDATE routes SET success_at=1')
+            for after in range(0, first_gone + 1, 6 * hour):
+                self.check(outcome, after)
+                if after <= last_kept:
+                    self.assertEqual(self.failed(after), {}, (outcome, after))
+            self.assertIn(self.digest, self.failed(first_gone))
+            # A refusal neither counts nor clears; one working check restores the route.
+            self.check('denied', first_gone + 6 * hour)
+            self.assertEqual(self.failed(first_gone + 6 * hour), {})
+            self.check('ok', first_gone + 12 * hour)
+            self.assertEqual(self.failed(first_gone + 12 * hour), {})
+
+    def test_the_last_route_waits_a_week_when_only_unreachable(self):
+        one = card('one', 'A', 'http://a/1')
+        for after in range(0, 7 * 86400 + 1, 21600):
+            self.check('unreachable', after)
+            if after in (3 * 86400, 6 * 86400):
+                self.assertIn('one', route_liveness.withhold({'one': one}, self.failed(after))[0])
+        self.assertNotIn('one', route_liveness.withhold({'one': one}, self.failed(7 * 86400))[0])
+
+    def test_widespread_silence_is_this_servers_problem(self):
+        self.add_routes('quiet', 60)
+        with database(self.data) as conn:
+            conn.execute("INSERT INTO route_liveness SELECT digest,?,'unreachable',20,? FROM routes WHERE url LIKE '%quiet%'",
+                         (self.now, self.now - 5 * 86400))
+            conn.execute("INSERT INTO route_liveness VALUES(?,?,'gone',9,?)", (self.digest, self.now, self.now - 86400))
+        self.assertEqual(set(self.failed(0)), {self.digest})
+
+    def test_a_full_check_counts_as_catalogue_verification(self):
+        self.check('ok', 0)
+        with database(self.data) as conn:
+            self.assertEqual(tuple(conn.execute('SELECT checked_at,success_at,failures FROM routes').fetchone()), (self.now, self.now, 0))
+
+    def test_outcomes_of_one_address(self):
+        import io
+        import urllib.error
+
+        class Opener:
+            def __init__(self, result): self.result = result
+            def open(self, request, timeout):
+                if isinstance(self.result, Exception): raise self.result
+                return io.BytesIO(self.result)
+        http = lambda code: urllib.error.HTTPError('http://a', code, '', {}, io.BytesIO())
+        with mock.patch('process_channel_inventory._public_target'):
+            def outcome(result, signal=True):
+                return route_liveness.inspect('http://a.example/1', Opener(result), signal=lambda _: signal)
+            self.assertEqual([outcome(b'#EXTM3U'), outcome(b'#EXTM3U', False), outcome(http(404)), outcome(http(403)), outcome(http(503)),
+                              outcome(TimeoutError()), outcome(urllib.error.URLError(ConnectionRefusedError())), outcome(ValueError())],
+                             ['ok', 'no_signal', 'gone', 'denied', 'unreachable', 'unreachable', 'unreachable', 'inconclusive'])
+
     def test_a_viewer_who_played_the_route_outweighs_the_server(self):
         for after in (0, 1800, 3600):
             self.check('gone', after)

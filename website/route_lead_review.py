@@ -62,6 +62,11 @@ def database(directory=None):
             playable INTEGER, checked_at INTEGER, frame TEXT, content TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'pending', decided_by TEXT, decided_at INTEGER,
             applied_at INTEGER, outcome TEXT NOT NULL DEFAULT '')''')
+        # An empty channel_id proposes a new channel, which needs its group and guide id.
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(leads)')}
+        for name in ('channel_group', 'epg_id'):
+            if name not in columns:
+                conn.execute(f'ALTER TABLE leads ADD COLUMN {name} TEXT')
         with conn:
             yield conn
     finally:
@@ -89,14 +94,14 @@ def capture_frame(url, target):
     try:
         subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-rw_timeout', '15000000',
                         '-protocol_whitelist', 'http,https,tcp,tls,crypto,hls', '-user_agent', 'BobTV-Catalog/1.0',
-                        '-i', url, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '5', str(target)],
+                        '-threads', '1', '-i', url, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '5', str(target)],
                        timeout=45, check=True, capture_output=True)
         return target.name if target.stat().st_size else None
     except (OSError, subprocess.SubprocessError):
         return None
 
 
-def seed(items, directory=None, *, verifier=None, framer=capture_frame, now=None):
+def seed(items, directory=None, *, verifier=None, framer=capture_frame, now=None, workers=6):
     """Insert candidates (default pending) and refresh their playback check and frame."""
     if verifier is None:
         from add_route_leads import plays as verifier
@@ -109,13 +114,13 @@ def seed(items, directory=None, *, verifier=None, framer=capture_frame, now=None
         name = hashlib.sha256(item['url'].encode()).hexdigest()[:32] + '.jpg'
         return ok, (framer(item['url'], frames / name) if ok else None)
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(workers) as pool:
         results = list(pool.map(check, items))
     with database(directory) as conn:
         for item, (ok, frame) in zip(items, results):
-            conn.execute('INSERT OR IGNORE INTO leads(grp,reason,channel_id,channel_name,url,source) VALUES(?,?,?,?,?,?)',
+            conn.execute('INSERT OR IGNORE INTO leads(grp,reason,channel_id,channel_name,url,source,channel_group,epg_id) VALUES(?,?,?,?,?,?,?,?)',
                          (group_of(item['url']), reason_of(item['url']), item['channelId'], item.get('name') or item['channelId'],
-                          item['url'], item['source']))
+                          item['url'], item['source'], item.get('group'), item.get('epgId')))
             conn.execute('UPDATE leads SET playable=?,checked_at=?,frame=? WHERE url=?', (int(ok), now, frame, item['url']))
     return {'checked': len(items), 'playable': sum(ok for ok, _ in results), 'frames': sum(bool(f) for _, f in results)}
 
@@ -156,12 +161,13 @@ def apply(directory=None, now=None):
             for row in todo:
                 digest = hashlib.sha256(row['url'].encode()).hexdigest()
                 if row['status'] == 'approved':
-                    outcome = add(conn, {'channelId': row['channel_id'], 'url': row['url'], 'source': row['source']}, now,
+                    outcome = add(conn, {'channelId': row['channel_id'], 'url': row['url'], 'source': row['source'],
+                                         'name': row['channel_name'], 'group': row['channel_group'] or '其他', 'epgId': row['epg_id']}, now,
                                   reason='administrator-approved-lead', check_origin=False)
                     if outcome == 'already_known':
                         # An earlier approval may have been withdrawn: unblock only a route of this channel.
                         owner = conn.execute('SELECT channel_id FROM catalog_channel_routes WHERE digest=?', (digest,)).fetchone()
-                        if owner and owner[0] == row['channel_id']:
+                        if owner and owner[0] == row['channel_id'] or not row['channel_id'] and row['outcome'] == 'withdrawn':
                             conn.execute('UPDATE routes SET blocked=0,revision=revision+1 WHERE digest=? AND deleted=0', (digest,))
                             outcome = 'added'
                     done['added' if outcome == 'added' else 'skipped'] += 1

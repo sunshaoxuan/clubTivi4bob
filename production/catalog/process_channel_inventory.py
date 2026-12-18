@@ -179,8 +179,10 @@ def _television_media(name, url):
 def _verify_pending(data_dir, limit, verifier):
     now=int(time.time())
     with database(data_dir) as conn:
-        pending=conn.execute("SELECT digest,url FROM routes WHERE blocked=0 AND deleted=0 AND (checked_at IS NULL OR checked_at<?) ORDER BY checked_at IS NULL DESC, group_name='中国 / 央视' DESC, playable_at IS NOT NULL DESC, failures ASC, checked_at ASC LIMIT ?",(now-6*3600,limit)).fetchall()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        # route_liveness re-checks every route that played once; turns here go to routes that
+        # never did, and an address that failed five times waits a week.
+        pending=conn.execute("SELECT digest,url FROM routes WHERE blocked=0 AND deleted=0 AND (checked_at IS NULL OR checked_at<?-CASE WHEN success_at IS NULL AND failures>=5 THEN 604800 ELSE 21600 END) ORDER BY checked_at IS NULL DESC, success_at IS NULL DESC, group_name='中国 / 央视' DESC, playable_at IS NOT NULL DESC, failures ASC, checked_at ASC LIMIT ?",(now,limit)).fetchall()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         results=list(pool.map(verifier,[row['url'] for row in pending]))
     # A disconnected verifier must not mark the entire shared catalog dead.
     if len(results)>=8 and not any(results):
@@ -194,7 +196,20 @@ def _verify_pending(data_dir, limit, verifier):
     return len(pending)
 
 
-def process(data_dir=DATA, limit=120, verifier=probe):
+def _changes(current, payload):
+    """What this publication put online and took offline, with a few names."""
+    def index(value):
+        routes = {r['url']: c['name'] for c in (value or {}).get('channels', []) for r in c['routes']}
+        return routes, {c['id']: c['name'] for c in (value or {}).get('channels', [])}
+    (old_routes, old_channels), (routes, channels) = index(current), index(payload)
+    def names(now, before): return sorted({now[k] for k in now.keys() - before.keys()})[:30]
+    return {'routesAdded': len(routes.keys() - old_routes.keys()), 'routesRemoved': len(old_routes.keys() - routes.keys()),
+            'channelsAdded': len(channels.keys() - old_channels.keys()), 'channelsRemoved': len(old_channels.keys() - channels.keys()),
+            'routesAddedNames': names(routes, old_routes), 'routesRemovedNames': names(old_routes, routes),
+            'channelsAddedNames': names(channels, old_channels), 'channelsRemovedNames': names(old_channels, channels)}
+
+
+def process(data_dir=DATA, limit=240, verifier=probe):
     data_dir.mkdir(parents=True, exist_ok=True)
     # Network verification never holds the publication lock. Metadata edits,
     # weights and tombstones can publish while a slow route is being checked.
@@ -282,7 +297,7 @@ def process(data_dir=DATA, limit=120, verifier=probe):
         if current and current["categories"] == payload["categories"] and current["channels"] == payload["channels"]:
             return {"checked": checked, "published": False, "matching": matching, "withheld": withheld}
         manifest = publish(payload, data_dir)
-        return {"checked": checked, "published": True, "matching": matching, "withheld": withheld, **manifest}
+        return {"checked": checked, "published": True, "matching": matching, "withheld": withheld, "changes": _changes(current, payload), **manifest}
 
 
 if __name__ == "__main__":

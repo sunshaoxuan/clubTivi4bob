@@ -67,6 +67,16 @@ _USERS = '''SELECT u.*, (SELECT MAX(created) FROM sessions s WHERE s.user_id=u.i
   FROM users u'''
 
 
+def _maintenance():
+    """Scheduled jobs; a problem reading their log must not hide the account figures."""
+    import sqlite3
+    import maintenance_log
+    try:
+        return maintenance_log.overview()
+    except (OSError, ValueError, sqlite3.Error):
+        return None
+
+
 @router.get('/api/v1/admin/overview')
 def overview(request: Request, response: Response):
     """Figures for the console's front page: accounts and the route review queue."""
@@ -89,7 +99,7 @@ def overview(request: Request, response: Response):
                  live=sum(s['live'] for s in states.values()))
     return {'users': {'total': users['total'], 'verified': users['verified'] or 0, 'disabled': users['disabled'] or 0,
                       'recent': users['recent'] or 0, 'active': active, 'admins': admin_count},
-            'routeLeads': leads, 'catalogue': catalogue}
+            'routeLeads': leads, 'catalogue': catalogue, 'maintenance': _maintenance()}
 
 
 @router.get('/api/v1/admin/accounts')

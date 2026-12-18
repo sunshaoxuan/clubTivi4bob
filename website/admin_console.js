@@ -200,6 +200,71 @@ async function loadOverview() {
     tile(l.inInventory, '已入库', toLeads('approved')), tile(l.live, '已上线', toLeads('approved')), tile(l.rejected, '已拒绝', toLeads('rejected')));
   $('ov-catalogue').textContent = o.catalogue && o.catalogue.version ? `线上目录版本 ${o.catalogue.version}（${new Date(o.catalogue.generatedAt).toLocaleString('zh-CN')} 发布）` : '';
   $('tab-pending').textContent = l.pending; $('tab-pending').hidden = !l.pending;
+  renderMaintenance(o.maintenance);
+}
+
+// What each job's figures say, in the order the administrator cares about. f is one run or a day's total.
+const FIGURES = {
+  'public-sources': f => [`更新 ${f.refreshed || 0} 个来源`, `新线路 ${f.newRoutes || 0}`, f.failed ? `失败 ${f.failed} 个` : ''],
+  'route-supply': f => [`测试 ${f.tested || 0}`, `能播 ${f.playing || 0}`, `直接上线 ${f.routesOnline || 0}`, `新频道 ${f.channelsOnline || 0}`, `待核准 ${f.toReview || 0}`],
+  'route-leads': f => [`入库 ${f.added || 0}`, `撤回 ${f.withdrawn || 0}`, f.skipped ? `未能入库 ${f.skipped}` : ''],
+  'route-liveness': f => [`检测 ${f.checked || 0}`, `正常 ${f.ok || 0}`, `无信号 ${f.failing || 0}`, f.denied ? `拒绝访问 ${f.denied}` : ''],
+  catalog: f => [`新增线路 ${f.routesAdded || 0}`, `淘汰 ${f.routesRemoved || 0}`, `复核 ${f.checked || 0}`],
+  'epg-schedules': f => [`更新 ${f.updated || 0} 个频道`, f.failed ? `失败 ${f.failed}` : ''],
+  'epg-publisher': f => [f.published ? `发布 ${f.published} 次` : '无变化'],
+  'epg-provider-discovery': f => [`检查 ${f.examined || 0}`, `新匹配 ${f.newMappings || 0}`],
+  'epg-source-discovery': f => [`检查 ${f.searched || 0} 个频道`, `读取来源 ${f.sourcesRead || 0}`],
+  'epg-runtime-health': f => [f.issues ? `问题 ${f.issues}` : '正常'],
+};
+const RUN_STATE = {failed: '失败', interrupted: '中断'};
+const line = (job, f) => (FIGURES[job] || (() => []))(f).filter(Boolean).join(' · ');
+
+function runResult(job, run) {
+  const cell = el('td');
+  if (RUN_STATE[run.state]) cell.append(tag(RUN_STATE[run.state], 'bad'), ' ');
+  cell.append(run.state ? line(job, run.figures) : '—');
+  if (run.figures.note) cell.append(' ', tag(run.figures.note, 'warn'));
+  return cell;
+}
+
+// The latest runs of one job, opened under its row.
+function runHistory(j) {
+  const tr = el('tr', 'history'), td = el('td'), table = el('table', 'admin-table compact'), body = el('tbody');
+  td.colSpan = 4; tr.hidden = true;
+  for (const r of j.recent) {
+    const row = el('tr');
+    row.append(el('td', null, when(r.started)), el('td', null, `用时 ${Math.max(0, r.finished - r.started)} 秒`), runResult(j.job, r)); body.append(row);
+  }
+  table.append(body); td.append(table); tr.append(td);
+  return tr;
+}
+
+function renderMaintenance(m) {
+  const jobs = m ? m.jobs : [], of = (job, key) => jobs.find(j => j.job === job)?.totals[key] || 0;
+  const covered = jobs.find(j => j.job === 'epg-schedules')?.figures.covered || 0;
+  const figure = (value, label) => { const s = el('div', 'stat'); s.append(el('b', null, value), el('span', null, label)); return s; };
+  $('ov-day').replaceChildren(figure(of('catalog', 'routesAdded'), '24 小时新增线路'), figure(of('catalog', 'channelsAdded'), '24 小时新增频道'),
+    figure(of('catalog', 'routesRemoved'), '24 小时淘汰线路'), figure(of('epg-schedules', 'updated'), '24 小时节目单更新次数'), figure(covered, '有节目单的频道'));
+  $('ov-jobs').replaceChildren(...(jobs.length ? jobs.flatMap(j => {
+    const tr = el('tr'), name = el('div', 'who-cell'), last = el('div', 'who-cell when-cell'), history = runHistory(j);
+    const cell = content => { const td = el('td'); td.append(content); return td; };
+    const toggle = el('button', 'history-toggle', j.label); toggle.type = 'button'; toggle.title = '查看最近 20 次运行';
+    toggle.disabled = !j.recent.length; toggle.setAttribute('aria-expanded', 'false');
+    toggle.onclick = () => { history.hidden = !history.hidden; toggle.setAttribute('aria-expanded', String(!history.hidden)); };
+    name.append(toggle, el('span', null, j.schedule));
+    last.append(el('strong', null, ago(j.finished)), el('span', null, j.finished ? when(j.finished) : ''));
+    if (j.late) last.append(tag('超时未运行', 'bad'));
+    tr.append(cell(name), cell(last), runResult(j.job, j), el('td', null, j.runs ? `${j.runs} 次${j.failures ? `（${j.failures} 次未完成）` : ''} · ${line(j.job, j.totals)}` : '—'));
+    return [tr, history];
+  }) : [emptyRow(4, m ? '还没有运行记录' : '运行记录暂时无法读取')]));
+  const names = c => [['上线', c.routesAddedNames], ['下线', c.routesRemovedNames]].filter(([, n]) => n && n.length)
+    .map(([label, n]) => `${label}：${n.slice(0, 8).join('、')}${n.length > 8 ? ' 等' : ''}`).join('；');
+  $('ov-changes').replaceChildren(...(m && m.changes.length ? m.changes.map(c => {
+    const tr = el('tr');
+    tr.append(el('td', null, when(c.finished)), el('td', null, `+${c.routesAdded} / −${c.routesRemoved}`),
+      el('td', null, `+${c.channelsAdded} / −${c.channelsRemoved}`), el('td', 'names', names(c)));
+    return tr;
+  }) : [emptyRow(4, '还没有变化记录')]));
 }
 
 // ---- Accounts -----------------------------------------------------------------------------------

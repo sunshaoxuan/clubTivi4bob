@@ -47,6 +47,17 @@ def origin_allowed(url):
                 and not host.endswith(('amagi.tv', 'wurl.com', 'amazonaws.com', 'cloudfront.net', 'sofast.tv', 'amdvids.com', 'pluto.tv')))
 
 
+def needs_approval(url):
+    """A bare IP address, or an opaque account-like token outside the known platforms."""
+    parts = urlsplit(url)
+    host = (parts.hostname or '').lower()
+    if re.fullmatch(r'[\d.]+', host) or ':' in host:
+        return True
+    if origin_allowed(url):
+        return False
+    return any(re.search(r'\d', m[0]) for m in _TOKEN.finditer(parts.path + ('?' + parts.query if parts.query else '')))
+
+
 def _get(opener, url):
     _public_target(url)
     request = urllib.request.Request(url, headers={'User-Agent': 'BobTV-Catalog/1.0'})
@@ -84,6 +95,12 @@ def add(conn, item, now, *, reason='reviewed-lead-addition', check_origin=True):
     digest = hashlib.sha256(url.encode()).hexdigest()
     if conn.execute('SELECT 1 FROM routes WHERE digest=?', (digest,)).fetchone():
         return 'already_known'
+    if not item['channelId']:
+        # A new channel: the next publication identifies, classifies and names it like any new route.
+        conn.execute('INSERT INTO routes(digest,name,url,group_name,source,epg_id,received,checked_at,success_at) VALUES(?,?,?,?,?,?,?,?,?)',
+                     (digest, item['name'], url, item['group'], item['source'], item.get('epgId'), now, now, now))
+        conn.execute('INSERT OR IGNORE INTO route_origins VALUES(?,?)', (digest, item['source']))
+        return 'added'
     template = conn.execute(
         "SELECT r.*,m.signature FROM catalog_channel_routes m JOIN routes r USING(digest) "
         "WHERE m.channel_id=? AND m.state='assigned' AND r.deleted=0 ORDER BY r.blocked, r.received LIMIT 1",

@@ -72,6 +72,7 @@ function card(l) {
   t.append(tag(l.playable === 1 ? '复测能播' : l.playable === 0 ? '复测不能播' : '未复测', l.playable === 1 ? 'ok' : 'bad'));
   if (l.content) t.append(tag(l.content, MISMATCH.test(l.content) ? 'bad' : l.content.includes('相符') ? 'ok' : 'warn'));
   t.append(tag(REASON[l.reason] || l.reason, 'warn'));
+  if (!l.channelId) t.append(tag('新频道', 'lilac'));
   if (l.stage) {
     const [label, kind] = STAGE[l.stage] || [l.stage, 'warn'];
     const s = tag(l.stage === 'skipped' ? `${label}：${l.outcome.slice(5)}` : label, kind);

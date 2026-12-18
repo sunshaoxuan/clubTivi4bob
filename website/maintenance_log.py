@@ -20,6 +20,7 @@ from pathlib import Path
 
 DAY = 86400
 KEEP = 30 * DAY
+COUNTS = ('routesAdded', 'routesRemoved', 'channelsAdded', 'channelsRemoved')
 # Order on the page: (job, label, usual seconds between runs, schedule shown).
 JOBS = (
     ('public-sources', '抓取公开播放列表', 3600, '每小时检查，每个来源 6 小时更新一次'),
@@ -140,11 +141,20 @@ def run(job, command, directory=None):
     return 128 + stopped[0] if stopped else code if code >= 0 else 128 - code
 
 
+def published(changes, directory=None):
+    """Keep one catalogue publication that changed something, whichever job or page made it."""
+    if any(changes.get(k) for k in COUNTS):
+        now = int(time.time())
+        _write(directory, "INSERT INTO runs(job,started,finished,state,figures) VALUES('publication',?,?,'ok',?)",
+               (now, now, json.dumps(changes, ensure_ascii=False)))
+        _write(directory, "DELETE FROM runs WHERE job='publication' AND started<?", (now - KEEP,))
+
+
 def overview(directory=None, now=None):
-    """Each job's latest runs and its totals over 24 hours, then recent catalogue changes."""
+    """Each job's latest runs and its totals over 24 hours, then what was published."""
     now = int(time.time()) if now is None else now
     if not (Path(directory or data_dir()) / 'maintenance' / 'runs.sqlite3').is_file():
-        return {'jobs': [], 'changes': []}
+        return {'jobs': [], 'changes': [], 'day': {}}
     jobs = []
     with database(directory) as conn:
         for job, label, interval, schedule in JOBS:
@@ -164,14 +174,10 @@ def overview(directory=None, now=None):
                          'runs': len(rows), 'failures': sum(row['state'] != 'ok' for row in rows), 'totals': totals,
                          # Three missed turns, with room for a run that takes long.
                          'late': bool(last) and now - (last['finished'] or last['started']) > 3 * interval + 1800})
-        changes = []
-        for row in conn.execute("SELECT finished,figures FROM runs WHERE job='catalog' AND state='ok' ORDER BY started DESC LIMIT 200"):
-            value = json.loads(row['figures'])
-            if any(value.get(k) for k in ('routesAdded', 'routesRemoved', 'channelsAdded', 'channelsRemoved')):
-                changes.append({'finished': row['finished'], **value})
-            if len(changes) == 12:
-                break
-    return {'jobs': jobs, 'changes': changes}
+        changes = [{'finished': row['finished'], **json.loads(row['figures'])} for row in
+                   conn.execute("SELECT finished,figures FROM runs WHERE job='publication' ORDER BY started DESC,id DESC LIMIT 12")]
+        day = [json.loads(row[0]) for row in conn.execute("SELECT figures FROM runs WHERE job='publication' AND started>=?", (now - DAY,))]
+    return {'jobs': jobs, 'changes': changes, 'day': {k: sum(value.get(k, 0) for value in day) for k in COUNTS}}
 
 
 if __name__ == '__main__':

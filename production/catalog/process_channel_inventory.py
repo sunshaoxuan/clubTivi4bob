@@ -297,7 +297,15 @@ def process(data_dir=DATA, limit=240, verifier=probe):
         if current and current["categories"] == payload["categories"] and current["channels"] == payload["channels"]:
             return {"checked": checked, "published": False, "matching": matching, "withheld": withheld}
         manifest = publish(payload, data_dir)
-        return {"checked": checked, "published": True, "matching": matching, "withheld": withheld, "changes": _changes(current, payload), **manifest}
+        changes = _changes(current, payload)
+        # Several jobs and the admin pages publish through here: /admin counts them all.
+        try:
+            from maintenance_log import published
+        except ImportError:
+            pass  # a checkout without the website directory
+        else:
+            published(changes, data_dir)
+        return {"checked": checked, "published": True, "matching": matching, "withheld": withheld, "changes": changes, **manifest}
 
 
 if __name__ == "__main__":

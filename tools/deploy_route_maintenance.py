@@ -20,16 +20,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = 'root@ccnode.briconbric.com'
-PREVIOUS = '7694eb48'
+PREVIOUS = '2dbb40ea'  # what the server runs now; raise it after each deployment
 CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_catalog.py', 'add_route_leads.py')
 WEBSITE = ('admin_console.py', 'admin_console.html', 'admin_console.js', 'admin_console.css',
            'route_lead_review.py', 'route_lead_review.js', 'route_lead_review.css')
 RECORDED = ('public-sources', 'route-leads', 'route-liveness', 'catalog', 'epg-schedules', 'epg-publisher',
             'epg-provider-discovery', 'epg-source-discovery', 'epg-runtime-health')
 # Path on the server: path in Git.
-CHANGED = {**{f'/opt/bobtv/site/{n}': f'production/catalog/{n}' for n in CATALOG},
-           **{f'/opt/bobtv/site/{n}': f'website/{n}' for n in WEBSITE}}
-NEW = {'/opt/bobtv/site/maintenance_log.py': 'website/maintenance_log.py',
+FILES = {**{f'/opt/bobtv/site/{n}': f'production/catalog/{n}' for n in CATALOG},
+           **{f'/opt/bobtv/site/{n}': f'website/{n}' for n in WEBSITE},
+         '/opt/bobtv/site/maintenance_log.py': 'website/maintenance_log.py',
        '/opt/bobtv/site/route_supply.py': 'production/catalog/route_supply.py',
        **{f'/etc/systemd/system/bobtv-route-supply.{kind}': f'website/deploy/bobtv-route-supply.{kind}' for kind in ('service', 'timer')},
        **{f'/etc/systemd/system/bobtv-route-sample.{kind}': f'website/deploy/bobtv-route-sample.{kind}' for kind in ('service', 'path')},
@@ -46,15 +46,18 @@ def place(data,target):
 def state(*units):return {u:subprocess.run(['systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in units}
 def undo(backup):
  m=json.loads((backup/'manifest.json').read_text())
- subprocess.run(['systemctl','disable','--now','bobtv-route-supply.timer','bobtv-route-sample.path'],capture_output=True)
- subprocess.run(['systemctl','stop','bobtv-route-supply.service','bobtv-route-sample.service'],capture_output=True)
+ # A later deployment only replaced these units; only undoing the first one removes them.
+ units=[Path(n).name for n in m['new'] if Path(n).name.startswith('bobtv-route-') and n.endswith(('.timer','.path'))]
+ if units:
+  subprocess.run(['systemctl','disable','--now',*units],capture_output=True)
+  subprocess.run(['systemctl','stop',*[u.rsplit('.',1)[0]+'.service' for u in units]],capture_output=True)
  for n in m['changed']:place((backup/'files'/n.lstrip('/')).read_bytes(),Path(n))
  # The units stop using the wrapper before it is removed.
  for n in sorted(m['new'],key=lambda n:n.startswith('/opt/')):
   if n.startswith('/opt/'):call('systemctl','daemon-reload')
   Path(n).unlink(missing_ok=True)
   if n.endswith('.conf') and not any(Path(n).parent.iterdir()):Path(n).parent.rmdir()
- call('systemctl','restart','bobtv.service')
+ call('systemctl','daemon-reload');call('systemctl','restart','bobtv.service')
 '''
 
 INSTALL = COMMON + r'''
@@ -101,6 +104,14 @@ def git_show(commit, path):
     return subprocess.run(['git', '-C', str(ROOT), 'show', f'{commit}:{path}'], check=True, capture_output=True).stdout
 
 
+def compare(previous):
+    """Hashes the server must still hold, and the files it must not have yet."""
+    known = set(subprocess.run(['git', '-C', str(ROOT), 'ls-tree', '-r', '--name-only', previous], check=True,
+                               capture_output=True, text=True).stdout.splitlines())
+    return ({name: hashlib.sha256(git_show(previous, path)).hexdigest() for name, path in FILES.items() if path in known},
+            sorted(name for name, path in FILES.items() if path not in known))
+
+
 def archive(files):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode='w') as tar:
@@ -131,9 +142,9 @@ def main():
         if not args.commit:
             parser.error('--commit is required')
         subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', args.commit, 'origin/main'], check=True)
-        expected = {name: hashlib.sha256(git_show(args.previous, path)).hexdigest() for name, path in CHANGED.items()}
-        files = {name: git_show(args.commit, path) for name, path in {**CHANGED, **NEW}.items()}
-        result = ssh(args.key, INSTALL, json.dumps(expected), json.dumps(sorted(NEW)), '1' if args.dry_run else '0', data=archive(files))
+        expected, new = compare(args.previous)
+        files = {name: git_show(args.commit, path) for name, path in FILES.items()}
+        result = ssh(args.key, INSTALL, json.dumps(expected), json.dumps(new), '1' if args.dry_run else '0', data=archive(files))
     sys.stdout.write(result.stdout.decode())
     sys.stderr.write(result.stderr.decode()[-2000:])
     sys.exit(result.returncode)

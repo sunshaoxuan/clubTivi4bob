@@ -49,7 +49,7 @@ def test_overview_reports_scheduled_runs(env):
     import maintenance_log as m
     c, _, data = env
     admin, _uid = login(env, 'boss@example.com')
-    assert c.get('/api/v1/admin/overview', headers=admin).json()['maintenance'] == {'jobs': [], 'changes': []}
+    assert c.get('/api/v1/admin/overview', headers=admin).json()['maintenance'] == {'jobs': [], 'changes': [], 'day': {}}
     line = json.dumps({'checked': 5, 'published': True, 'withheld': 2, 'channelCount': 9, 'routeCount': 12,
                        'changes': {'routesAdded': 3, 'routesRemoved': 1, 'channelsAdded': 1, 'channelsRemoved': 0,
                                    'routesAddedNames': ['Kino']}})
@@ -63,7 +63,12 @@ def test_overview_reports_scheduled_runs(env):
     assert (jobs['route-leads']['state'], jobs['route-leads']['failures']) == ('failed', 1)
     assert jobs['route-supply']['state'] is None and jobs['route-supply']['recent'] == []
     assert [r['state'] for r in jobs['catalog']['recent']] == ['ok', 'ok']
-    assert len(value['changes']) == 2 and value['changes'][0]['routesAddedNames'] == ['Kino']
+    assert value['changes'] == []  # publications are recorded where they happen, whichever job asked
+    m.published({'routesAdded': 0, 'routesRemoved': 0}, data)
+    m.published({'routesAdded': 86, 'channelsAdded': 13, 'routesAddedNames': ['Kino']}, data)
+    value = c.get('/api/v1/admin/overview', headers=admin).json()['maintenance']
+    assert len(value['changes']) == 1 and value['changes'][0]['routesAddedNames'] == ['Kino']
+    assert value['day'] == {'routesAdded': 86, 'routesRemoved': 0, 'channelsAdded': 13, 'channelsRemoved': 0}
     assert {j['job']: j for j in m.overview(data, now=int(__import__('time').time()) + 86400)['jobs']}['catalog']['late']
     # A run that only met another one leaves the earlier result on show.
     m.run('catalog', [sys.executable, '-c', 'print(\'{"state": "busy"}\')'], data)

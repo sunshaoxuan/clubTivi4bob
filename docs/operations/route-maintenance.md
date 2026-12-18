@@ -15,7 +15,7 @@ ccnode 上由 systemd 定时器运行，结果显示在 `/admin` 概览的「定
 | `bobtv-epg-provider-discovery` / `-source-discovery` | 1 至 2 分钟 | 给更多频道匹配节目单 |
 | `bobtv-epg-runtime-health` | 10 分钟 | 节目单健康检查 |
 
-只有 `bobtv-route-supply` 是新增的定时器，其余原来就有。它们的服务通过 `60-maintenance-log.conf` 改由 `maintenance_log.py run 任务 -- 原命令` 启动；命令、输出和退出码不变，记录失败也不影响任务本身。记录在 `/var/lib/bobtv/maintenance/runs.sqlite3`，保留 30 天。
+只有 `bobtv-route-supply` 是新增的定时器，其余原来就有。它们的服务通过 `60-maintenance-log.conf` 改由 `maintenance_log.py run 任务 -- 原命令` 启动；命令、输出和退出码不变，记录失败也不影响任务本身。记录在 `/var/lib/bobtv/maintenance/runs.sqlite3`，保留 30 天。「最近的目录变化」和 24 小时增减由发布动作本身记录，不论哪个任务或页面触发；`bobtv-route-recovery` 自行补回的个别线路不计入。「失败」包含对已停用线路的复测。
 
 ## 上线还是审核
 
@@ -51,4 +51,4 @@ python tools/deploy_route_maintenance.py --key KEY --commit COMMIT
 python tools/deploy_route_maintenance.py --key KEY --rollback BACKUP_DIR
 ```
 
-只部署已合并到 main 的提交，先核对服务器旧文件哈希，再备份旧文件、`channel_inventory.sqlite3` 和 `route_lead_review.sqlite3` 到 `/var/lib/bobtv/deployment-backups/route-maintenance-<UTC>/`。安装中途失败会自动恢复。回滚恢复程序和定时器，不恢复数据库；数据库备份供手工使用。
+`--previous` 是服务器当前的提交，每次部署后更新工具里的 `PREVIOUS`。只部署已合并到 main 的提交，先核对服务器旧文件哈希，再备份旧文件、`channel_inventory.sqlite3` 和 `route_lead_review.sqlite3` 到 `/var/lib/bobtv/deployment-backups/route-maintenance-<UTC>/`。安装中途失败会自动恢复。回滚恢复程序和定时器，不恢复数据库；数据库备份供手工使用。

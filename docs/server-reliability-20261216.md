@@ -61,3 +61,8 @@ EPG 库使用 WAL。最后一个连接关闭时 SQLite 会删除 `-wal` 和 `-sh
 - 卫视是全国统一播出，来源有没有写省份不再影响合并；人工合并、改名的卫视卡只接收线路，不会消失。
 - 地区版、语言版、清晰度以外的不同播出（如 BBC Drama 西班牙版与意大利版、Eurosport 法国版与俄语版）和证据不足的组保持分开。
 - 合并只发生在发布时，数据库中的归属不改，线路一条不删。
+
+## 12 月 18 日补充
+
+- **Top Movies 节目单。** 目录地址是 Rakuten 英国站服务 5987（`top-movies-rakuten-tv-uk`），但卡片被归为美国，原有的 Rakuten 英国官方节目单因此不会接入。12 月 18 日 00:55 UTC 实测：流的字幕分片标注 `epid=the-last-witch-hunter`，与官方节目单该时段（23:50–01:51 UTC）一致。现在启用 5987 的英国版绑定，并登记新的播出地址。证据见 `docs/epg-reviews/top-movies-rakuten-uk-20261218.json`。流本身带英文字幕轨（`eng_full`）。部署后仍需在服务器上运行 `tools/epg/activate_rakuten_review.py` 批准映射。
+- **香港重复频道。** TVB翡翠台、凤凰香港、ViuTV、无线新闻各有 3 至 7 张没有节目单标识的卡片，地址本身写明台名（`fct`/`jade`、`fhhk`、`viu`、`wxxw`，`hrtv` 路径是台名的 base64）。这些地址列入 `_SAME_BROADCAST`，按快照模拟会把 17 张卡并入已有节目单的 4 张卡。

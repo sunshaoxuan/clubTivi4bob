@@ -1,0 +1,18 @@
+{
+  "channelId": "channel-7b2ece1b9fca7f2a50fa536e",
+  "catalogName": "Top Movies",
+  "catalogCountryCodeAtReview": "US",
+  "provider": "rakuten-tv",
+  "providerMarketCode": "uk",
+  "providerServiceId": 5987,
+  "officialChannelSlug": "top-movies-rakuten-tv",
+  "route": "https://top-movies-rakuten-tv-uk.fast.rakuten.tv/v1/master/0547f18649bd788bec7b67b746e47670f558b6b2/production-hls-aes128-rtv-5987-playout/master.m3u8",
+  "scheduleRequest": "https://gizmo.rakuten.tv/v3/live_channels?classification_id=18&device_identifier=web&locale=en&market_code=uk&per_page=25&page=1..8&epg_starts_at=2026-12-18T00:00:00.000Z&epg_ends_at=2026-12-19T00:00:00.000Z",
+  "checkedAtUtc": "2026-12-18T00:55:43Z",
+  "scheduledEventId": "1020859394",
+  "scheduledMovieId": "the-last-witch-hunter",
+  "scheduledWindowUtc": ["2026-12-17T23:50:37Z", "2026-12-18T01:51:29Z"],
+  "streamObservation": "Subtitle media playlist 5.m3u8 segments carry extke=Rakutentv:epid=the-last-witch-hunter:ct=m at 00:55:43Z, inside the scheduled window.",
+  "streamSubtitleTracks": ["eng_full", "eng_forced"],
+  "result": "same_market_service_and_current_programme"
+}

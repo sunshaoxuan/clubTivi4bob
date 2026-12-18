@@ -30,7 +30,14 @@ _EDITIONS = {'cctv4america': 'CCTV-4 美洲', 'cctv4europe': 'CCTV-4 欧洲', 'c
 # an address listed here, so another station of the same name is unaffected.
 _SAME_BROADCAST = {
     ('人间卫视', 'TW'): ('/bltvhd/bltv1/',),
-    ('无线新闻', 'HK'): ('/iptv.php?id=wxxw', '/iptv.php?id=tvbxw'),
+    ('无线新闻', 'HK'): ('/iptv.php?id=wxxw', '/iptv.php?id=tvbxw', '/163189/wxxw', '163189.php?id=wxxw'),
+    # 2026-12-18: relay addresses that name the station itself (fct/jade = TVB
+    # Jade, fhhk = Phoenix Hong Kong, viu = ViuTV; the hrtv paths are base64 of
+    # the station name, 0701phk is Phoenix's own Hong Kong feed).
+    ('tvb翡翠台', 'HK'): ('/iptv.php?id=fct', '/163189/fct', '/163189/jade', '/163189/hlfct', '163189.php?id=fct'),
+    ('凤凰香港', 'HK'): ('/iptv.php?id=fhhk', 'index.m3u8?id=fhhk', '/163189/fhhk', '/hr/5Yek5Yew6aaZ5riv.m3u8',
+                     '/live/0701phk72.m3u8'),
+    ('viutv', 'HK'): ('/iptv.php?id=viutv', '/163189/viu', '163189.php?id=viu', '/hr/VklVVFY.m3u8'),
     ("dunyobo'ylab", 'UZ'): ('//stream8.cinerama.uz/1006/',),
     ('gulligirl', 'RU'): ('//stream8.cinerama.uz/1445/',),
     ('dwarabic', 'DE'): ('/2015526/dwstream103/',),

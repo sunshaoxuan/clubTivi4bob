@@ -253,3 +253,16 @@ Connection failure preserves the original programme and offers a retry.
 An empty response never removes a known local tombstone. A changed catalog
 version schedules the existing snapshot importer for full metadata changes.
 The already distributed `1.1.3+96` packages do not contain this new client path.
+
+## 管理员：已核准线路状态
+
+`GET /api/v1/admin/route-leads/approved[?stage=STAGE]` 仅限管理员单点登录会话（在 `/admin/route-leads` 登录后，同一浏览器直接打开即可）。返回每条已核准地址所处的位置：
+
+- `awaiting_apply`：已核准，等待 `bobtv-route-leads.timer`（每 2 分钟）写入线路库
+- `skipped`：无法写入线路库，原因见 `outcome`（如频道不存在）
+- `missing`：曾写入，现在线路库中不存在或已不属于任何频道
+- `blocked`：在线路库中，但已被停用（例如失效检查判定失效）
+- `in_inventory`：已入库，等待下一次目录发布（`bobtv-catalog.timer`，约 30 分钟）
+- `live`：已出现在客户端下载的当前目录快照中，附 `catalogChannelId` 与 `routeId`（频道合并后可能与核准时的频道 ID 不同）
+
+响应：`{"catalogue": {"version", "generatedAt"}, "approved": N, "counts": {stage: n}, "routes": [{id, channelId, channel, url, source, group, decidedBy, decidedAt, appliedAt, outcome, stage, inInventory, live, catalogChannelId, routeId}]}`。`/api/v1/admin/route-leads` 的每条记录也带 `stage`/`inInventory`/`live`，核准页卡片据此显示「待入库 / 已入库，等待目录发布 / 已上线」等标签；CSV 导出增加「已入库」「已上线」两列。服务器上 `route_lead_review.py status` 输出同样的报告。

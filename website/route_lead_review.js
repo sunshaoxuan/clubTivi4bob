@@ -10,7 +10,10 @@ const ERRORS = {login_required: '请先登录', admin_required: '该账号不是
   firebase_unconfigured: '单点登录尚未配置', firebase_link_required: '请先前往账号页，通过邮箱验证后明确关联 Google。', 'auth/unauthorized-domain': 'Firebase 拒绝登录：本网域尚未获得授权。',
   'auth/popup-blocked': '请允许弹出登录窗口', 'auth/popup-closed-by-user': '登录窗口已关闭', 'auth/cancelled-popup-request': '登录已取消'};
 const MISMATCH = /不符|错误|占位|广告|测试图|未授权|试用/;
-let leads = [], filter = '', generation = 0;
+let leads = [], catalogue = {}, filter = '', generation = 0;
+// Where an approved address stands: review database -> route inventory -> catalogue clients download.
+const STAGE = {awaiting_apply: ['待入库（每 2 分钟处理）', 'warn'], skipped: ['未能入库', 'bad'], missing: ['库中已不存在', 'bad'],
+  blocked: ['已入库，已被停用', 'bad'], in_inventory: ['已入库，等待目录发布', 'warn'], live: ['已上线', 'ok']};
 
 // Messages go to the sign-in card while signed out and to the hero once signed in. A code is the
 // one Firebase or the server returned, shown as is so the cause can be looked up.
@@ -86,10 +89,12 @@ async function providerLogin(provider) {
   throw Error('登录已过期，请重试');
 }
 
+async function load() { const r = await api('admin/route-leads'); leads = r.leads; catalogue = r.catalogue || {}; }
+
 async function enter() {
   try {
     const me = await api('account/me');
-    leads = (await api('admin/route-leads')).leads;
+    await load();
     $('who').textContent = me.email || ''; $('who').title = me.email || ''; $('session').hidden = false;
     document.body.classList.add('signed-in'); status('');
     $('signin').hidden = true; $('review').hidden = false; $('stats').hidden = false; render();
@@ -104,8 +109,8 @@ async function decide(ids, next) {
   if (next === 'approved' && ids.length > 1 && !confirm(`确认核准 ${ids.length} 条线路进入公开目录？`)) return;
   try {
     const r = await api('admin/route-leads/decision', 'POST', {ids, status: next});
-    status(next === 'approved' ? `已核准 ${r.changed} 条，约 10 分钟内进入目录。` : `已更新 ${r.changed} 条。`);
-    leads = (await api('admin/route-leads')).leads; render();
+    status(next === 'approved' ? `已核准 ${r.changed} 条：约 2 分钟内入库，下一次目录发布（每 30 分钟）后上线。` : `已更新 ${r.changed} 条。`);
+    await load(); render();
   } catch (e) { if (e.code === 'login_required' || e.code === 'sso_required') await showSignin(e.message, e.code); else status(e.message, e.code); }
 }
 
@@ -126,8 +131,12 @@ function card(l) {
   t.append(tag(l.playable === 1 ? '复测能播' : l.playable === 0 ? '复测不能播' : '未复测', l.playable === 1 ? 'ok' : 'bad'));
   if (l.content) t.append(tag(l.content, MISMATCH.test(l.content) ? 'bad' : l.content.includes('相符') ? 'ok' : 'warn'));
   t.append(tag(REASON[l.reason] || l.reason, 'warn'));
-  if (l.published) t.append(tag('已在目录', 'ok'));
-  if (l.outcome && l.outcome.startsWith('skip:')) t.append(tag('未能加入：' + l.outcome.slice(5), 'bad'));
+  if (l.stage) {
+    const [label, kind] = STAGE[l.stage] || [l.stage, 'warn'];
+    const s = tag(l.stage === 'skipped' ? `${label}：${l.outcome.slice(5)}` : label, kind);
+    if (l.routeId) s.title = `线上目录 ${catalogue.version || ''} · ${l.catalogChannelId} · ${l.routeId}`;
+    t.append(s);
+  }
   b.append(t);
   const u = el('div', 'url', l.url); u.title = l.url; b.append(u);
   if (l.decidedBy) b.append(el('div', 'decided', `${STATUS[l.status]} · ${l.decidedBy} · ${new Date(l.decidedAt * 1000).toLocaleString()}`));
@@ -145,7 +154,8 @@ function stat(value, label, accent) { const s = el('div', 'stat' + (accent ? ' a
 function render() {
   const count = f => leads.filter(f).length;
   $('stats').replaceChildren(stat(leads.length, '线路总数'), stat(count(l => l.status === 'pending'), '待核准', true),
-    stat(count(l => l.status === 'approved'), '已核准'), stat(count(l => l.playable === 1), '复测能播'), stat(count(matches), '画面相符'));
+    stat(count(l => l.status === 'approved'), '已核准'), stat(count(l => l.inInventory), '已入库'), stat(count(l => l.live), '已上线'),
+    stat(count(l => l.playable === 1), '复测能播'), stat(count(matches), '画面相符'));
   const q = $('search').value.trim().toLowerCase();
   const shown = leads.filter(l => (!filter || l.status === filter) && (!$('playable').checked || l.playable === 1) &&
     (!$('matching').checked || matches(l)) && (!q || [l.channel, l.url, l.source, l.group].join(' ').toLowerCase().includes(q)));

@@ -280,6 +280,32 @@ class LivenessTests(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT count(*) FROM route_liveness').fetchone()[0], 2)
         self.assertGreaterEqual(total, 1)
 
+    def test_a_refusal_further_down_the_playlist_is_not_a_silent_route(self):
+        import io
+        import urllib.error
+        master, media, key, clip = (f'http://a.example/{n}' for n in ('m.m3u8', 'v.m3u8', 'k', '1.ts'))
+        good = {master: b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8',
+                media: b'#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="k"\n#EXTINF:4,\n0.ts\n#EXTINF:4,\n1.ts', key: b'k' * 16, clip: b'<html>'}
+
+        class Opener:
+            def __init__(self, answers): self.answers = answers
+            def open(self, request, timeout):
+                answer = self.answers[request.full_url]
+                if isinstance(answer, int): raise urllib.error.HTTPError(request.full_url, answer, '', {}, io.BytesIO())
+                if isinstance(answer, Exception): raise answer
+                return io.BytesIO(answer)
+        with mock.patch('process_channel_inventory._public_target'):
+            outcome = lambda **changed: route_liveness.inspect(
+                master, Opener({**good, **{parts[k]: v for k, v in changed.items()}}), signal=lambda _: False)
+            parts = {'media': media, 'key': key, 'clip': clip}
+            self.assertEqual(outcome(), 'no_signal')
+            for part in parts:
+                for code in (401, 403, 451):
+                    self.assertEqual(outcome(**{part: code}), 'denied', (part, code))
+                self.assertEqual(outcome(**{part: 503}), 'unreachable', part)
+                self.assertEqual(outcome(**{part: urllib.error.URLError(TimeoutError())}), 'unreachable', part)
+                self.assertEqual(outcome(**{part: 404}), 'no_signal', part)
+
     def test_sessions_the_player_renews_are_never_withheld(self):
         url = ('https://comedy-rakuten-tv-uk.fast.rakuten.tv/v1/manifest/abc/'
                'production-LiveChannel-6181/session/4.m3u8')

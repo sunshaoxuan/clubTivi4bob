@@ -56,12 +56,72 @@ function moveFocus(after) {
 
 function matches(l) { return l.playable === 1 && l.content.includes('相符') && !MISMATCH.test(l.content); }
 
+const sampling = l => l.sample.state === 'queued' || l.sample.state === 'running';
+const sampleUrl = (l, part) => `/api/v1/admin/route-leads/${l.id}/sample/${part}?t=${l.sample.at}`;
+const sampleText = l => (l.sample.state === 'failed' ? '最近一次采样未抓到画面' + (l.sample.at ? '，现为 ' : '') : l.sample.at ? '采样于 ' : '尚未采样') +
+  (l.sample.at ? new Date(l.sample.at * 1000).toLocaleString() : '') + (l.sample.state === 'failed' && l.sample.at ? ' 的画面' : '');
+const watching = new Set();
+
+// Only this card is redrawn, so the list neither jumps nor reloads its pictures.
+function redrawCard(l) {
+  const old = document.querySelector(`#groups article.card[data-id="${l.id}"]`);
+  if (old) { const focused = old.contains(document.activeElement), fresh = card(l); old.replaceWith(fresh); if (focused) (fresh.querySelector('.resample:enabled') || fresh).focus({preventScroll: true}); }
+  if ($('sample').open && $('sample').dataset.id === String(l.id)) showSample(l.id);
+}
+
+async function resample(id) {
+  try {
+    const l = leads.find(x => x.id === id);
+    Object.assign(l, await api(`admin/route-leads/${id}/sample`, 'POST', {})); redrawCard(l); watchSample(id);
+  } catch (e) { if (!await reviewError(e)) status(e.code === 'sample_queue_full' ? '排队采样的线路太多，请稍后再试。' : e.message, e.code); }
+}
+
+async function watchSample(id) {
+  if (watching.has(id)) return;
+  watching.add(id);
+  try {
+    for (;;) {
+      await new Promise(r => setTimeout(r, 3000));
+      if (!reviewVisible) return;
+      const fresh = await api(`admin/route-leads/${id}/sample`), l = leads.find(x => x.id === id);
+      if (!l) return;
+      Object.assign(l, fresh);
+      if (sampling(l)) continue;
+      redrawCard(l);
+      status(l.sample.state === 'ok' ? `「${l.channel}」已重新采样。` : `「${l.channel}」没有抓到画面${l.playable === 1 ? '，但线路有数据，可以再试一次。' : '，线路目前不能播放。'}`);
+      return;
+    }
+  } catch (e) { if (!await reviewError(e)) status(e.message, e.code); }
+  finally { watching.delete(id); }
+}
+
+function showSample(id) {
+  const l = leads.find(x => x.id === id); if (!l) return;
+  const s = l.sample, box = $('sample-media');
+  $('sample').dataset.id = id; $('sample-title').textContent = l.channel; $('sample-time').textContent = sampling(l) ? '采样中，约需半分钟…' : sampleText(l);
+  const items = [];
+  if (s.clip) { const v = el('video'); v.controls = true; v.playsInline = true; v.preload = 'metadata'; v.src = sampleUrl(l, 'clip'); items.push(v); }
+  const pictures = s.frames ? Array.from({length: s.frames}, (_, i) => sampleUrl(l, i + 1)) : l.frame ? [`/api/v1/admin/route-leads/${l.id}/frame`] : [];
+  const grid = el('div', 'sample-frames');
+  pictures.forEach((src, i) => { const a = el('a'), img = el('img'); a.href = src; a.target = '_blank'; a.rel = 'noopener'; img.src = src; img.alt = `${l.channel} 截图 ${i + 1}`; a.append(img); grid.append(a); });
+  items.push(grid); box.replaceChildren(...items);
+  $('sample-again').disabled = sampling(l); $('sample-again').onclick = () => resample(id);
+  if (!$('sample').open) $('sample').showModal();
+}
+
 function card(l) {
   const c = el('article', 'card ' + l.status); c.dataset.id = l.id;
   const f = el('div', 'frame');
-  if (l.frame) {
-    const a = el('a'); a.href = `/api/v1/admin/route-leads/${l.id}/frame`; a.target = '_blank'; a.rel = 'noopener';
-    const img = el('img'); img.loading = 'lazy'; img.alt = l.channel + ' 截图'; img.src = a.href; a.append(img); f.append(a);
+  const s = l.sample;
+  if (s.frames || s.clip || l.frame) {
+    const open = el('button', 'open-sample'); open.type = 'button'; open.title = '放大查看'; open.onclick = () => showSample(l.id);
+    if (s.frames || l.frame) {
+      const img = el('img'); img.loading = 'lazy'; img.alt = l.channel + ' 截图，点击放大';
+      img.src = s.frames ? sampleUrl(l, Math.ceil(s.frames / 2)) : `/api/v1/admin/route-leads/${l.id}/frame`; open.append(img);
+    } else open.append('点击预览');
+    const has = [s.clip && '▶ 预览', s.frames && `${s.frames} 图`].filter(Boolean).join(' · ');
+    if (has) open.append(el('span', 'has-sample', has));
+    f.append(open);
   } else f.append(el('span', null, l.playable === 1 ? '未截到画面' : '无法播放'));
   f.append(tag(LEAD_STATUS[l.status], 'state' + (l.status === 'approved' ? ' lilac' : '')));
   c.append(f);
@@ -81,6 +141,8 @@ function card(l) {
   }
   b.append(t);
   const u = el('div', 'url', l.url); u.title = l.url; b.append(u);
+  const line = el('div', 'sample-line'), again = el('button', 'resample', sampling(l) ? '采样中…' : '重新采样'); again.type = 'button';
+  again.disabled = sampling(l); again.onclick = () => resample(l.id); line.append(el('span', null, sampleText(l)), again); b.append(line);
   if (l.decidedBy) b.append(el('div', 'decided', `${LEAD_STATUS[l.status]} · ${l.decidedBy} · ${new Date(l.decidedAt * 1000).toLocaleString()}`));
   const a = el('div', 'actions');
   // A rejected card offers restoring to pending first; approving it again is a plain, confirmed button.
@@ -107,6 +169,7 @@ function groupCounts(all) {
 }
 
 function renderLeads() {
+  for (const l of leads) if (sampling(l)) watchSample(l.id);
   const count = f => leads.filter(f).length;
   $('stats').replaceChildren(leadStat(leads.length, '线路总数'), leadStat(count(l => l.status === 'pending'), '待核准', true),
     leadStat(approvedCount(leads), '已核准'), leadStat(count(l => l.status === 'rejected'), '已拒绝'),
@@ -157,6 +220,8 @@ function wireReview() {
     renderLeads();
   };
   $('search').oninput = renderLeads; $('playable').onchange = renderLeads; $('matching').onchange = renderLeads;
+  $('sample-close').onclick = () => $('sample').close();
+  $('sample').onclose = () => $('sample-media').replaceChildren();  // stops the clip
   $('refresh').onclick = () => refreshLeads(true);
   setInterval(() => { if (document.visibilityState === 'visible' && inFlight()) refreshLeads(false); }, 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshLeads(false); });

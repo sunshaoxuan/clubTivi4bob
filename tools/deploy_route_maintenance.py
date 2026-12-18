@@ -23,7 +23,7 @@ HOST = 'root@ccnode.briconbric.com'
 PREVIOUS = '7694eb48'
 CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_catalog.py', 'add_route_leads.py')
 WEBSITE = ('admin_console.py', 'admin_console.html', 'admin_console.js', 'admin_console.css',
-           'route_lead_review.py', 'route_lead_review.js')
+           'route_lead_review.py', 'route_lead_review.js', 'route_lead_review.css')
 RECORDED = ('public-sources', 'route-leads', 'route-liveness', 'catalog', 'epg-schedules', 'epg-publisher',
             'epg-provider-discovery', 'epg-source-discovery', 'epg-runtime-health')
 # Path on the server: path in Git.
@@ -32,6 +32,7 @@ CHANGED = {**{f'/opt/bobtv/site/{n}': f'production/catalog/{n}' for n in CATALOG
 NEW = {'/opt/bobtv/site/maintenance_log.py': 'website/maintenance_log.py',
        '/opt/bobtv/site/route_supply.py': 'production/catalog/route_supply.py',
        **{f'/etc/systemd/system/bobtv-route-supply.{kind}': f'website/deploy/bobtv-route-supply.{kind}' for kind in ('service', 'timer')},
+       **{f'/etc/systemd/system/bobtv-route-sample.{kind}': f'website/deploy/bobtv-route-sample.{kind}' for kind in ('service', 'path')},
        **{f'/etc/systemd/system/bobtv-{job}.service.d/60-maintenance-log.conf':
           f'website/deploy/bobtv-{job}.service.d/60-maintenance-log.conf' for job in RECORDED}}
 
@@ -45,8 +46,8 @@ def place(data,target):
 def state(*units):return {u:subprocess.run(['systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in units}
 def undo(backup):
  m=json.loads((backup/'manifest.json').read_text())
- subprocess.run(['systemctl','disable','--now','bobtv-route-supply.timer'],capture_output=True)
- subprocess.run(['systemctl','stop','bobtv-route-supply.service'],capture_output=True)
+ subprocess.run(['systemctl','disable','--now','bobtv-route-supply.timer','bobtv-route-sample.path'],capture_output=True)
+ subprocess.run(['systemctl','stop','bobtv-route-supply.service','bobtv-route-sample.service'],capture_output=True)
  for n in m['changed']:place((backup/'files'/n.lstrip('/')).read_bytes(),Path(n))
  # The units stop using the wrapper before it is removed.
  for n in sorted(m['new'],key=lambda n:n.startswith('/opt/')):
@@ -79,10 +80,11 @@ try:
  folder=Path('/var/lib/bobtv/maintenance');folder.mkdir(mode=0o750,exist_ok=True);shutil.chown(folder,'bobtv','bobtv')
  # Modules first, units last: a job that starts meanwhile finds everything it imports.
  for n in sorted(files,key=lambda n:(n.startswith('/etc/'),n not in new,n)):place(files[n],Path(n))
- call('systemd-analyze','verify','/etc/systemd/system/bobtv-route-supply.service','/etc/systemd/system/bobtv-route-supply.timer')
- call('systemctl','daemon-reload');call('systemctl','enable','--now','bobtv-route-supply.timer')
+ call('systemd-analyze','verify','/etc/systemd/system/bobtv-route-supply.service','/etc/systemd/system/bobtv-route-supply.timer',
+  '/etc/systemd/system/bobtv-route-sample.service','/etc/systemd/system/bobtv-route-sample.path')
+ call('systemctl','daemon-reload');call('systemctl','enable','--now','bobtv-route-supply.timer','bobtv-route-sample.path')
  call('systemctl','restart','bobtv.service');time.sleep(5)
- now=state('bobtv.service','bobtv-route-supply.timer')
+ now=state('bobtv.service','bobtv-route-supply.timer','bobtv-route-sample.path')
  assert set(now.values())=={'active'},now
 except BaseException:
  undo(backup);print(json.dumps({'rolledBack':str(backup)}));raise

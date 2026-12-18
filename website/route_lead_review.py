@@ -10,6 +10,7 @@ Usage:
   python route_lead_review.py seed leads.json   # add or re-check candidates
   python route_lead_review.py notes notes.json  # record content observations
   python route_lead_review.py apply             # publish approvals (timer)
+  python route_lead_review.py sample            # take requested samples (path unit)
   python route_lead_review.py status            # where each approved address stands
 
 Each approved address moves through three places: this review database, the
@@ -64,9 +65,10 @@ def database(directory=None):
             applied_at INTEGER, outcome TEXT NOT NULL DEFAULT '')''')
         # An empty channel_id proposes a new channel, which needs its group and guide id.
         columns = {row[1] for row in conn.execute('PRAGMA table_info(leads)')}
-        for name in ('channel_group', 'epg_id'):
+        for name, kind in (('channel_group', 'TEXT'), ('epg_id', 'TEXT'), ('sample_state', 'TEXT'), ('sample_requested', 'INTEGER'),
+                           ('sampled_at', 'INTEGER'), ('sample', 'TEXT'), ('sample_frames', 'INTEGER'), ('sample_clip', 'INTEGER')):
             if name not in columns:
-                conn.execute(f'ALTER TABLE leads ADD COLUMN {name} TEXT')
+                conn.execute(f'ALTER TABLE leads ADD COLUMN {name} {kind}')
         with conn:
             yield conn
     finally:
@@ -94,7 +96,7 @@ def capture_frame(url, target):
     try:
         subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-rw_timeout', '15000000',
                         '-protocol_whitelist', 'http,https,tcp,tls,crypto,hls', '-user_agent', 'BobTV-Catalog/1.0',
-                        '-threads', '1', '-i', url, '-frames:v', '1', '-vf', 'scale=480:-2', '-q:v', '5', str(target)],
+                        '-threads', '1', '-i', url, '-frames:v', '1', '-vf', "scale='min(960,iw)':-2", '-q:v', '4', str(target)],
                        timeout=45, check=True, capture_output=True)
         return target.name if target.stat().st_size else None
     except (OSError, subprocess.SubprocessError):
@@ -123,6 +125,104 @@ def seed(items, directory=None, *, verifier=None, framer=capture_frame, now=None
                           item['url'], item['source'], item.get('group'), item.get('epgId')))
             conn.execute('UPDATE leads SET playable=?,checked_at=?,frame=? WHERE url=?', (int(ok), now, frame, item['url']))
     return {'checked': len(items), 'playable': sum(ok for ok, _ in results), 'frames': sum(bool(f) for _, f in results)}
+
+
+SAMPLE_SECONDS = 15
+SAMPLE_FRAMES = 6
+SAMPLE_QUEUE = 40
+SAMPLE_EXPIRES = 1800   # a request nobody finished by then may be made again
+
+
+def capture_sample(url, folder, name):
+    """(pictures, clip) from about fifteen seconds of the stream. Run with private addresses denied."""
+    folder.mkdir(parents=True, exist_ok=True)
+    clip = folder / f'{name}.mp4'
+    try:
+        # Without -map ffmpeg takes the sharpest picture a multi-quality playlist offers.
+        done = subprocess.run(
+            ['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-rw_timeout', '15000000',
+             '-protocol_whitelist', 'http,https,tcp,tls,crypto,hls', '-user_agent', 'BobTV-Catalog/1.0',
+             '-threads', '1', '-t', str(SAMPLE_SECONDS), '-i', url,
+             '-sn', '-dn', '-vf', "scale='min(960,iw)':-2,fps=15,format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast',
+             '-crf', '27', '-threads', '1', '-c:a', 'aac', '-ac', '2', '-b:a', '96k', '-movflags', '+faststart', str(clip),
+             '-an', '-sn', '-dn', '-vf', f"fps={SAMPLE_FRAMES}/{SAMPLE_SECONDS},scale='min(1280,iw)':-2", '-frames:v', str(SAMPLE_FRAMES),
+             '-q:v', '3', str(folder / f'{name}-%d.jpg')], timeout=100, capture_output=True).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        done = False
+    if not done or not clip.is_file() or clip.stat().st_size < 2000:
+        clip.unlink(missing_ok=True)
+    pictures = 0
+    while (picture := folder / f'{name}-{pictures + 1}.jpg').is_file() and picture.stat().st_size:
+        pictures += 1
+    return pictures, clip.is_file()
+
+
+def _sample_active(row, now):
+    return row['sample_state'] in ('queued', 'running') and now - (row['sample_requested'] or 0) < SAMPLE_EXPIRES
+
+
+def request_sample(lead_id, directory=None, now=None):
+    """Queue one address; the file wakes bobtv-route-sample.path. The web service never opens streams."""
+    directory = Path(directory or data_dir())
+    now = int(time.time()) if now is None else now
+    with database(directory) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT * FROM leads WHERE id=?', (lead_id,)).fetchone()
+        if not row:
+            raise LookupError('not_found')
+        if not _sample_active(row, now):
+            waiting = conn.execute("SELECT count(*) FROM leads WHERE sample_state IN ('queued','running') AND sample_requested>?",
+                                   (now - SAMPLE_EXPIRES,)).fetchone()[0]
+            if waiting >= SAMPLE_QUEUE:
+                raise OverflowError('sample_queue_full')
+            conn.execute("UPDATE leads SET sample_state='queued',sample_requested=? WHERE id=?", (now, lead_id))
+    wake = directory / 'maintenance' / 'sample-requested'
+    wake.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+    wake.touch()
+
+
+def take_samples(directory=None, *, sampler=capture_sample, verifier=None):
+    """Work through the queue. Only one instance runs; a failed sample keeps the earlier pictures."""
+    if verifier is None:
+        from add_route_leads import plays as verifier
+    directory = Path(directory or data_dir())
+    folder = directory / 'route-lead-frames'
+    # Removed first: a request made from here on recreates it and starts another run.
+    (directory / 'maintenance' / 'sample-requested').unlink(missing_ok=True)
+    with database(directory) as conn:
+        conn.execute("UPDATE leads SET sample_state='failed' WHERE sample_state='running'")
+    done = {'sampled': 0, 'failed': 0}
+
+    def work():
+        while True:
+            with database(directory) as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                row = conn.execute("SELECT * FROM leads WHERE sample_state='queued' ORDER BY sample_requested,id LIMIT 1").fetchone()
+                if not row:
+                    return
+                conn.execute("UPDATE leads SET sample_state='running' WHERE id=?", (row['id'],))
+            now = int(time.time())
+            name = f"{hashlib.sha256(row['url'].encode()).hexdigest()[:32]}-{now}"
+            pictures, clip = sampler(row['url'], folder, name)
+            good = bool(pictures or clip)
+            playable = 1 if good else int(bool(verifier(row['url'])))
+            with database(directory) as conn:
+                if good:
+                    conn.execute("UPDATE leads SET sample_state='ok',sampled_at=?,sample=?,sample_frames=?,sample_clip=?,playable=1,checked_at=? WHERE id=?",
+                                 (now, name, pictures, int(clip), now, row['id']))
+                else:
+                    conn.execute("UPDATE leads SET sample_state='failed',playable=?,checked_at=? WHERE id=?", (playable, now, row['id']))
+            if good and row['sample'] and row['sample'] != name:
+                for old in folder.glob(row['sample'] + '*'):
+                    old.unlink(missing_ok=True)
+            with lock:
+                done['sampled' if good else 'failed'] += 1
+
+    lock = threading.Lock()
+    with ThreadPoolExecutor(2) as pool:
+        for job in [pool.submit(work) for _ in range(2)]:
+            job.result()
+    return done
 
 
 def record_notes(notes, directory=None):
@@ -272,6 +372,11 @@ def _public(row):
             'channel': row['channel_name'], 'url': row['url'], 'source': row['source'], 'playable': row['playable'],
             'checkedAt': row['checked_at'], 'frame': bool(row['frame']), 'content': row['content'], 'status': row['status'],
             'decidedBy': row['decided_by'], 'decidedAt': row['decided_at'], 'published': row['applied_at'] is not None,
+            'sample': {'state': row['sample_state'] if row['sample_state'] not in ('queued', 'running')
+                       or _sample_active(row, time.time()) else 'failed',
+                       'frames': row['sample_frames'] or 0, 'clip': bool(row['sample_clip']),
+                       # Before the first sample, the picture is the one taken with the playback check.
+                       'at': row['sampled_at'] or (row['checked_at'] if row['frame'] else None)},
             'outcome': row['outcome'], 'stage': None, 'inInventory': False, 'live': False}
 
 
@@ -287,7 +392,7 @@ def _csp(auth_domain=None):
         auth_domain = (firebase_web_config() or {}).get('authDomain', '')
     frame = f" frame-src https://{auth_domain};" if re.fullmatch(r'[a-z0-9.-]+', auth_domain) else ''
     return ("default-src 'none'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self'; "
-            "img-src 'self' data: https://*.googleusercontent.com; "
+            "media-src 'self'; img-src 'self' data: https://*.googleusercontent.com; "
             "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com;"
             f"{frame} base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 
@@ -347,6 +452,44 @@ def frame(lead_id: int, request: Request):
     return FileResponse(data_dir() / 'route-lead-frames' / row['frame'], media_type='image/jpeg', headers=_HEADERS)
 
 
+@router.post('/api/v1/admin/route-leads/{lead_id}/sample', status_code=202)
+def post_sample(lead_id: int, request: Request):
+    _admin(request)
+    try:
+        request_sample(lead_id)
+    except LookupError:
+        raise HTTPException(404) from None
+    except OverflowError:
+        raise HTTPException(429, 'sample_queue_full') from None
+    return get_sample(lead_id, request, Response())
+
+
+@router.get('/api/v1/admin/route-leads/{lead_id}/sample')
+def get_sample(lead_id: int, request: Request, response: Response):
+    _admin(request)
+    response.headers['Cache-Control'] = 'no-store'
+    with database() as conn:
+        row = conn.execute('SELECT * FROM leads WHERE id=?', (lead_id,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    return {'playable': row['playable'], 'checkedAt': row['checked_at'], 'sample': _public(row)['sample']}
+
+
+@router.get('/api/v1/admin/route-leads/{lead_id}/sample/{part}')
+def sample_file(lead_id: int, part: str, request: Request):
+    """One picture (1 to 6) or the clip of the latest sample."""
+    _admin(request)
+    with database() as conn:
+        row = conn.execute('SELECT sample,sample_frames,sample_clip FROM leads WHERE id=?', (lead_id,)).fetchone()
+    clip = part == 'clip'
+    if not row or not row['sample'] or not (row['sample_clip'] if clip else re.fullmatch('[1-9]', part) and int(part) <= row['sample_frames']):
+        raise HTTPException(404)
+    path = data_dir() / 'route-lead-frames' / (row['sample'] + ('.mp4' if clip else f'-{part}.jpg'))
+    if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type='video/mp4' if clip else 'image/jpeg', headers=_HEADERS)
+
+
 @router.get('/api/v1/admin/route-leads.csv')
 def export(request: Request):
     _admin(request)
@@ -374,6 +517,8 @@ if __name__ == '__main__':
         print(record_notes(json.loads(Path(sys.argv[2]).read_text(encoding='utf-8'))))
     elif command == 'apply':
         print(json.dumps(apply()))
+    elif command == 'sample':
+        print(json.dumps(take_samples()))
     elif command == 'status':
         print(json.dumps(approved_report(), ensure_ascii=False, indent=2))
     else:

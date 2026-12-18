@@ -22,7 +22,7 @@ import socket
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from catalog_inventory import DATA, database
 
@@ -77,6 +77,42 @@ def has_signal(url):
     return probe(url) or plays(url)
 
 
+def _walk(url, opener):
+    """Request what a player would, down to the key and clip; raise the first refusal or failure."""
+    from process_channel_inventory import _public_target
+    for _ in range(4):
+        _public_target(url)
+        request = urllib.request.Request(url, headers={'User-Agent': 'BobTV-Catalog/1.0', 'Range': 'bytes=0-65535'})
+        with opener.open(request, timeout=6) as response:
+            body, base = response.read(65536), getattr(response, 'url', None) or url
+        if not body.lstrip().startswith(b'#EXTM3U'):
+            return
+        text = body.decode('utf-8-sig', 'replace')
+        targets = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith('#')]
+        keys = [urljoin(base, uri) for uri in re.findall(r'#EXT-X-KEY:[^\n]*URI="([^"]+)"', text)]
+        if keys and keys[-1].startswith(('http://', 'https://')):
+            _public_target(keys[-1])
+            with opener.open(urllib.request.Request(keys[-1], headers={'User-Agent': 'BobTV-Catalog/1.0'}), timeout=6) as response:
+                response.read(64)
+        if not targets:
+            return
+        url = urljoin(base, targets[-1] if '#EXTINF' in text else targets[0])
+
+
+def _outcome(error):
+    if isinstance(error, urllib.error.HTTPError):
+        error.close()
+        return ('gone' if error.code in (404, 410) else 'denied' if error.code in (401, 403, 451)
+                else 'unreachable' if error.code >= 500 else 'inconclusive')
+    if isinstance(error, (socket.gaierror, urllib.error.URLError)):
+        cause = getattr(error, 'reason', error)
+        missing = {socket.EAI_NONAME, getattr(socket, 'EAI_NODATA', socket.EAI_NONAME)}
+        if isinstance(cause, socket.gaierror):
+            return 'no_host' if cause.errno in missing else 'inconclusive'
+        return 'unreachable' if isinstance(cause, OSError) else 'inconclusive'
+    return 'unreachable' if isinstance(error, (OSError, http.client.HTTPException)) else 'inconclusive'
+
+
 def inspect(url, opener=None, signal=has_signal):
     """Return ok, gone, no_host, no_signal, unreachable, denied or inconclusive."""
     from process_channel_inventory import _public_target
@@ -86,23 +122,21 @@ def inspect(url, opener=None, signal=has_signal):
         _public_target(url)
         request = urllib.request.Request(url, headers={
             'User-Agent': 'BobTV-Catalog/1.0', 'Range': 'bytes=0-65535'})
-        with (opener or _opener()).open(request, timeout=6) as response:
+        opener = opener or _opener()
+        with opener.open(request, timeout=6) as response:
             response.read(512)
-        return 'ok' if signal(url) else 'no_signal'
-    except urllib.error.HTTPError as error:
-        error.close()
-        return ('gone' if error.code in (404, 410) else 'denied' if error.code in (401, 403, 451)
-                else 'unreachable' if error.code >= 500 else 'inconclusive')
-    except (socket.gaierror, urllib.error.URLError) as error:
-        cause = getattr(error, 'reason', error)
-        missing = {socket.EAI_NONAME, getattr(socket, 'EAI_NODATA', socket.EAI_NONAME)}
-        if isinstance(cause, socket.gaierror):
-            return 'no_host' if cause.errno in missing else 'inconclusive'
-        return 'unreachable' if isinstance(cause, OSError) else 'inconclusive'
-    except (OSError, http.client.HTTPException):
-        return 'unreachable'
-    except Exception:
-        return 'inconclusive'
+    except Exception as error:
+        return _outcome(error)
+    if signal(url):
+        return 'ok'
+    # The address answers without media. A refusal or lost connection further down keeps its own
+    # rule; a missing clip is only a silent route, because playlists outlive their clips.
+    try:
+        _walk(url, opener)
+    except Exception as error:
+        outcome = _outcome(error)
+        return outcome if outcome in ('denied', 'unreachable', 'inconclusive') else 'no_signal'
+    return 'no_signal'
 
 
 def resolver_works():

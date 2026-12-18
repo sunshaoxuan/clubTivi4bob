@@ -1,5 +1,7 @@
 import hashlib
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -193,3 +195,70 @@ def test_firebase_google_bound_identity_preserves_administrator_authorization(en
             assert [tuple(row) for row in db.execute('SELECT method FROM sessions')] == [('firebase',)]
     else:
         assert c.get('/api/v1/admin/route-leads').status_code == 401
+
+
+def test_a_new_sample_is_queued_taken_outside_the_web_service_and_replaces_the_old_one(env):
+    c, _, data = env
+    boss = login(env, 'boss@example.com')
+    lead = next(l for l in c.get('/api/v1/admin/route-leads', headers=boss).json()['leads'] if l['url'] == BARE)
+    path, wake = f"/api/v1/admin/route-leads/{lead['id']}/sample", data / 'maintenance' / 'sample-requested'
+    assert lead['sample'] == {'state': None, 'frames': 0, 'clip': False, 'at': None}
+    for call in (c.post, c.get):
+        assert call(path).status_code in (401, 403)
+        assert call(path, headers=login(env, 'person@example.com')).status_code == 403
+    assert not wake.exists() and c.post('/api/v1/admin/route-leads/999/sample', headers=boss).status_code == 404
+    names = []
+
+    def sampler(url, folder, name):
+        assert url == BARE and c.get(path, headers=boss).json()['sample']['state'] == 'running'
+        folder.mkdir(exist_ok=True)
+        names.append(name)
+        (folder / f'{name}-1.jpg').write_bytes(b'picture')
+        (folder / f'{name}.mp4').write_bytes(b'clip')
+        return 1, True
+
+    for turn in range(2):
+        with r.database(data) as conn:
+            conn.execute("UPDATE leads SET sample=replace(sample,'-','-old-') WHERE sample IS NOT NULL")
+        for old in (data / 'route-lead-frames').glob('*'):
+            old.rename(old.with_name(old.name.replace('-', '-old-', 1) if '-old-' not in old.name else old.name))
+        # Asking twice is one request.
+        assert [c.post(path, headers=boss).json()['sample']['state'] for _ in 'ab'] == ['queued', 'queued'] and wake.exists()
+        assert r.take_samples(data, sampler=sampler) == {'sampled': 1, 'failed': 0} and not wake.exists()
+    state = c.get(path, headers=boss).json()
+    assert state['playable'] == 1 and state['sample']['state'] == 'ok' and state['sample']['at'] > 0
+    assert not list((data / 'route-lead-frames').glob('*-old-*'))
+    picture, clip = c.get(path + '/1', headers=boss), c.get(path + '/clip', headers={**boss, 'Range': 'bytes=0-1'})
+    assert picture.content == b'picture' and picture.headers['content-type'] == 'image/jpeg'
+    assert clip.status_code == 206 and clip.content == b'cl' and clip.headers['content-type'] == 'video/mp4'
+    assert c.get(path + '/2', headers=boss).status_code == 404 and c.get(path + '/1').status_code == 401
+    assert "media-src 'self'" in c.get('/admin').headers['content-security-policy']
+    # A failed attempt keeps the pictures, says so, and changes no decision.
+    c.post(path, headers=boss)
+    assert r.take_samples(data, sampler=lambda *_: (0, False), verifier=lambda url: False) == {'sampled': 0, 'failed': 1}
+    state = c.get(path, headers=boss).json()
+    assert state['sample'] == {**state['sample'], 'state': 'failed', 'frames': 1, 'clip': True} and state['playable'] == 0
+    with r.database(data) as conn:
+        assert conn.execute('SELECT status FROM leads WHERE url=?', (BARE,)).fetchone()[0] == 'pending'
+
+
+def test_sample_queue_is_bounded_and_an_abandoned_request_can_be_repeated(env, monkeypatch):
+    _, _, data = env
+    monkeypatch.setattr(r, 'SAMPLE_QUEUE', 1)
+    r.request_sample(1, data, now=1000)
+    with pytest.raises(OverflowError):
+        r.request_sample(2, data, now=1001)
+    r.request_sample(2, data, now=1000 + r.SAMPLE_EXPIRES)
+    with r.database(data) as conn:
+        assert r._public(conn.execute('SELECT * FROM leads WHERE id=1').fetchone())['sample']['state'] == 'failed'
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='ffmpeg not installed')
+def test_real_sample_has_six_pictures_and_a_playable_clip(tmp_path, monkeypatch):
+    source = tmp_path / 'in.ts'
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=s=1920x1080:r=25', '-f', 'lavfi', '-i', 'sine', '-t', '16',
+                    '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', str(source)], check=True)
+    real = subprocess.run
+    monkeypatch.setattr(r.subprocess, 'run', lambda args, **o: real([a.replace('http,https', 'file,http,https') for a in args if a not in ('-rw_timeout', '15000000', '-user_agent', 'BobTV-Catalog/1.0')], **o))
+    assert r.capture_sample(str(source), tmp_path / 'out', 'x') == (6, True)
+    assert (tmp_path / 'out' / 'x.mp4').read_bytes()[4:8] == b'ftyp'

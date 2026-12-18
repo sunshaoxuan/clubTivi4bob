@@ -63,7 +63,16 @@
 .card { display: flex; flex-direction: column; background: var(--panel-raised); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; transition: border-color .2s, transform .2s; }
 .card:hover { border-color: #c3aaff55; transform: translateY(-2px); }
 .card.approved { border-color: #c3aaff99; box-shadow: 0 0 0 1px #c3aaff40, 0 10px 30px #8a5cf030; }
-.card.rejected { opacity: .62; }
+.card:focus-visible, .card:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card.rejected { opacity: .62; border-style: dashed; border-color: #ff6b8a66; background: #15161f; }
+.card.rejected:hover { opacity: .9; transform: none; }
+.card.rejected .frame img { filter: grayscale(1); }
+.card.rejected h3 { text-decoration: line-through; text-decoration-color: #ff6b8a99; }
+.tag.status-pending { background: #ffffff1f; color: var(--ink); }
+.tag.status-approved { background: var(--accent); color: #1a102c; }
+.tag.status-rejected { background: #ff6b8a; color: #2a0a12; }
+.button.small:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.refreshed { color: var(--muted); font-size: .84rem; }
 .frame { position: relative; aspect-ratio: 16 / 9; background: var(--deep); display: grid; place-items: center; color: #6d7288; font-size: .85rem; }
 .frame img { width: 100%; height: 100%; object-fit: cover; }
 .frame .state { position: absolute; top: 10px; left: 10px; }

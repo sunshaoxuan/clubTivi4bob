@@ -89,7 +89,20 @@ async function providerLogin(provider) {
   throw Error('登录已过期，请重试');
 }
 
-async function load() { const r = await api('admin/route-leads'); leads = r.leads; catalogue = r.catalogue || {}; }
+let loadedAt = null, refreshing = false;
+async function load() { const r = await api('admin/route-leads'); leads = r.leads; catalogue = r.catalogue || {}; loadedAt = new Date(); }
+
+// Approved addresses still on their way to the catalogue: refresh until they are live.
+const inFlight = () => leads.some(l => l.stage === 'awaiting_apply' || l.stage === 'in_inventory');
+async function refresh(manual) {
+  if (refreshing || $('review').hidden) return;
+  refreshing = true; if (manual) $('refresh').disabled = true;
+  try { await load(); render(); if (manual) status('已刷新'); }
+  catch (e) { if (e.code === 'login_required' || e.code === 'sso_required') await showSignin(e.message, e.code); else if (manual) status(e.message, e.code); }
+  finally { refreshing = false; if ($('refresh')) $('refresh').disabled = false; }
+}
+setInterval(() => { if (document.visibilityState === 'visible' && inFlight()) refresh(false); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(false); });
 
 async function enter() {
   try {
@@ -104,20 +117,32 @@ async function enter() {
   }
 }
 
-async function decide(ids, next) {
-  if (!ids.length) return;
-  if (next === 'approved' && ids.length > 1 && !confirm(`确认核准 ${ids.length} 条线路进入公开目录？`)) return;
+async function decide(ids, next, focusAfter) {
+  if (!ids.length) { status('这一组没有待核准的线路。已拒绝的线路不会被整组操作，请在卡片上单独恢复。'); return; }
+  if (next === 'approved' && ids.length > 1 && !confirm(`确认核准 ${ids.length} 条待核准线路进入公开目录？已拒绝的不包含在内。`)) return;
+  if (next === 'rejected' && ids.length > 1 && !confirm(`确认拒绝 ${ids.length} 条待核准线路？`)) return;
+  if (next === 'approved' && ids.length === 1 && leads.find(l => l.id === ids[0])?.status === 'rejected' &&
+      !confirm('这条线路已被拒绝，确认改为核准并进入公开目录？')) return;
   try {
     const r = await api('admin/route-leads/decision', 'POST', {ids, status: next});
     status(next === 'approved' ? `已核准 ${r.changed} 条：约 2 分钟内入库，下一次目录发布（每 30 分钟）后上线。` : `已更新 ${r.changed} 条。`);
-    await load(); render();
+    await load(); render(); moveFocus(focusAfter);
   } catch (e) { if (e.code === 'login_required' || e.code === 'sso_required') await showSignin(e.message, e.code); else status(e.message, e.code); }
+}
+
+// After a decision the cards re-render: move focus to the next card still waiting, never to a bulk button.
+function moveFocus(after) {
+  const cards = [...document.querySelectorAll('article.card')];
+  const start = Math.max(0, cards.findIndex(c => c.dataset.id === String(after)));
+  const next = cards.slice(start).concat(cards.slice(0, start)).find(c => c.classList.contains('pending') && c.dataset.id !== String(after));
+  // The card itself, not one of its buttons: pressing Enter again must not decide another address.
+  if (next) { next.tabIndex = -1; next.focus({preventScroll: true}); } else $('search').focus({preventScroll: true});
 }
 
 function matches(l) { return l.playable === 1 && l.content.includes('相符') && !MISMATCH.test(l.content); }
 
 function card(l) {
-  const c = el('article', 'card ' + l.status);
+  const c = el('article', 'card ' + l.status); c.dataset.id = l.id;
   const f = el('div', 'frame');
   if (l.frame) {
     const a = el('a'); a.href = `/api/v1/admin/route-leads/${l.id}/frame`; a.target = '_blank'; a.rel = 'noopener';
@@ -128,6 +153,7 @@ function card(l) {
   const b = el('div', 'body');
   b.append(el('h3', null, l.channel));
   const t = el('div', 'tags');
+  t.append(tag(STATUS[l.status], 'status-' + l.status));
   t.append(tag(l.playable === 1 ? '复测能播' : l.playable === 0 ? '复测不能播' : '未复测', l.playable === 1 ? 'ok' : 'bad'));
   if (l.content) t.append(tag(l.content, MISMATCH.test(l.content) ? 'bad' : l.content.includes('相符') ? 'ok' : 'warn'));
   t.append(tag(REASON[l.reason] || l.reason, 'warn'));
@@ -141,9 +167,12 @@ function card(l) {
   const u = el('div', 'url', l.url); u.title = l.url; b.append(u);
   if (l.decidedBy) b.append(el('div', 'decided', `${STATUS[l.status]} · ${l.decidedBy} · ${new Date(l.decidedAt * 1000).toLocaleString()}`));
   const a = el('div', 'actions');
-  for (const [s, label] of [['approved', '核准'], ['rejected', '拒绝'], ['pending', '待定']]) {
-    if (l.status === s) continue;
-    const btn = el('button', s === 'approved' ? 'approve' : '', label); btn.type = 'button'; btn.onclick = () => decide([l.id], s); a.append(btn);
+  // A rejected card offers restoring to pending first; approving it again is a plain, confirmed button.
+  const choices = l.status === 'rejected' ? [['pending', '恢复为待定'], ['approved', '改为核准']]
+    : [['approved', '核准'], ['rejected', '拒绝'], ['pending', '待定']].filter(([s]) => s !== l.status);
+  for (const [s, label] of choices) {
+    const btn = el('button', s === 'approved' && l.status !== 'rejected' ? 'approve' : '', label); btn.type = 'button';
+    btn.onclick = () => decide([l.id], s, l.id); a.append(btn);
   }
   b.append(a); c.append(b);
   return c;
@@ -153,8 +182,14 @@ function stat(value, label, accent) { const s = el('div', 'stat' + (accent ? ' a
 
 function render() {
   const count = f => leads.filter(f).length;
+  if (!$('refresh')) {
+    const btn = el('button', 'button secondary small', '刷新状态'); btn.type = 'button'; btn.id = 'refresh'; btn.onclick = () => refresh(true);
+    const when = el('span', 'refreshed'); when.id = 'refreshed'; when.setAttribute('aria-live', 'polite');
+    document.querySelector('.toolbar').append(btn, when);
+  }
+  $('refreshed').textContent = loadedAt ? `更新于 ${loadedAt.toLocaleTimeString()}${inFlight() ? ' · 有线路在上线途中，每分钟自动刷新' : ''}` : '';
   $('stats').replaceChildren(stat(leads.length, '线路总数'), stat(count(l => l.status === 'pending'), '待核准', true),
-    stat(count(l => l.status === 'approved'), '已核准'), stat(count(l => l.inInventory), '已入库'), stat(count(l => l.live), '已上线'),
+    stat(count(l => l.status === 'approved'), '已核准'), stat(count(l => l.status === 'rejected'), '已拒绝'), stat(count(l => l.inInventory), '已入库'), stat(count(l => l.live), '已上线'),
     stat(count(l => l.playable === 1), '复测能播'), stat(count(matches), '画面相符'));
   const q = $('search').value.trim().toLowerCase();
   const shown = leads.filter(l => (!filter || l.status === filter) && (!$('playable').checked || l.playable === 1) &&
@@ -167,15 +202,20 @@ function render() {
     const d = el('details', 'group'); d.dataset.group = g; d.open = open.has(g) || groups.size === 1;
     const s = el('summary');
     const all = leads.filter(l => l.group === g), done = all.filter(l => l.status !== 'pending').length;
-    s.append(el('h2', null, g), el('span', 'meta', `${list.length} 条 · 能播 ${list.filter(l => l.playable === 1).length} · 画面相符 ${list.filter(matches).length} · 已核准 ${list.filter(l => l.status === 'approved').length}`));
+    s.append(el('h2', null, g), el('span', 'meta', `${list.length} 条 · 能播 ${list.filter(l => l.playable === 1).length} · 画面相符 ${list.filter(matches).length} · 已核准 ${list.filter(l => l.status === 'approved').length} · 已拒绝 ${list.filter(l => l.status === 'rejected').length}`));
     const p = el('span', 'progress'); const i = el('i'); i.style.width = `${Math.round(100 * done / all.length)}%`; p.append(i); p.title = `已处理 ${done}/${all.length}`; s.append(p);
     const bulk = el('span', 'bulk');
-    const ok = el('button', 'button primary small', '核准画面相符的'); ok.type = 'button';
-    ok.onclick = e => { e.preventDefault(); decide(list.filter(l => matches(l) && l.status !== 'approved').map(l => l.id), 'approved'); };
-    const every = el('button', 'button secondary small', '整组核准'); every.type = 'button';
-    every.onclick = e => { e.preventDefault(); decide(list.filter(l => l.playable === 1 && l.status !== 'approved').map(l => l.id), 'approved'); };
-    const no = el('button', 'button secondary small', '整组拒绝'); no.type = 'button';
-    no.onclick = e => { e.preventDefault(); decide(list.filter(l => l.status !== 'rejected').map(l => l.id), 'rejected'); };
+    // Bulk actions only touch pending addresses; rejected or approved ones change one card at a time.
+    const pending = list.filter(l => l.status === 'pending');
+    const bulkButton = (cls, label, ids, next) => {
+      const btn = el('button', 'button small ' + cls, `${label}（${ids.length}）`); btn.type = 'button'; btn.disabled = !ids.length;
+      btn.title = '只包含待核准的线路，不含已拒绝或已核准的';
+      btn.onclick = e => { e.preventDefault(); decide(ids, next); };
+      return btn;
+    };
+    const ok = bulkButton('primary', '核准画面相符的', pending.filter(matches).map(l => l.id), 'approved');
+    const every = bulkButton('secondary', '核准待核准且能播的', pending.filter(l => l.playable === 1).map(l => l.id), 'approved');
+    const no = bulkButton('secondary', '拒绝全部待核准', pending.map(l => l.id), 'rejected');
     bulk.append(ok, every, no); s.append(bulk); d.append(s);
     const cards = el('div', 'cards'); for (const l of list) cards.append(card(l)); d.append(cards);
     $('groups').append(d);

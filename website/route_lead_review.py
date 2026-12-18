@@ -298,7 +298,7 @@ def script():
 
 @router.get('/admin/route-leads.css')
 def style():
-    return FileResponse(BASE / 'route_lead_review.css', media_type='text/css')
+    return FileResponse(BASE / 'route_lead_review.css', media_type='text/css', headers={'Cache-Control': 'no-cache'})
 
 
 @router.get('/api/v1/admin/route-leads')

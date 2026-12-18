@@ -36,12 +36,12 @@
         <aside class="signin-card" id="signin" hidden aria-labelledby="signin-title">
           <p class="eyebrow">管理员登录</p>
           <h2 id="signin-title">登录后开始核准</h2>
-          <p class="signin-lead">仅限指定的管理员账号，通过 Google 单点登录进入。</p>
+          <p class="signin-lead">仅限指定的管理员账号，使用已配置的单点登录方式进入。</p>
           <div class="providers" id="providers"></div>
           <p class="hint" id="provider-hint" hidden>网站尚未配置任何单点登录方式，暂时无法进入。</p>
           <div class="signin-note" id="signin-note" role="alert" aria-live="assertive"></div>
-          <p class="signin-foot">仅用于确认管理员身份，本站不保留 Google 登录状态。</p>
-          <p><a href="/admin/account-link">首次关联 Google 或使用邮箱账号</a></p>
+          <p class="signin-foot">登录只验证已有管理员身份，不会授予新的管理权限。</p>
+          <p><a href="/admin/account-link">首次关联 Google（需先验证管理员邮箱）</a></p>
         </aside>
       </div>
       <div class="container"><div class="stats" id="stats" hidden></div></div>

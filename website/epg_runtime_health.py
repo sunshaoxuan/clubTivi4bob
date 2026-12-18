@@ -23,6 +23,9 @@ from internal_epg_auth import ReadAuthHandler
 WORKERS = {'validator': 600, 'discovery': 600, 'schedules': 600,
            'publisher': 600, 'source-discovery': 1200, 'provider-discovery': 600,
            'public-guides': 1800}
+# Sources are read one at a time, so a full turn takes about two hours for publishers
+# and over four for public guides. Later than this, the queue is really stuck.
+OVERDUE_SECONDS, PUBLIC_GUIDE_OVERDUE_SECONDS = 4 * 3600, 8 * 3600
 # A paused search or a flat public coverage count is "idle but green" from
 # systemd's point of view. These thresholds make an unproductive loop visible.
 SEARCH_PAUSE_ALERT_SECONDS = 24 * 3600
@@ -164,18 +167,18 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
                   FROM source_health WHERE id IN (SELECT source_id FROM epg_data_grants WHERE revoked=0)
                   AND id IN (SELECT a.source_id FROM epg_mapping_approvals a
                     JOIN discovery_jobs j ON j.channel_id=a.channel_id AND j.active=1 WHERE a.revoked=0)
-                  ORDER BY id LIMIT 201''')]
+                  ORDER BY id LIMIT 401''')]
                 for source in out['sources']:
                     if source['last_error'] and not re.fullmatch(r'[a-z0-9_:-]{1,100}', source['last_error']):
                         source['last_error'] = 'redacted_unstructured_error'
                     if source['state'] == 'superseded':
                         out['issues'].append({'code': 'approved_source_superseded', 'sourceId': source['id']})
-                    elif source['next_retry'] < now - 600:
+                    elif source['next_retry'] < now - (PUBLIC_GUIDE_OVERDUE_SECONDS if source['id'].startswith('public-guide-') else OVERDUE_SECONDS):
                         out['issues'].append({'code': 'approved_source_refresh_overdue', 'sourceId': source['id']})
                     if source['failures'] >= 3:
                         out['issues'].append({'code': 'approved_source_repeated_failures', 'sourceId': source['id']})
-                if len(out['sources']) > 200:
-                    out['sources'] = out['sources'][:200]
+                if len(out['sources']) > 400:
+                    out['sources'] = out['sources'][:400]
                     out['issues'].append({'code': 'source_health_limit'})
                 db.rollback()
             coverage = out['coverage']

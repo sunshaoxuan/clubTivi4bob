@@ -93,9 +93,17 @@ def test_source_refresh_stall_and_repeated_failure_are_visible(live, late, failu
     directory, _ = live
     with database(directory) as conn:
         conn.execute('UPDATE source_health SET next_retry=?,failures=?',
-            (NOW - 601 if late else NOW + 900, failures))
+            (NOW - 4 * 3600 - 1 if late else NOW + 900, failures))
         conn.commit()
     assert any(x['code'] == expected for x in inspect(live)['issues'])
+
+
+def test_a_source_waiting_its_turn_is_not_overdue(live):
+    directory, _ = live
+    with database(directory) as conn:
+        conn.execute('UPDATE source_health SET next_retry=?', (NOW - 2 * 3600,))
+        conn.commit()
+    assert inspect(live)['state'] == 'healthy'
 
 
 def test_single_transient_source_failure_keeps_valid_coverage(live):

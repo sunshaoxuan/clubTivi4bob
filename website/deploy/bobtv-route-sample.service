@@ -1,6 +1,8 @@
 [Unit]
 Description=Capture pictures and a short clip of routes under review
 After=network-online.target
+# Dead routes finish within a second; several clicks must not trip systemd's start limit.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

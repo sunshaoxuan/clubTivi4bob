@@ -1,0 +1,180 @@
+"""When each scheduled catalogue and guide job ran, and what it changed.
+
+The existing jobs stay as they are. Their units start through this wrapper, which
+runs the job unchanged, passes its output and exit code on, and stores the figures
+from its last JSON line:
+
+  python maintenance_log.py run JOB -- python job.py --options
+
+/admin reads ``overview``. Recording never fails a job.
+"""
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+DAY = 86400
+KEEP = 30 * DAY
+# Order on the page: (job, label, usual seconds between runs, schedule shown).
+JOBS = (
+    ('public-sources', '抓取公开播放列表', 3600, '每小时检查，每个来源 6 小时更新一次'),
+    ('route-supply', '搜寻新线路和新频道', 2 * 3600, '每 2 小时'),
+    ('route-leads', '已核准线路入库', 120, '每 2 分钟'),
+    ('route-liveness', '检测线路信号', 1800, '每 30 分钟一批，约 6 小时一轮'),
+    ('catalog', '复核并发布目录', 1800, '每 30 分钟'),
+    ('epg-schedules', '更新节目单', 60, '每分钟一批'),
+    ('epg-publisher', '发布节目单', 60, '每分钟检查，有变化才发布'),
+    ('epg-provider-discovery', '匹配节目单（官方服务）', 60, '每分钟一批'),
+    ('epg-source-discovery', '搜寻节目单来源', 120, '每 2 分钟一批'),
+    ('epg-runtime-health', '节目单健康检查', 600, '每 10 分钟'),
+)
+
+
+def data_dir():
+    return Path(os.environ.get('BOBTV_DATA_DIR', '/var/lib/bobtv'))
+
+
+@contextmanager
+def database(directory=None):
+    # Its own directory, so units limited to the guide folder need only this one added.
+    folder = Path(directory or data_dir()) / 'maintenance'
+    folder.mkdir(mode=0o750, parents=True, exist_ok=True)
+    conn = sqlite3.connect(folder / 'runs.sqlite3', timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('''CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, job TEXT NOT NULL,
+            started INTEGER NOT NULL, finished INTEGER, state TEXT NOT NULL, figures TEXT NOT NULL DEFAULT '{}')''')
+        conn.execute('CREATE INDEX IF NOT EXISTS runs_job ON runs(job,started)')
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def figures(job, result):
+    """The numbers worth keeping from one job's result."""
+    def number(key, source=result):
+        value = source.get(key)
+        return int(value) if isinstance(value, (int, float)) else 0
+
+    if job == 'public-sources':
+        sources = [s for s in result.get('sources') or [] if isinstance(s, dict)]
+        return {'refreshed': sum(s.get('status') == 'ok' for s in sources), 'failed': sum(s.get('status') == 'failed' for s in sources),
+                'newRoutes': sum(number('new', s) for s in sources)}
+    if job == 'route-supply':
+        return {k: number(k) for k in ('repositories', 'candidates', 'tested', 'playing', 'routesOnline', 'channelsOnline', 'toReview')}
+    if job == 'route-leads':
+        return {k: number(k) for k in ('added', 'withdrawn', 'skipped')}
+    if job == 'route-liveness':
+        failing = ('gone', 'no_host', 'no_signal', 'unreachable')
+        return {'checked': number('checked'), 'ok': number('ok'), 'failing': sum(number(k) for k in failing),
+                'denied': number('denied'), **({} if result.get('state') == 'checked' else {'note': str(result.get('state'))[:60]})}
+    if job == 'catalog':
+        changes = result.get('changes') if isinstance(result.get('changes'), dict) else {}
+        return {'checked': number('checked'), 'withheld': number('withheld'), 'published': int(result.get('published') is True),
+                'channels': number('channelCount'), 'routes': number('routeCount'), **changes}
+    if job == 'epg-schedules':
+        coverage = result.get('coverage') if isinstance(result.get('coverage'), dict) else {}
+        return {'updated': number('changedChannels'), 'failed': number('failedChannels'), 'covered': number('currentAndFutureChannels', coverage)}
+    if job == 'epg-publisher':
+        return {'published': int(result.get('published') is True), 'channels': number('lastPublishedChannelCount')}
+    if job == 'epg-provider-discovery':
+        return {'examined': number('examined'), 'newMappings': number('newMappings')}
+    if job == 'epg-source-discovery':
+        return {'searched': len(result.get('processedChannels') or []), 'sourcesRead': number('sourceBodiesRead')}
+    if job == 'epg-runtime-health':
+        return {'issues': len(result.get('issues') or []), **({} if result.get('state') == 'healthy' else {'note': str(result.get('state'))[:60]})}
+    return {}
+
+
+def last_json(text):
+    for line in reversed(text.splitlines()):
+        if line.startswith('{'):
+            try:
+                value = json.loads(line)
+            except ValueError:
+                continue
+            return value if isinstance(value, dict) else {}
+    return {}
+
+
+def _write(directory, query, values):
+    try:
+        with database(directory) as conn:
+            return conn.execute(query, values).lastrowid
+    except (OSError, sqlite3.Error) as error:
+        print(f'maintenance_log: not recorded ({type(error).__name__})', file=sys.stderr)
+        return None
+
+
+def run(job, command, directory=None):
+    started = int(time.time())
+    _write(directory, "UPDATE runs SET state='interrupted',finished=started WHERE job=? AND state='running'", (job,))
+    row = _write(directory, "INSERT INTO runs(job,started,state) VALUES(?,?,'running')", (job, started))
+    stopped = []
+    child = subprocess.Popen(command, stdout=subprocess.PIPE)
+
+    def stop(number, _):
+        stopped.append(number)
+        child.send_signal(number)
+    signal.signal(signal.SIGTERM, stop)
+    output = child.stdout.read().decode('utf-8', 'replace')
+    code = child.wait()
+    sys.stdout.write(output)
+    sys.stdout.flush()
+    result = last_json(output)
+    state = 'interrupted' if stopped else 'failed' if code else 'ok'
+    # A run that only found another one working says nothing new; keep the earlier one visible.
+    if state == 'ok' and result.get('state') in ('already_running', 'busy', 'waiting_for_lock'):
+        _write(directory, 'DELETE FROM runs WHERE id=?', (row,))
+    else:
+        _write(directory, 'UPDATE runs SET finished=?,state=?,figures=? WHERE id=?',
+               (int(time.time()), state, json.dumps(figures(job, result), ensure_ascii=False), row))
+        _write(directory, 'DELETE FROM runs WHERE job=? AND started<?', (job, started - KEEP))
+    return 128 + stopped[0] if stopped else code if code >= 0 else 128 - code
+
+
+def overview(directory=None, now=None):
+    """Each job's latest runs and its totals over 24 hours, then recent catalogue changes."""
+    now = int(time.time()) if now is None else now
+    if not (Path(directory or data_dir()) / 'maintenance' / 'runs.sqlite3').is_file():
+        return {'jobs': [], 'changes': []}
+    jobs = []
+    with database(directory) as conn:
+        for job, label, interval, schedule in JOBS:
+            last = conn.execute("SELECT * FROM runs WHERE job=? AND state<>'running' ORDER BY started DESC LIMIT 1", (job,)).fetchone()
+            rows = conn.execute("SELECT state,figures FROM runs WHERE job=? AND started>=? AND state<>'running'", (job, now - DAY)).fetchall()
+            recent = conn.execute("SELECT * FROM runs WHERE job=? AND state<>'running' ORDER BY started DESC LIMIT 20", (job,)).fetchall()
+            totals = {}
+            for row in rows:
+                for key, value in json.loads(row['figures']).items():
+                    if isinstance(value, int):
+                        totals[key] = totals.get(key, 0) + value
+            jobs.append({'job': job, 'label': label, 'schedule': schedule,
+                         'started': last['started'] if last else None, 'finished': last['finished'] if last else None,
+                         'state': last['state'] if last else None, 'figures': json.loads(last['figures']) if last else {},
+                         'recent': [{'started': r['started'], 'finished': r['finished'], 'state': r['state'],
+                                     'figures': json.loads(r['figures'])} for r in recent],
+                         'runs': len(rows), 'failures': sum(row['state'] != 'ok' for row in rows), 'totals': totals,
+                         # Three missed turns, with room for a run that takes long.
+                         'late': bool(last) and now - (last['finished'] or last['started']) > 3 * interval + 1800})
+        changes = []
+        for row in conn.execute("SELECT finished,figures FROM runs WHERE job='catalog' AND state='ok' ORDER BY started DESC LIMIT 200"):
+            value = json.loads(row['figures'])
+            if any(value.get(k) for k in ('routesAdded', 'routesRemoved', 'channelsAdded', 'channelsRemoved')):
+                changes.append({'finished': row['finished'], **value})
+            if len(changes) == 12:
+                break
+    return {'jobs': jobs, 'changes': changes}
+
+
+if __name__ == '__main__':
+    if len(sys.argv) < 5 or sys.argv[1] != 'run' or sys.argv[3] != '--':
+        sys.exit(__doc__)
+    sys.exit(run(sys.argv[2], sys.argv[4:]))

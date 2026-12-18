@@ -1,0 +1,8 @@
+[Unit]
+Description=Take a new BobTV route sample when an administrator asks for one
+
+[Path]
+PathExists=/var/lib/bobtv/maintenance/sample-requested
+
+[Install]
+WantedBy=multi-user.target

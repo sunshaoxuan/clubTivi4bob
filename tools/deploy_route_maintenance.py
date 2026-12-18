@@ -1,0 +1,143 @@
+"""Deploy the scheduled route and guide maintenance to ccnode, with backup and rollback.
+
+Every installed byte comes from COMMIT, which must already be on origin/main. The
+deployment refuses unless the server still holds the files of --previous and none
+of the new ones. accounts.py, app.py and the guide workers are not touched: the
+existing timers stay, and their services only start through maintenance_log.py.
+
+  python tools/deploy_route_maintenance.py --key KEY --commit COMMIT [--dry-run]
+  python tools/deploy_route_maintenance.py --key KEY --rollback BACKUP_DIR
+"""
+import argparse
+import hashlib
+import io
+import json
+import shlex
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HOST = 'root@ccnode.briconbric.com'
+PREVIOUS = '7694eb48'
+CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_catalog.py', 'add_route_leads.py')
+WEBSITE = ('admin_console.py', 'admin_console.html', 'admin_console.js', 'admin_console.css',
+           'route_lead_review.py', 'route_lead_review.js', 'route_lead_review.css')
+RECORDED = ('public-sources', 'route-leads', 'route-liveness', 'catalog', 'epg-schedules', 'epg-publisher',
+            'epg-provider-discovery', 'epg-source-discovery', 'epg-runtime-health')
+# Path on the server: path in Git.
+CHANGED = {**{f'/opt/bobtv/site/{n}': f'production/catalog/{n}' for n in CATALOG},
+           **{f'/opt/bobtv/site/{n}': f'website/{n}' for n in WEBSITE}}
+NEW = {'/opt/bobtv/site/maintenance_log.py': 'website/maintenance_log.py',
+       '/opt/bobtv/site/route_supply.py': 'production/catalog/route_supply.py',
+       **{f'/etc/systemd/system/bobtv-route-supply.{kind}': f'website/deploy/bobtv-route-supply.{kind}' for kind in ('service', 'timer')},
+       **{f'/etc/systemd/system/bobtv-route-sample.{kind}': f'website/deploy/bobtv-route-sample.{kind}' for kind in ('service', 'path')},
+       **{f'/etc/systemd/system/bobtv-{job}.service.d/60-maintenance-log.conf':
+          f'website/deploy/bobtv-{job}.service.d/60-maintenance-log.conf' for job in RECORDED}}
+
+COMMON = r'''
+import datetime,hashlib,json,os,shutil,sqlite3,subprocess,sys,tarfile,time
+from pathlib import Path
+def call(*a):subprocess.run(a,check=True)
+def place(data,target):
+ target.parent.mkdir(mode=0o755,exist_ok=True)
+ tmp=target.with_name('.'+target.name+'.new');tmp.write_bytes(data);os.chown(tmp,0,0);os.chmod(tmp,0o644);os.replace(tmp,target)
+def state(*units):return {u:subprocess.run(['systemctl','is-active',u],capture_output=True,text=True).stdout.strip() for u in units}
+def undo(backup):
+ m=json.loads((backup/'manifest.json').read_text())
+ subprocess.run(['systemctl','disable','--now','bobtv-route-supply.timer','bobtv-route-sample.path'],capture_output=True)
+ subprocess.run(['systemctl','stop','bobtv-route-supply.service','bobtv-route-sample.service'],capture_output=True)
+ for n in m['changed']:place((backup/'files'/n.lstrip('/')).read_bytes(),Path(n))
+ # The units stop using the wrapper before it is removed.
+ for n in sorted(m['new'],key=lambda n:n.startswith('/opt/')):
+  if n.startswith('/opt/'):call('systemctl','daemon-reload')
+  Path(n).unlink(missing_ok=True)
+  if n.endswith('.conf') and not any(Path(n).parent.iterdir()):Path(n).parent.rmdir()
+ call('systemctl','restart','bobtv.service')
+'''
+
+INSTALL = COMMON + r'''
+changed,new,dry=json.loads(sys.argv[1]),json.loads(sys.argv[2]),sys.argv[3]=='1'
+drift=[n for n,h in changed.items() if hashlib.sha256(Path(n).read_bytes()).hexdigest()!=h]
+present=[n for n in new if Path(n).exists()]
+if drift or present:print(json.dumps({'refused':True,'differs':drift,'alreadyPresent':present}));sys.exit(2)
+with tarfile.open(fileobj=sys.stdin.buffer,mode='r|') as t:files={'/'+i.name:t.extractfile(i).read() for i in t}
+assert set(files)==set(changed)|set(new)
+for n,d in files.items():
+ if n.endswith('.py'):compile(d,n,'exec')
+if dry:print(json.dumps({'dryRun':True,'previousVerified':len(changed),'new':len(new)}));sys.exit()
+backup=Path('/var/lib/bobtv/deployment-backups/route-maintenance-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ'))
+backup.mkdir(mode=0o700,parents=True)
+for n in changed:
+ (backup/'files'/n.lstrip('/')).parent.mkdir(parents=True,exist_ok=True);shutil.copy2(n,backup/'files'/n.lstrip('/'))
+for db in ('channel_inventory.sqlite3','route_lead_review.sqlite3'):
+ src=sqlite3.connect(f'file:/var/lib/bobtv/{db}?mode=ro',uri=True,timeout=60);dst=sqlite3.connect(backup/db);src.backup(dst)
+ assert dst.execute('PRAGMA quick_check').fetchone()[0]=='ok';dst.close();src.close();os.chmod(backup/db,0o600)
+(backup/'manifest.json').write_text(json.dumps({'changed':sorted(changed),'new':sorted(new),
+ 'installed':{n:hashlib.sha256(d).hexdigest() for n,d in files.items()}},indent=2))
+try:
+ folder=Path('/var/lib/bobtv/maintenance');folder.mkdir(mode=0o750,exist_ok=True);shutil.chown(folder,'bobtv','bobtv')
+ # Modules first, units last: a job that starts meanwhile finds everything it imports.
+ for n in sorted(files,key=lambda n:(n.startswith('/etc/'),n not in new,n)):place(files[n],Path(n))
+ call('systemd-analyze','verify','/etc/systemd/system/bobtv-route-supply.service','/etc/systemd/system/bobtv-route-supply.timer',
+  '/etc/systemd/system/bobtv-route-sample.service','/etc/systemd/system/bobtv-route-sample.path')
+ call('systemctl','daemon-reload');call('systemctl','enable','--now','bobtv-route-supply.timer','bobtv-route-sample.path')
+ call('systemctl','restart','bobtv.service');time.sleep(5)
+ now=state('bobtv.service','bobtv-route-supply.timer','bobtv-route-sample.path')
+ assert set(now.values())=={'active'},now
+except BaseException:
+ undo(backup);print(json.dumps({'rolledBack':str(backup)}));raise
+print(json.dumps({'backup':str(backup),'files':len(files),**now}))
+'''
+
+ROLLBACK = COMMON + r'''
+undo(Path(sys.argv[1]));time.sleep(5)
+print(json.dumps({'restored':sys.argv[1],**state('bobtv.service')}))
+'''
+
+
+def git_show(commit, path):
+    return subprocess.run(['git', '-C', str(ROOT), 'show', f'{commit}:{path}'], check=True, capture_output=True).stdout
+
+
+def archive(files):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w') as tar:
+        for name, data in sorted(files.items()):
+            info = tarfile.TarInfo(name.lstrip('/'))
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def ssh(key, script, *values, data=None):
+    command = ' '.join(['python3 -c', shlex.quote(script), *map(shlex.quote, values)])
+    return subprocess.run(['ssh', '-i', key, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', HOST, command],
+                          input=data, capture_output=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--key', required=True)
+    parser.add_argument('--commit')
+    parser.add_argument('--previous', default=PREVIOUS)
+    parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--rollback')
+    args = parser.parse_args()
+    if args.rollback:
+        result = ssh(args.key, ROLLBACK, args.rollback)
+    else:
+        if not args.commit:
+            parser.error('--commit is required')
+        subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', args.commit, 'origin/main'], check=True)
+        expected = {name: hashlib.sha256(git_show(args.previous, path)).hexdigest() for name, path in CHANGED.items()}
+        files = {name: git_show(args.commit, path) for name, path in {**CHANGED, **NEW}.items()}
+        result = ssh(args.key, INSTALL, json.dumps(expected), json.dumps(sorted(NEW)), '1' if args.dry_run else '0', data=archive(files))
+    sys.stdout.write(result.stdout.decode())
+    sys.stderr.write(result.stderr.decode()[-2000:])
+    sys.exit(result.returncode)
+
+
+if __name__ == '__main__':
+    main()

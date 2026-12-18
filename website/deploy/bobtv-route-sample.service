@@ -1,0 +1,28 @@
+[Unit]
+Description=Capture pictures and a short clip of routes under review
+After=network-online.target
+# Dead routes finish within a second; several clicks must not trip systemd's start limit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=bobtv
+Group=bobtv
+WorkingDirectory=/opt/bobtv/site
+Environment=BOBTV_DATA_DIR=/var/lib/bobtv
+ExecStart=/opt/bobtv/venv/bin/python /opt/bobtv/site/route_lead_review.py sample
+TimeoutStartSec=3600
+MemoryMax=640M
+# One oversized picture costs that sample, not the queue.
+OOMPolicy=continue
+CPUQuota=150%
+TasksMax=96
+Nice=10
+UMask=0022
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/bobtv
+# ffmpeg opens addresses found on the internet: public networks only.
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7

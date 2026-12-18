@@ -1,22 +1,28 @@
-"""Withhold routes that are gone everywhere, without deleting their records.
+"""Withhold routes that carry no signal any more, without deleting their records.
 
-A probe from one country cannot judge a timeout, a refusal or a 403, because
-those may be regional. Only a missing document (404/410) or a host name that no
-longer exists counts here, and only when repeated. Any successful check, or a
-viewer who played the route, restores it at the next publication.
+Every route checked here was playable once. Four repeated outcomes count:
+  gone, no_host   the document (404/410) or the host name no longer exists
+  no_signal       the address answers but delivers no media, checked to the clip
+  unreachable     no connection, a timeout or a server error
+The last two may be temporary or regional when seen from one country, so they
+need a day and three days of unbroken failure, and a station's last route needs
+a week of "unreachable". A refusal (401/403/451) is usually regional and never
+counts. Any successful check, or a viewer who played the route, restores it at
+the next publication.
 """
 import argparse
 import collections
 import concurrent.futures
 import fcntl
 import functools
+import http.client
 import json
 import re
 import socket
 import time
 import urllib.error
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from catalog_inventory import DATA, database
 
@@ -24,6 +30,12 @@ MIN_FAILURES = 3
 ROUTE_SPAN = 3600
 # Removing a station's last route hides the station, so it needs a full day.
 CHANNEL_SPAN = 24 * 3600
+# outcome: (failures, seconds) of unbroken failure before a route is withheld.
+CRITERIA = {'gone': (MIN_FAILURES, ROUTE_SPAN), 'no_host': (MIN_FAILURES, ROUTE_SPAN),
+            'no_signal': (4, 24 * 3600), 'unreachable': (6, 3 * 86400)}
+LAST_UNREACHABLE = 7 * 86400
+# More silent routes than this share points at this server's network instead.
+MAX_SILENT_SHARE = .2
 # Each batch is saved on its own, so an interrupted pass keeps its results.
 BATCH = 400
 # Publication can hold the write lock for a while; its results are worth waiting for.
@@ -58,8 +70,51 @@ def _opener():
                                        _HTTPHandler(), _HTTPSHandler())
 
 
-def inspect(url, opener=None):
-    """Return ok, gone, no_host or inconclusive for the published address."""
+def has_signal(url):
+    """Media arrives: the catalogue's own clip check, or the approval check."""
+    from add_route_leads import plays
+    from process_channel_inventory import probe
+    return probe(url) or plays(url)
+
+
+def _walk(url, opener):
+    """Request what a player would, down to the key and clip; raise the first refusal or failure."""
+    from process_channel_inventory import _public_target
+    for _ in range(4):
+        _public_target(url)
+        request = urllib.request.Request(url, headers={'User-Agent': 'BobTV-Catalog/1.0', 'Range': 'bytes=0-65535'})
+        with opener.open(request, timeout=6) as response:
+            body, base = response.read(65536), getattr(response, 'url', None) or url
+        if not body.lstrip().startswith(b'#EXTM3U'):
+            return
+        text = body.decode('utf-8-sig', 'replace')
+        targets = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith('#')]
+        keys = [urljoin(base, uri) for uri in re.findall(r'#EXT-X-KEY:[^\n]*URI="([^"]+)"', text)]
+        if keys and keys[-1].startswith(('http://', 'https://')):
+            _public_target(keys[-1])
+            with opener.open(urllib.request.Request(keys[-1], headers={'User-Agent': 'BobTV-Catalog/1.0'}), timeout=6) as response:
+                response.read(64)
+        if not targets:
+            return
+        url = urljoin(base, targets[-1] if '#EXTINF' in text else targets[0])
+
+
+def _outcome(error):
+    if isinstance(error, urllib.error.HTTPError):
+        error.close()
+        return ('gone' if error.code in (404, 410) else 'denied' if error.code in (401, 403, 451)
+                else 'unreachable' if error.code >= 500 else 'inconclusive')
+    if isinstance(error, (socket.gaierror, urllib.error.URLError)):
+        cause = getattr(error, 'reason', error)
+        missing = {socket.EAI_NONAME, getattr(socket, 'EAI_NODATA', socket.EAI_NONAME)}
+        if isinstance(cause, socket.gaierror):
+            return 'no_host' if cause.errno in missing else 'inconclusive'
+        return 'unreachable' if isinstance(cause, OSError) else 'inconclusive'
+    return 'unreachable' if isinstance(error, (OSError, http.client.HTTPException)) else 'inconclusive'
+
+
+def inspect(url, opener=None, signal=has_signal):
+    """Return ok, gone, no_host, no_signal, unreachable, denied or inconclusive."""
     from process_channel_inventory import _public_target
     if renewed_by_client(url):
         return 'inconclusive'
@@ -67,17 +122,21 @@ def inspect(url, opener=None):
         _public_target(url)
         request = urllib.request.Request(url, headers={
             'User-Agent': 'BobTV-Catalog/1.0', 'Range': 'bytes=0-65535'})
-        with (opener or _opener()).open(request, timeout=6) as response:
-            return 'ok' if response.read(512) else 'inconclusive'
-    except urllib.error.HTTPError as error:
-        error.close()
-        return 'gone' if error.code in (404, 410) else 'inconclusive'
-    except (socket.gaierror, urllib.error.URLError) as error:
-        cause = getattr(error, 'reason', error)
-        missing = {socket.EAI_NONAME, getattr(socket, 'EAI_NODATA', socket.EAI_NONAME)}
-        return 'no_host' if isinstance(cause, socket.gaierror) and cause.errno in missing else 'inconclusive'
-    except Exception:
-        return 'inconclusive'
+        opener = opener or _opener()
+        with opener.open(request, timeout=6) as response:
+            response.read(512)
+    except Exception as error:
+        return _outcome(error)
+    if signal(url):
+        return 'ok'
+    # The address answers without media. A refusal or lost connection further down keeps its own
+    # rule; a missing clip is only a silent route, because playlists outlive their clips.
+    try:
+        _walk(url, opener)
+    except Exception as error:
+        outcome = _outcome(error)
+        return outcome if outcome in ('denied', 'unreachable', 'inconclusive') else 'no_signal'
+    return 'no_signal'
 
 
 def resolver_works():
@@ -91,12 +150,14 @@ def record(conn, results, now):
     for digest, outcome in results:
         conn.execute('''INSERT INTO route_liveness VALUES(?,?,?,?,?)
             ON CONFLICT(digest) DO UPDATE SET checked_at=excluded.checked_at,outcome=excluded.outcome,
-              failures=CASE WHEN excluded.outcome IN ('gone','no_host') THEN failures+1
+              failures=CASE WHEN excluded.outcome IN ('gone','no_host','no_signal','unreachable') THEN failures+1
                             WHEN excluded.outcome='ok' THEN 0 ELSE failures END,
               first_failure=CASE WHEN excluded.outcome='ok' THEN NULL
                                  ELSE coalesce(first_failure,excluded.first_failure) END''',
-            (digest, now, outcome, int(outcome in ('gone', 'no_host')),
-             now if outcome in ('gone', 'no_host') else None))
+            (digest, now, outcome, int(outcome in CRITERIA), now if outcome in CRITERIA else None))
+        if outcome == 'ok':
+            # A full check: the catalogue need not repeat it and can spend its turns on new routes.
+            conn.execute('UPDATE routes SET checked_at=?,success_at=?,failures=0 WHERE digest=?', (now, now, digest))
 
 
 def interleave(rows):
@@ -155,11 +216,21 @@ def unavailable(conn, now=None):
     now = int(time.time()) if now is None else now
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='route_liveness'").fetchone():
         return {}
-    failed = {row[0]: row[1] for row in conn.execute('''SELECT l.digest,l.checked_at-l.first_failure
+    failed, silent = {}, set()
+    for digest, outcome, failures, span in conn.execute('''SELECT l.digest,l.outcome,l.failures,l.checked_at-l.first_failure
         FROM route_liveness l JOIN routes r USING(digest)
-        WHERE l.outcome IN ('gone','no_host') AND l.failures>=? AND l.first_failure IS NOT NULL AND l.checked_at-l.first_failure>=?
-          AND coalesce(r.playable_at,0)<? AND coalesce(r.success_at,0)<=l.first_failure''',
-        (MIN_FAILURES, ROUTE_SPAN, now - RECENT_PLAYBACK))}
+        WHERE l.first_failure IS NOT NULL AND r.blocked=0 AND r.deleted=0
+          AND coalesce(r.playable_at,0)<? AND coalesce(r.success_at,0)<=l.first_failure''', (now - RECENT_PLAYBACK,)):
+        if outcome not in CRITERIA or failures < CRITERIA[outcome][0] or span < CRITERIA[outcome][1]:
+            continue
+        # withhold() keeps a station's last route until CHANNEL_SPAN; shift the longer wait onto it.
+        failed[digest] = span - (LAST_UNREACHABLE - CHANNEL_SPAN) if outcome == 'unreachable' else span
+        if outcome in ('no_signal', 'unreachable'):
+            silent.add(digest)
+    total = conn.execute('SELECT count(*) FROM route_liveness').fetchone()[0]
+    if len(silent) > max(50, total * MAX_SILENT_SHARE):
+        for digest in silent:
+            del failed[digest]
     if failed:
         for digest in [d for d in failed if renewed_by_client(
                 conn.execute('SELECT url FROM routes WHERE digest=?', (d,)).fetchone()[0])]:

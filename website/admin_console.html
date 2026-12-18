@@ -8,13 +8,13 @@
   <title>BobTV | 管理后台</title>
   <link rel="icon" type="image/png" href="/assets/favicon.png?v=2">
   <link rel="stylesheet" href="/assets/site.css?v=22">
-  <link rel="stylesheet" href="/admin/route-leads.css?v=6">
-  <link rel="stylesheet" href="/admin/console.css?v=1">
+  <link rel="stylesheet" href="/admin/route-leads.css?v=7">
+  <link rel="stylesheet" href="/admin/console.css?v=2">
   <script src="https://www.gstatic.com/firebasejs/12.1.0/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/12.1.0/firebase-auth-compat.js" defer></script>
   <!-- Route review defines its panel first; the console script then signs in and routes. -->
-  <script src="/admin/route-leads.js?v=6" defer></script>
-  <script src="/admin/console.js?v=1" defer></script>
+  <script src="/admin/route-leads.js?v=7" defer></script>
+  <script src="/admin/console.js?v=2" defer></script>
 </head>
 <body class="admin-page">
   <header class="site-header"><div class="container header-inner">
@@ -67,6 +67,21 @@
       <h2 class="panel-heading">线路审核</h2>
       <div class="stats" id="ov-leads"></div>
       <p class="panel-foot" id="ov-catalogue"></p>
+      <h2 class="panel-heading">定时维护</h2>
+      <div class="stats" id="ov-day"></div>
+      <div class="table-card">
+        <table class="admin-table compact">
+          <thead><tr><th>任务</th><th>上次运行</th><th>上次结果</th><th>近 24 小时</th></tr></thead>
+          <tbody id="ov-jobs"></tbody>
+        </table>
+      </div>
+      <h2 class="panel-heading">最近的目录变化</h2>
+      <div class="table-card">
+        <table class="admin-table compact">
+          <thead><tr><th>发布时间</th><th>线路</th><th>频道</th><th>涉及的频道</th></tr></thead>
+          <tbody id="ov-changes"></tbody>
+        </table>
+      </div>
     </div></section>
 
     <section class="admin-panel" id="panel-accounts" hidden><div class="container">
@@ -141,6 +156,12 @@
         <p class="form-error" id="edit-error" role="alert"></p>
         <div class="dialog-actions"><button class="button secondary small" id="edit-cancel" type="button">取消</button><button class="button primary small" id="edit-save" type="submit">保存</button></div>
       </form>
+    </dialog>
+
+    <dialog class="admin-dialog wide sample-dialog" id="sample" aria-labelledby="sample-title">
+      <h2 id="sample-title"></h2><p class="sample-time" id="sample-time"></p>
+      <div id="sample-media"></div>
+      <div class="dialog-actions"><button class="button secondary small" id="sample-again" type="button">重新采样</button><button class="button primary small" id="sample-close" type="button">关闭</button></div>
     </dialog>
 
     <dialog class="admin-dialog wide" id="detail" aria-labelledby="detail-title">

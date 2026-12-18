@@ -45,6 +45,31 @@ def env(tmp_path, monkeypatch):
     return TestClient(app, base_url=a.origin()), sent, data
 
 
+def test_overview_reports_scheduled_runs(env):
+    import maintenance_log as m
+    c, _, data = env
+    admin, _uid = login(env, 'boss@example.com')
+    assert c.get('/api/v1/admin/overview', headers=admin).json()['maintenance'] == {'jobs': [], 'changes': []}
+    line = json.dumps({'checked': 5, 'published': True, 'withheld': 2, 'channelCount': 9, 'routeCount': 12,
+                       'changes': {'routesAdded': 3, 'routesRemoved': 1, 'channelsAdded': 1, 'channelsRemoved': 0,
+                                   'routesAddedNames': ['Kino']}})
+    for _ in range(2):
+        assert m.run('catalog', [sys.executable, '-c', f'print("noise"); print({line!r})'], data) == 0
+    assert m.run('route-leads', [sys.executable, '-c', 'raise SystemExit(3)'], data) == 3
+    value = c.get('/api/v1/admin/overview', headers=admin).json()['maintenance']
+    jobs = {j['job']: j for j in value['jobs']}
+    assert list(jobs) == [j[0] for j in m.JOBS]
+    assert jobs['catalog']['figures']['routesAdded'] == 3 and jobs['catalog']['totals']['routesAdded'] == 6 and not jobs['catalog']['late']
+    assert (jobs['route-leads']['state'], jobs['route-leads']['failures']) == ('failed', 1)
+    assert jobs['route-supply']['state'] is None and jobs['route-supply']['recent'] == []
+    assert [r['state'] for r in jobs['catalog']['recent']] == ['ok', 'ok']
+    assert len(value['changes']) == 2 and value['changes'][0]['routesAddedNames'] == ['Kino']
+    assert {j['job']: j for j in m.overview(data, now=int(__import__('time').time()) + 86400)['jobs']}['catalog']['late']
+    # A run that only met another one leaves the earlier result on show.
+    m.run('catalog', [sys.executable, '-c', 'print(\'{"state": "busy"}\')'], data)
+    assert {j['job']: j for j in m.overview(data)['jobs']}['catalog']['runs'] == 2
+
+
 def login(env, email, method='google'):
     """A session of the given method; the first call registers the address through an email code."""
     c, sent, _ = env

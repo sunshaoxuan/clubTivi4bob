@@ -12,13 +12,6 @@ import epg_store as store
 from epg_ingest import EpgError, decode
 
 
-def _expected_provenance(mapping):
-    return {'sourceUrl': mapping['source_url'], 'dataLicense': mapping['data_license'],
-        'dataLicenseEvidenceUrl': mapping['evidence_url'],
-        'mappingEvidence': json.loads(mapping['evidence']), 'confidence': mapping['confidence'],
-        'originalChannelNames': json.loads(mapping['names_json'])}
-
-
 def _channel(mapping):
     return store.published_channel(mapping)
 
@@ -68,7 +61,7 @@ def _published(conn, directory, mappings, now, outcome):
         if credits.get(mapping['source_id']) != (json.loads(credit[0]) if credit else None):
             continue
         rows = grouped[published_id]
-        expected = _expected_provenance(mapping)
+        expected = store.expected_provenance(mapping)
         if not rows or any(not isinstance(row.get('provenance'), dict)
                 or row.get('sourceId') != mapping['source_id']
                 or row.get('originalChannelId') != mapping['original_id']

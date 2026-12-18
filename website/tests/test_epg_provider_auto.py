@@ -29,7 +29,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(discovery, 'load_catalog', lambda _: (manifest, channels))
     monkeypatch.setattr(catalog_inventory, 'DATA', tmp_path)
     monkeypatch.setattr(auto, 'registry', lambda: [])
-    epg_pluto._CACHE.clear()
+    discovery._INDEX.clear()
     calls = []
     def fetch(source, now):
         calls.append(source)
@@ -93,3 +93,20 @@ def test_delayed_or_different_service_routes_cannot_borrow_a_schedule():
     assert auto.selection(c) is None
     c = deepcopy(CHANNEL); c['routes'].append({'id': 'other', 'url': URL.replace(ID, 'f'*24)})
     assert auto.selection(c) is None
+
+
+def test_a_foreign_route_added_later_does_not_take_the_guide_away(world):
+    root, channels, calls = world
+    assert auto.run(root, now=NOW)['mapped'] == [CHANNEL['id']]
+    channels[0]['routes'].append({'id': 'other', 'url': 'https://other.example.org/playlist.m3u8'})
+    assert auto.run(root, now=NOW+1)['examined'] == 0
+    with ingest.database(root/'epg') as conn:
+        guide = store.build_payload(conn, NOW)['channels'][0]
+        assert [r['routeId'] for r in guide['routeBinding']['routes']] == ['route-fixture']
+    # A changed publisher route is rebound at once, ahead of everything else.
+    channels[0]['routes'][0] = {'id': 'route-new', 'url': URL.replace('https:', 'http:')}
+    with ingest.database(root/'epg') as conn, pytest.raises(ingest.EpgError):
+        store.build_payload(conn, NOW)
+    assert auto.run(root, now=NOW+2)['mapped'] == [CHANNEL['id']]
+    with ingest.database(root/'epg') as conn:
+        assert [r['routeId'] for r in store.build_payload(conn, NOW)['channels'][0]['routeBinding']['routes']] == ['route-new']

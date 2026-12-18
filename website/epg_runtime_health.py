@@ -21,11 +21,12 @@ from process_channel_inventory import _HTTPHandler, _HTTPSHandler
 from internal_epg_auth import ReadAuthHandler
 
 WORKERS = {'validator': 600, 'discovery': 600, 'schedules': 600,
-           'publisher': 600, 'source-discovery': 1200, 'provider-discovery': 600}
+           'publisher': 600, 'source-discovery': 1200, 'provider-discovery': 600,
+           'public-guides': 1800}
 # A paused search or a flat public coverage count is "idle but green" from
 # systemd's point of view. These thresholds make an unproductive loop visible.
 SEARCH_PAUSE_ALERT_SECONDS = 24 * 3600
-COVERAGE_STAGNANT_ALERT_SECONDS = 7 * 86400
+COVERAGE_LOST_ALERT_SECONDS = 86400
 AUTO_SEARCH_CONTROL = 'channel_auto_search_control'
 PROPERTIES = ('Id', 'ActiveState', 'UnitFileState', 'Result', 'ExecMainStatus',
               'ExecMainStartTimestampMonotonic', 'ExecMainExitTimestampMonotonic')
@@ -125,10 +126,13 @@ def productivity(db, now):
 
 
 def coverage_high_water(previous, count, now):
-    """Carry the highest observed coverage and when it last increased."""
+    """Carry the highest observed coverage and when it was reached, for two weeks.
+
+    Channels leave the catalogue for good, so an old peak must not stay the target.
+    """
     old = previous.get('coverageHighWater') if isinstance(previous, dict) else None
     if (isinstance(old, dict) and type(old.get('count')) is int and type(old.get('sinceUtc')) is int
-            and old['count'] >= count and 0 <= now - old['sinceUtc']):
+            and old['count'] >= count and 0 <= now - old['sinceUtc'] <= 14 * 86400):
         return old
     return {'count': count, 'sinceUtc': now}
 
@@ -150,7 +154,7 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
             with sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=2) as db:
                 db.row_factory = sqlite3.Row
                 started = time.monotonic()
-                db.set_progress_handler(lambda: int(time.monotonic() - started > 8), 10000)
+                db.set_progress_handler(lambda: int(time.monotonic() - started > 40), 10000)
                 db.execute('BEGIN')
                 expected = active_manifest(db)
                 out['coverage'] = summarize(db, now, Path(directory) / 'public')
@@ -181,8 +185,10 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
             if count == 0:
                 out['issues'].append({'code': 'no_current_and_future_public_coverage'})
             out['coverageHighWater'] = coverage_high_water(previous, count, now)
-            if now - out['coverageHighWater']['sinceUtc'] >= COVERAGE_STAGNANT_ALERT_SECONDS:
-                out['issues'].append({'code': 'public_coverage_not_growing',
+            # Steady coverage is fine; a tenth lost for a day is not.
+            if (count < 0.9 * out['coverageHighWater']['count']
+                    and now - out['coverageHighWater']['sinceUtc'] >= COVERAGE_LOST_ALERT_SECONDS):
+                out['issues'].append({'code': 'public_coverage_below_peak', 'peak': out['coverageHighWater']['count'],
                                       'count': count, 'sinceUtc': out['coverageHighWater']['sinceUtc']})
             if (isinstance(previous, dict) and type(previous.get('checkedAtUtc')) is int
                     and isinstance(previous.get('coverage'), dict)

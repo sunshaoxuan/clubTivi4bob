@@ -88,7 +88,7 @@ def test_changed_route_edition_suspends_mapping(monkeypatch,tmp_path):
     row={'id':'fixture','routes':[{'url':'https://fixture-uk.fast.rakuten.tv/production-LiveChannel-6065/master.m3u8'}]}
     monkeypatch.setattr(epg_discovery,'load_catalog',lambda _:({},[row]))
     context={'marketCode':'uk','serviceId':6065};proof={'providerMarketCode':'uk','providerServiceId':6065}
-    r._ROUTE_CACHE.clear();r.verify_current_catalogue_route('fixture',context,proof)
+    epg_discovery._INDEX.clear();r.verify_current_catalogue_route('fixture',context,proof)
     row['routes'][0]['url']=row['routes'][0]['url'].replace('production-LiveChannel-6065','production-hls-aes128-rtv-6065-playout')
     (root/'manifest.json').write_text(json.dumps({'sha256':'reviewed-current-profile'}))
     r.verify_current_catalogue_route('fixture',context,proof)
@@ -106,7 +106,7 @@ def test_delivery_alias_requires_reviewed_host_service_and_market(monkeypatch,tm
     url='https://'+host+'/v1/master/'+'a'*40+'/production-LiveChannel-6065/master.m3u8'
     monkeypatch.setattr(epg_discovery,'load_catalog',lambda _:({},[{'id':'fixture','routes':[{'url':url}]}]))
     context={'marketCode':'uk','serviceId':6065};proof={'providerMarketCode':'uk','providerServiceId':6065}
-    r._ROUTE_CACHE.clear();monkeypatch.setattr(broadcast_market,'load_matching_bindings',lambda:[])
+    epg_discovery._INDEX.clear();monkeypatch.setattr(broadcast_market,'load_matching_bindings',lambda:[])
     with pytest.raises(EpgError,match='route_edition_requires_review'):r.verify_current_catalogue_route('fixture',context,proof)
     binding={'provider':'rakuten-tv','host':host,'serviceId':'6065','market':'GB'}
     monkeypatch.setattr(broadcast_market,'load_matching_bindings',lambda:[binding])
@@ -127,6 +127,33 @@ def test_spanish_market_uses_its_classification_service_and_local_calendar():
         return json.dumps({'data':value['data'],'meta':{'pagination':{'page':1,'count':1,'total_pages':1}}}).encode(),{}
     body,receipt=r.fetch_schedule(source,NOW,fetch)
     assert receipt['channelsFetched']==1 and receipt['marketCode']=='es'
+
+
+def test_reviewed_playout_route_requires_exact_url_and_service(monkeypatch, tmp_path):
+    import hashlib
+    import catalog_inventory
+    import epg_discovery
+
+    root = tmp_path / 'channel-catalog'
+    root.mkdir()
+    (root / 'manifest.json').write_text(json.dumps({'sha256': 'reviewed-playout-fixture'}))
+    monkeypatch.setattr(catalog_inventory, 'DATA', tmp_path)
+    url = 'https://playout.example.org/playlist.m3u8'
+    routes = [{'url': url}]
+    monkeypatch.setattr(epg_discovery, 'load_catalog', lambda _: ({}, [
+        {'id': 'fixture', 'routes': routes}]))
+    monkeypatch.setattr(r, 'REVIEWED_PLAYOUT_ROUTES', {
+        ('uk', 2590, 'mytime-movie-network'): {hashlib.sha256(url.encode()).hexdigest()},
+    })
+    context = {'marketCode': 'uk', 'serviceId': 2590, 'channelSlug': 'mytime-movie-network'}
+    proof = {'providerMarketCode': 'uk', 'providerServiceId': 2590}
+    epg_discovery._INDEX.clear()
+    r.verify_current_catalogue_route('fixture', context, proof)
+    with pytest.raises(EpgError, match='route_edition_requires_review'):
+        r.verify_current_catalogue_route('fixture', {**context, 'channelSlug': 'other'}, proof)
+    routes.append({'url': url + '?other-edition=1'})
+    with pytest.raises(EpgError, match='route_edition_requires_review'):
+        r.verify_current_catalogue_route('fixture', context, proof)
 
 
 def test_episode_identity_is_retained_without_fabricating_a_movie():

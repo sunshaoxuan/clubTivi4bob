@@ -3,8 +3,13 @@
 Only the two fixed BobTV nodes are contacted by epg_store.publish. This worker
 never creates data grants, mappings or programmes, and never fetches upstream
 EPG sources. The authoritative activation pointer remains in the primary DB.
+
+While it builds and verifies a snapshot it holds worker.lock, the lock of every
+job that writes guides. Otherwise one of them always changes something in time to
+invalidate the snapshot, and no publication ever succeeds.
 """
 import argparse
+from contextlib import contextmanager
 import fcntl
 import json
 from pathlib import Path
@@ -18,13 +23,23 @@ from epg_ingest import EpgError, database
 import epg_store as store
 
 
+# Clients fetch the whole guide again for every version.
+MINIMUM_INTERVAL = 600
+LOCK_WAIT_SECONDS = 45
+# Something else was written meanwhile: nothing is broken, so try again soon.
+CONTENTION = {'approval_changed_during_publication', 'data_changed_during_publication'}
+# A sudden loss is more often a fault here than a real change. The last guide stays
+# public while it is looked into, but not for longer than this.
+HELD_SHARE, HELD_SECONDS = 0.8, 3 * 3600
+
+
 def safe_error(error):
     code = str(error) if isinstance(error, EpgError) else 'publication_worker_failure'
     known = {'no_publishable_current_future_data', 'public_snapshot_unavailable',
         'public_snapshot_checksum_mismatch', 'public_snapshot_content_mismatch',
         'approval_changed_during_publication', 'data_changed_during_publication',
         'publication_decoded_limit', 'publication_compressed_limit', 'publication_size_limit',
-        'invalid_publication_receipt', 'fetch_deadline', 'compressed_size_limit',
+        'invalid_publication_receipt', 'coverage_drop_held', 'fetch_deadline', 'compressed_size_limit',
         'unreviewed_redirect', 'redirect_limit'}
     return code if code in known or re.fullmatch(r'http_[1-5][0-9]{2}', code) else 'publication_worker_failure'
 
@@ -64,7 +79,29 @@ def active_metadata(conn, now):
         'activeCoverageExpired': bool(active and active['coverageEndUtc'] <= now)}
 
 
-def run(directory, *, now=None, node_fetcher=None):
+def last_publication(conn):
+    row = conn.execute('''SELECT a.checked_at FROM epg_publication_state s
+        JOIN epg_publication_audit a ON a.id=s.audit_id WHERE s.id=1''').fetchone()
+    return row[0] if row else 0
+
+
+@contextmanager
+def guide_writers_paused(directory, wait):
+    """Hold the lock shared by all guide writers, waiting for a running batch to end."""
+    with (Path(directory) / 'worker.lock').open('a') as lock:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.5)
+        yield
+
+
+def run(directory, *, now=None, node_fetcher=None, lock_wait=LOCK_WAIT_SECONDS):
     live_clock = now is None
     now = int(time.time() if now is None else now)
     directory = Path(directory)
@@ -86,6 +123,15 @@ def run(directory, *, now=None, node_fetcher=None):
                 outcome.update({'state': 'waiting_for_retry', **active_metadata(conn, now)})
                 # Preserve the attempt's outcome and durable retry deadline.
                 return outcome
+            active = active_metadata(conn, now)
+            if 0 <= now - last_publication(conn) < MINIMUM_INTERVAL:
+                return {**outcome, 'state': 'waiting_for_interval', **active}
+            held_since = previous.get('heldSince')
+            if type(held_since) is not int or not 0 <= held_since <= now:
+                held_since = now
+            minimum = 0
+            if not active.get('activeCoverageExpired', True) and now - held_since < HELD_SECONDS:
+                minimum = int(active['lastPublishedChannelCount'] * HELD_SHARE)
             with conn:
                 conn.execute("UPDATE epg_publisher_attempts SET finished_at=?,state='interrupted',error_code='worker_interrupted' WHERE state='publishing' AND finished_at IS NULL", (now,))
                 attempt = conn.execute("INSERT INTO epg_publisher_attempts(started_at,state,next_retry) VALUES(?,'publishing',?)", (now, now + 120)).lastrowid
@@ -102,7 +148,9 @@ def run(directory, *, now=None, node_fetcher=None):
                         retry_after = max(retry_after, error.retry_after)
                     raise
             try:
-                published = store.publish(conn, directory / 'public', now=None if live_clock else now, node_fetcher=read_node)
+                with guide_writers_paused(directory, lock_wait):
+                    published = store.publish(conn, directory / 'public', now=None if live_clock else now,
+                        node_fetcher=read_node, minimum_channels=minimum)
                 outcome.update({'state': 'published' if published['changed'] else 'unchanged',
                     'published': published['changed'], 'version': published['version'],
                     'sha256': published['sha256'], 'failures': 0, 'nextRetryAt': 0})
@@ -113,6 +161,11 @@ def run(directory, *, now=None, node_fetcher=None):
                 if code == 'no_publishable_current_future_data':
                     outcome.update({'state': 'waiting_for_approved_programmes', 'failures': 0,
                         'nextRetryAt': 0, 'error': code})
+                elif code in CONTENTION:
+                    outcome.update({'state': 'deferred', 'nextRetryAt': now + 60, 'error': code})
+                elif code == 'coverage_drop_held':
+                    outcome.update({'state': 'held', 'nextRetryAt': now + MINIMUM_INTERVAL, 'error': code,
+                        'heldSince': held_since})
                 else:
                     failures = min(1000000, previous['failures'] + 1)
                     delay = max(min(21600, 60 * 2 ** min(failures - 1, 9)), retry_after)

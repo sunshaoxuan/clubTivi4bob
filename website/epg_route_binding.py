@@ -25,6 +25,19 @@ def validate_scope(scope, channel):
     return scope
 
 
+def scoped_routes(channel, evidence):
+    """The routes an approval speaks for. Without a scope that is the whole channel.
+
+    A route of another service added to the channel later stays outside the scope:
+    it gets no guide, and it does not take the guide away from the reviewed routes.
+    """
+    routes = channel.get('routes', [])
+    if 'routeScope' not in evidence:
+        return routes
+    reviewed = {item['routeId'] for item in evidence['routeScope']}
+    return [route for route in routes if route['id'] in reviewed]
+
+
 def public_identity(channel, identity_hash, scope):
     binding = {'schemaVersion': 1, 'catalogChannelId': channel['id'],
                'catalogIdentityHash': identity_hash, 'routes': scope}

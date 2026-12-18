@@ -28,6 +28,23 @@ NODES = ('https://bobtv.briconbric.com', 'https://cndrp.com/bobtv')
 # Released clients reject any row more than 48 hours old at import time.
 # Leave time for the immutable snapshot to be downloaded after publication.
 PUBLIC_HISTORY_SECONDS = 47 * 3600
+# Schedules from general public guides, matched by exact station name.
+PUBLIC_GUIDE_POLICY = 'public_guide_exact_name_v1'
+
+
+def expected_provenance(mapping):
+    """What every stored programme must state about the approval it came from.
+
+    Public guides cover hundreds of channels, so their rows carry the source and a
+    digest of the approval instead of repeating it in full.
+    """
+    evidence = json.loads(mapping['evidence'])
+    full = {'sourceUrl': mapping['source_url'], 'dataLicense': mapping['data_license'],
+        'dataLicenseEvidenceUrl': mapping['evidence_url'], 'mappingEvidence': evidence,
+        'confidence': mapping['confidence'], 'originalChannelNames': json.loads(mapping['names_json'])}
+    if evidence.get('automaticAdmission') == PUBLIC_GUIDE_POLICY:
+        return {'sourceUrl': full['sourceUrl'], 'approval': fingerprint(full)[:16]}
+    return full
 
 
 def _reviewed_route_scope(channel_id, evidence):
@@ -36,9 +53,8 @@ def _reviewed_route_scope(channel_id, evidence):
     if evidence.get('routeScopeExplicitlyReviewed') is not True:
         raise EpgError('epg_route_review_required')
     from catalog_inventory import DATA
-    from epg_discovery import load_catalog
-    _, channels = load_catalog(DATA)
-    channel = next((c for c in channels if c['id'] == channel_id), None)
+    from epg_discovery import catalog_index
+    channel = catalog_index(DATA).get(channel_id)
     if channel is None:
         raise EpgError('epg_route_identity_drift')
     return validate_scope(evidence['routeScope'], channel)
@@ -421,14 +437,7 @@ def build_payload(conn, now=None):
         # A grant or contextual review can change before the next ingestion.
         # Retain the last-good rows privately until their provenance is rebuilt
         # under the current approval, and never publish a mixed permission set.
-        expected_provenance = {
-            'sourceUrl': mapping['source_url'],
-            'dataLicense': mapping['data_license'],
-            'dataLicenseEvidenceUrl': mapping['evidence_url'],
-            'mappingEvidence': json.loads(mapping['evidence']),
-            'confidence': mapping['confidence'],
-            'originalChannelNames': json.loads(mapping['names_json']),
-        }
+        expected = expected_provenance(mapping)
         checked_rows = []
         for row in rows:
             try:
@@ -436,7 +445,7 @@ def build_payload(conn, now=None):
             except (TypeError, ValueError):
                 break
             if not isinstance(provenance, dict) or any(
-                    provenance.get(key) != value for key, value in expected_provenance.items()):
+                    provenance.get(key) != value for key, value in expected.items()):
                 break
             checked_rows.append((row, provenance))
         if len(checked_rows) != len(rows):
@@ -532,7 +541,7 @@ def _coverage_deadline(payload, now):
     return deadline
 
 
-def publish(conn, directory, *, now=None, node_fetcher=_node_fetch):
+def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_channels=0):
     """Snapshot first, node proofs next, DB audit and visible pointer together."""
     live_clock = now is None
     now = int(time.time() if now is None else now)
@@ -543,6 +552,8 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         approval_state = approval_fingerprint(conn)
         payload = build_payload(conn, now)
+        if len(payload['channels']) < minimum_channels:
+            raise EpgError('coverage_drop_held')
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
         if len(raw) > 32 * 1024 * 1024:
             raise EpgError('publication_decoded_limit')
@@ -581,7 +592,9 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch):
         preflight_now = int(time.time()) if live_clock else now
         if approval_state != approval_fingerprint(conn):
             raise EpgError('approval_changed_during_publication')
-        if build_payload(conn, preflight_now)['version'] != payload['version']:
+        # The same window as above: with many channels some row leaves it every minute.
+        # Channels that run out meanwhile are caught by the coverage deadline below.
+        if build_payload(conn, now)['version'] != payload['version']:
             raise EpgError('data_changed_during_publication')
         coverage_deadline = _coverage_deadline(payload, preflight_now)
         with conn:

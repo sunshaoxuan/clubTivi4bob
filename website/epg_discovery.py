@@ -105,6 +105,31 @@ def load_catalog(data_dir):
     return manifest, channels
 
 
+_INDEX = {}
+
+
+def catalog_index(data_dir):
+    """Channels by ID, parsed once per published catalogue.
+
+    Every route-scoped approval consults the catalogue. Parsing it again for each
+    of them made one publication take longer than the gap between two changes.
+    """
+    key = None
+    try:
+        digest = json.loads((Path(data_dir) / 'channel-catalog/manifest.json').read_text())['sha256']
+        key = (str(data_dir), digest)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    if key is None or key not in _INDEX:
+        _, channels = load_catalog(data_dir)
+        index = {channel['id']: channel for channel in channels}
+        if key is None:
+            return index
+        _INDEX.clear()
+        _INDEX[key] = index
+    return _INDEX[key]
+
+
 def priority(channel):
     # No private favourites are sent to this queue. Playback is already-public
     # route evidence; jurisdiction is the explicit catalog country, not a guess.
@@ -156,6 +181,7 @@ def source_index(conn, now):
       JOIN source_health h ON h.id=i.source_id
       LEFT JOIN source_identity_context c ON c.source_id=i.source_id AND c.original_id=i.original_id
       WHERE h.last_success IS NOT NULL AND h.failures<3 AND h.state!='superseded'
+        AND i.source_id NOT LIKE 'public-guide-%'
       ORDER BY i.source_id,i.original_id''').fetchall()
     ids, names = defaultdict(list), defaultdict(list)
     generation = []

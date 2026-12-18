@@ -30,6 +30,7 @@ JOBS = (
     ('catalog', '复核并发布目录', 1800, '每 30 分钟'),
     ('epg-schedules', '更新节目单', 60, '每分钟一批'),
     ('epg-publisher', '发布节目单', 60, '每分钟检查，有变化才发布'),
+    ('epg-public-guides', '更新公开节目单', 300, '每 5 分钟读一个来源，每个来源 3 至 6 小时更新一次'),
     ('epg-provider-discovery', '匹配节目单（官方服务）', 60, '每分钟一批'),
     ('epg-source-discovery', '搜寻节目单来源', 120, '每 2 分钟一批'),
     ('epg-runtime-health', '节目单健康检查', 600, '每 10 分钟'),
@@ -84,7 +85,14 @@ def figures(job, result):
         coverage = result.get('coverage') if isinstance(result.get('coverage'), dict) else {}
         return {'updated': number('changedChannels'), 'failed': number('failedChannels'), 'covered': number('currentAndFutureChannels', coverage)}
     if job == 'epg-publisher':
-        return {'published': int(result.get('published') is True), 'channels': number('lastPublishedChannelCount')}
+        # Without the count the publisher could not read its own state; do not show that as a loss.
+        known = {'channels': number('lastPublishedChannelCount')} if 'lastPublishedChannelCount' in result else {}
+        waiting = result.get('state') in ('failed', 'held', 'deferred')
+        return {'published': int(result.get('published') is True), **known, **({'note': str(result.get('error'))[:60]} if waiting else {})}
+    if job == 'epg-public-guides':
+        return {'covered': number('coveredChannels'), 'failed': number('failedGuides'),
+                **{k: number(k) for k in ('matched', 'newChannels', 'updatedChannels')},
+                **({'note': str(result.get('sourceId'))[:60] + ' ' + str(result['error'])[:60]} if result.get('error') else {})}
     if job == 'epg-provider-discovery':
         return {'examined': number('examined'), 'newMappings': number('newMappings')}
     if job == 'epg-source-discovery':
@@ -154,7 +162,7 @@ def overview(directory=None, now=None):
     """Each job's latest runs and its totals over 24 hours, then what was published."""
     now = int(time.time()) if now is None else now
     if not (Path(directory or data_dir()) / 'maintenance' / 'runs.sqlite3').is_file():
-        return {'jobs': [], 'changes': [], 'day': {}}
+        return {'jobs': [], 'changes': [], 'day': {}, 'guide': None}
     jobs = []
     with database(directory) as conn:
         for job, label, interval, schedule in JOBS:
@@ -177,7 +185,12 @@ def overview(directory=None, now=None):
         changes = [{'finished': row['finished'], **json.loads(row['figures'])} for row in
                    conn.execute("SELECT finished,figures FROM runs WHERE job='publication' ORDER BY started DESC,id DESC LIMIT 12")]
         day = [json.loads(row[0]) for row in conn.execute("SELECT figures FROM runs WHERE job='publication' AND started>=?", (now - DAY,))]
-    return {'jobs': jobs, 'changes': changes, 'day': {k: sum(value.get(k, 0) for value in day) for k in COUNTS}}
+        counts = [value['channels'] for row in conn.execute(
+            "SELECT figures FROM runs WHERE job='epg-publisher' AND started>=? AND state='ok' ORDER BY started,id", (now - DAY,))
+            if 'channels' in (value := json.loads(row[0]))]
+    return {'jobs': jobs, 'changes': changes, 'day': {k: sum(value.get(k, 0) for value in day) for k in COUNTS},
+            # Channels with a schedule in the guide that clients download, now and over 24 hours.
+            'guide': {'channels': counts[-1], 'dayHigh': max(counts), 'dayLow': min(counts)} if counts else None}
 
 
 if __name__ == '__main__':

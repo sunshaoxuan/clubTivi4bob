@@ -35,10 +35,7 @@ def _coverage(conn, mapping, now):
          now, now + 14 * 86400)).fetchall()
     if len(rows) > 10000:
         raise EpgError('channel_monitor_record_limit')
-    expected = {'sourceUrl': mapping['source_url'], 'dataLicense': mapping['data_license'],
-        'dataLicenseEvidenceUrl': mapping['evidence_url'],
-        'mappingEvidence': json.loads(mapping['evidence']), 'confidence': mapping['confidence'],
-        'originalChannelNames': json.loads(mapping['names_json'])}
+    expected = store.expected_provenance(mapping)
     if any(any(json.loads(row['provenance']).get(k) != v for k, v in expected.items()) for row in rows):
         raise EpgError('channel_monitor_provenance_mismatch')
     if any(a['stops'] > b['starts'] for a, b in zip(rows, rows[1:])):
@@ -55,6 +52,7 @@ def run(conn, directory, now, read_payload, limit=5):
     selected = conn.execute('''SELECT targets.channel_id FROM (
         SELECT a.channel_id FROM epg_mapping_approvals a
           JOIN discovery_jobs j ON j.channel_id=a.channel_id AND j.active=1 WHERE a.revoked=0
+            AND a.source_id NOT LIKE 'public-guide-%'
         UNION SELECT channel_id FROM epg_coverage_gap_jobs) targets
       LEFT JOIN discovery_jobs j ON j.channel_id=targets.channel_id
       LEFT JOIN epg_coverage_gap_jobs g ON g.channel_id=targets.channel_id

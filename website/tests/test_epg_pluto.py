@@ -63,6 +63,7 @@ def test_country_and_source_host_cannot_be_selected_from_route_query_hints():
     assert p.route_id(route+'?marketingRegion=US')==identity
     assert p.route_id(route.replace('.pluto.tv','.pluto.tv.attacker.example')) is None
     assert p.route_id(route.replace('https://','https://secret@')) is None
+    assert p.route_id(route.replace('https://','http://'))==identity
     with pytest.raises(EpgError):p.validate_source({**SOURCE,'countryCode':'US'})
 
 def test_all_current_catalogue_routes_must_retain_the_exact_feed(tmp_path,monkeypatch):
@@ -71,7 +72,7 @@ def test_all_current_catalogue_routes_must_retain_the_exact_feed(tmp_path,monkey
     c={'id':'fixture-channel','countryCode':'DE','routes':[{'url':route}]}
     root=tmp_path/'channel-catalog';root.mkdir();(root/'manifest.json').write_text(json.dumps({'sha256':'a'*64}))
     monkeypatch.setattr(catalog_inventory,'DATA',tmp_path)
-    monkeypatch.setattr(epg_discovery,'load_catalog',lambda _:(None,[c]));p._CACHE.clear()
+    monkeypatch.setattr(epg_discovery,'load_catalog',lambda _:(None,[c]));epg_discovery._INDEX.clear()
     context={'providerChannelId':identity,'channelSlug':p.CHANNELS[identity],'countryCode':'DE'};evidence={'providerChannelId':identity}
     p.verify_current_catalogue_route(c['id'],context,evidence)
     c['routes'].append({'url':route.replace(identity,'f'*24)})

@@ -35,7 +35,9 @@ def test_two_automatic_fixture_versions_and_unchanged_no_redownload(tmp_path):
     ingestion.run(tmp_path, now=NOW)
     calls = []
     first = publisher.run(tmp_path, now=NOW, node_fetcher=public_fetch(tmp_path, calls))
-    unchanged = publisher.run(tmp_path, now=NOW + 1, node_fetcher=lambda _: pytest.fail('unchanged must not download'))
+    early = publisher.run(tmp_path, now=NOW + 1, node_fetcher=lambda _: pytest.fail('too soon'))
+    assert early['state'] == 'waiting_for_interval' and early['lastPublishedChannelCount'] == 1
+    unchanged = publisher.run(tmp_path, now=NOW + 600, node_fetcher=lambda _: pytest.fail('unchanged must not download'))
     assert first['state'] == 'published' and unchanged['state'] == 'unchanged'
     epg.probe_batch(tmp_path, [SOURCE], NOW + 900, lambda _: (body('second'), {}))
     ingestion.run(tmp_path, now=NOW + 900)
@@ -102,3 +104,49 @@ def test_invalid_retry_checkpoint_is_not_reset(tmp_path):
         publisher.run(tmp_path, now=NOW)
     with epg.database(tmp_path) as conn:
         assert conn.execute("SELECT value FROM epg_checkpoints WHERE name='publisher'").fetchone()[0] == '{bad'
+
+
+def test_another_writer_only_delays_publication(tmp_path, monkeypatch):
+    setup(tmp_path)
+    ingestion.run(tmp_path, now=NOW)
+    with (tmp_path / 'worker.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert publisher.run(tmp_path, now=NOW, lock_wait=0)['state'] == 'waiting_for_lock'
+    def changing(*_, **__):
+        raise epg.EpgError('approval_changed_during_publication')
+    with monkeypatch.context() as patch:
+        patch.setattr(publisher.store, 'publish', changing)
+        for turn in range(1, 8):
+            result = publisher.run(tmp_path, now=NOW + 60 * turn)
+            assert (result['state'], result['failures'], result['nextRetryAt']) == ('deferred', 0, NOW + 60 * turn + 60)
+    def busy(url):
+        with (tmp_path / 'worker.lock').open('a') as lock, pytest.raises(BlockingIOError):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # nobody writes guides meanwhile
+        return public_fetch(tmp_path, [])(url)
+    assert publisher.run(tmp_path, now=NOW + 480, node_fetcher=busy)['published']
+
+
+def test_sudden_loss_keeps_the_last_guide_for_a_while(tmp_path):
+    setup(tmp_path, count=5)
+    ingestion.run(tmp_path, now=NOW)
+    first = publisher.run(tmp_path, now=NOW, node_fetcher=public_fetch(tmp_path, []))
+    assert first['lastPublishedChannelCount'] == 5
+    with epg.database(tmp_path) as conn:
+        conn.execute("UPDATE epg_mapping_approvals SET revoked=1 WHERE channel_id IN ('c1','c2')")
+    held = publisher.run(tmp_path, now=NOW + 600, node_fetcher=lambda _: pytest.fail('held back'))
+    assert (held['state'], held['error'], held['heldSince']) == ('held', 'coverage_drop_held', NOW + 600)
+    assert active(tmp_path)['version'] == first['version']
+    with epg.database(tmp_path) as conn:
+        conn.execute("UPDATE epg_mapping_approvals SET revoked=0 WHERE channel_id='c1'")
+    assert publisher.run(tmp_path, now=NOW + 1200, node_fetcher=public_fetch(tmp_path, []))['lastPublishedChannelCount'] == 4
+
+
+def test_a_lasting_loss_is_published_in_the_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(publisher, 'HELD_SECONDS', 900)
+    setup(tmp_path, count=5)
+    ingestion.run(tmp_path, now=NOW)
+    publisher.run(tmp_path, now=NOW, node_fetcher=public_fetch(tmp_path, []))
+    with epg.database(tmp_path) as conn:
+        conn.execute("UPDATE epg_mapping_approvals SET revoked=1 WHERE channel_id IN ('c1','c2')")
+    states = [publisher.run(tmp_path, now=NOW + 600 * n, node_fetcher=public_fetch(tmp_path, []))['state'] for n in (1, 2, 3)]
+    assert states == ['held', 'held', 'published']

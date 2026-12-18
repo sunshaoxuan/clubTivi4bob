@@ -38,6 +38,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Fetch fixed historical Firebase test fixtures
+        run: git fetch --no-tags --depth=1 origin 19f358a2eed4222f03264efd60ea30ec85181b7e ccf92380c82edb083fe820eb6b614b15755c5e63
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

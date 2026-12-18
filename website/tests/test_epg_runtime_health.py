@@ -207,12 +207,17 @@ def test_short_auto_search_backoff_is_not_an_issue(live):
     assert not any(x['code'] == 'auto_search_paused' for x in report['issues'])
 
 
-def test_flat_public_coverage_for_a_week_is_visible(live):
+def test_lost_coverage_is_visible_and_steady_coverage_is_fine(live):
     first = inspect(live)
     assert first['coverageHighWater'] == {'count': 1, 'sinceUtc': NOW}
-    later = inspect(live, previous={**first, 'coverageHighWater': {'count': 1, 'sinceUtc': NOW - 8 * 86400}})
-    assert later['coverageHighWater']['sinceUtc'] == NOW - 8 * 86400
-    assert any(x['code'] == 'public_coverage_not_growing' for x in later['issues'])
+    steady = inspect(live, previous={**first, 'coverageHighWater': {'count': 1, 'sinceUtc': NOW - 8 * 86400}})
+    assert steady['coverageHighWater']['sinceUtc'] == NOW - 8 * 86400 and steady['state'] == 'healthy'
+    lost = inspect(live, previous={'coverageHighWater': {'count': 2, 'sinceUtc': NOW - 2 * 86400}})
+    assert [(x['code'], x['peak'], x['count']) for x in lost['issues']] == [('public_coverage_below_peak', 2, 1)]
+    forgotten = inspect(live, previous={'coverageHighWater': {'count': 2, 'sinceUtc': NOW - 15 * 86400}})
+    assert forgotten['coverageHighWater'] == {'count': 1, 'sinceUtc': NOW} and forgotten['state'] == 'healthy'
+    regained = inspect(live, previous={'coverageHighWater': {'count': 0, 'sinceUtc': NOW - 30 * 86400}})
+    assert regained['coverageHighWater'] == {'count': 1, 'sinceUtc': NOW} and regained['state'] == 'healthy'
 
 
 def test_coverage_growth_resets_the_stagnation_clock(live):

@@ -49,7 +49,7 @@ def test_overview_reports_scheduled_runs(env):
     import maintenance_log as m
     c, _, data = env
     admin, _uid = login(env, 'boss@example.com')
-    assert c.get('/api/v1/admin/overview', headers=admin).json()['maintenance'] == {'jobs': [], 'changes': [], 'day': {}}
+    assert c.get('/api/v1/admin/overview', headers=admin).json()['maintenance'] == {'jobs': [], 'changes': [], 'day': {}, 'guide': None}
     line = json.dumps({'checked': 5, 'published': True, 'withheld': 2, 'channelCount': 9, 'routeCount': 12,
                        'changes': {'routesAdded': 3, 'routesRemoved': 1, 'channelsAdded': 1, 'channelsRemoved': 0,
                                    'routesAddedNames': ['Kino']}})
@@ -63,6 +63,12 @@ def test_overview_reports_scheduled_runs(env):
     assert (jobs['route-leads']['state'], jobs['route-leads']['failures']) == ('failed', 1)
     assert jobs['route-supply']['state'] is None and jobs['route-supply']['recent'] == []
     assert [r['state'] for r in jobs['catalog']['recent']] == ['ok', 'ok']
+    assert value['guide'] is None
+    for count in (650, 700, 690):
+        line = json.dumps({'state': 'unchanged', 'published': False, 'lastPublishedChannelCount': count})
+        m.run('epg-publisher', [sys.executable, '-c', f'print({line!r})'], data)
+    m.run('epg-publisher', [sys.executable, '-c', 'print(\'{"state": "failed", "error": "http_503"}\')'], data)
+    assert m.overview(data)['guide'] == {'channels': 690, 'dayHigh': 700, 'dayLow': 650}
     assert value['changes'] == []  # publications are recorded where they happen, whichever job asked
     m.published({'routesAdded': 0, 'routesRemoved': 0}, data)
     m.published({'routesAdded': 86, 'channelsAdded': 13, 'routesAddedNames': ['Kino']}, data)

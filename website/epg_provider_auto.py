@@ -24,32 +24,43 @@ POLICY = 'publisher_provider_id_v1'
 
 def target_hash(channel, selected):
     identity = {k: channel.get(k) for k in ('id', 'name', 'countryCode', 'regionCode', 'epgId')}
-    identity['routes'] = sorted((r['id'], r['url']) for r in channel['routes'])
+    identity['routes'] = sorted((r['id'], r['url']) for r in provider_routes(channel))
     return discovery.fingerprint([identity, selected])
 
 
+def provider_identity(url):
+    """The publisher's own service ID in a delivery URL, or None for any other route."""
+    identity = route_id(url)
+    if identity:
+        return 'pluto', identity
+    p = urlsplit(url)
+    match = re.search(r'/production-(?:LiveChannel-(\d+)|hls-aes128-rtv-(\d+)-playout)/', p.path)
+    if p.scheme == 'https' and (p.hostname or '').endswith('.fast.rakuten.tv') and match:
+        return 'rakuten', int(match[1] or match[2])
+    return None
+
+
+def provider_routes(channel):
+    return [route for route in channel.get('routes', []) if provider_identity(route['url'])]
+
+
 def selection(channel):
-    routes = channel.get('routes', [])
+    """One publisher service for all publisher routes; other routes stay outside the guide's scope."""
+    routes = provider_routes(channel)
     country = channel.get('countryCode')
     if not routes or not isinstance(country, str) or not re.fullmatch(r'[A-Z]{2}', country):
         return None
-    identities = []
-    for route in routes:
-        url = route['url']
-        p = urlsplit(url)
-        if any(re.search(r'start|stop|offset|timeshift|delay|dvr', k, re.I)
-               for k, _ in parse_qsl(p.query)):
-            return None
-        identity = route_id(url)
-        if identity:
-            identities.append(('pluto', identity))
-            continue
-        match = re.search(r'/production-(?:LiveChannel-(\d+)|hls-aes128-rtv-(\d+)-playout)/', p.path)
-        if p.scheme == 'https' and (p.hostname or '').endswith('.fast.rakuten.tv') and match:
-            identities.append(('rakuten', int(match[1] or match[2])))
-        else:
-            return None
-    return identities[0] if len(set(identities)) == 1 else None
+    if any(re.search(r'start|stop|offset|timeshift|delay|dvr', k, re.I)
+           for route in routes for k, _ in parse_qsl(urlsplit(route['url']).query)):
+        return None
+    identities = {provider_identity(route['url']) for route in routes}
+    return identities.pop() if len(identities) == 1 else None
+
+
+def replaceable(approval):
+    """Only this worker's mappings and the weaker public-guide ones give way to the publisher."""
+    return not (approval['revoked'] or approval['locked']
+        or json.loads(approval['evidence']).get('automaticAdmission') not in (POLICY, store.PUBLIC_GUIDE_POLICY))
 
 
 def source_for(channel, selected, sources):
@@ -100,7 +111,7 @@ def run(root=DATA, *, now=None, batch_size=3):
             if not selected:
                 continue
             old = conn.execute('SELECT * FROM epg_mapping_approvals WHERE channel_id=?', (channel['id'],)).fetchone()
-            if old and (old['revoked'] or old['locked'] or json.loads(old['evidence']).get('automaticAdmission') != POLICY):
+            if old and not replaceable(old):
                 continue
             digest = target_hash(channel, selected)
             job = conn.execute('SELECT * FROM epg_provider_auto_jobs WHERE channel_id=?', (channel['id'],)).fetchone()
@@ -108,7 +119,10 @@ def run(root=DATA, *, now=None, batch_size=3):
                 continue
             source = source_for(channel, selected, sources)
             if source:
-                candidates.append((bool(old), job['updated_at'] if job else 0, channel, selected, source, digest))
+                # A guide whose routes changed is out of service until it is rebound: first.
+                # Then channels without a guide, then routine refreshes.
+                rank = 0 if old and job and job['input_hash'] != digest else 2 if old else 1
+                candidates.append((rank, job['updated_at'] if job else 0, channel, selected, source, digest))
         candidates.sort(key=lambda x: (x[0], x[1], x[2]['id']))
         # Network and DB work is serialized with the normal validator. Other
         # workers and the read-only API keep their own independent schedules.
@@ -165,7 +179,7 @@ def run(root=DATA, *, now=None, batch_size=3):
                     if actual is None or target_hash(actual, selection(actual)) != digest:
                         raise EpgError('provider_catalogue_changed')
                     scope = sorted([{'routeId': r['id'], 'urlSha256': hashlib.sha256(r['url'].encode()).hexdigest()}
-                                    for r in actual['routes']], key=lambda r: r['routeId'])
+                                    for r in provider_routes(actual)], key=lambda r: r['routeId'])
                     evidence = {'automaticAdmission': POLICY, 'evidenceUrl': source['dataLicense']['evidenceUrl'],
                         'countryCode': actual['countryCode'], 'regionCode': actual.get('regionCode'),
                         'sourceCountryCode': actual['countryCode'], 'sourceRegionCode': actual.get('regionCode'),
@@ -182,8 +196,7 @@ def run(root=DATA, *, now=None, batch_size=3):
                         conn.execute('BEGIN IMMEDIATE')
                         current_approval = conn.execute('SELECT * FROM epg_mapping_approvals WHERE channel_id=?', (cid,)).fetchone()
                         if ((dict(current_approval) if current_approval else None) != (dict(previous) if previous else None)
-                                or current_approval and (current_approval['revoked'] or current_approval['locked']
-                                    or json.loads(current_approval['evidence']).get('automaticAdmission') != POLICY)):
+                                or current_approval and not replaceable(current_approval)):
                             raise EpgError('provider_mapping_protected')
                         if store.reviewed_data_use(conn, source['id']) is None:
                             if conn.execute('SELECT 1 FROM epg_data_grants WHERE source_id=?', (source['id'],)).fetchone():

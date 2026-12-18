@@ -62,8 +62,8 @@ def validate_source(source):
 def route_id(url):
     try:
         p = urlsplit(url)
-        if (p.scheme != 'https' or p.hostname != 'service-stitcher.clusters.pluto.tv'
-                or p.username or p.password or p.fragment or p.port not in (None,443)):
+        if (p.scheme not in ('https','http') or p.hostname != 'service-stitcher.clusters.pluto.tv'
+                or p.username or p.password or p.fragment or p.port not in (None,443 if p.scheme=='https' else 80)):
             return None
         match = re.fullmatch(r'/(?:v1/)?stitch/(?:embed/)?hls/channel/([a-f0-9]{24})/master\.m3u8',p.path)
         return match[1] if match else None
@@ -168,22 +168,19 @@ def parse_schedule(payload,source,now):
             'coverageEndUtc':max((p['endUtc'] for p in programmes),default=None),'rejected':dict(rejected)}}
 
 
-_CACHE={}
 def verify_current_catalogue_route(channel_id,context,evidence):
     from catalog_inventory import DATA
-    from epg_discovery import load_catalog
+    from epg_discovery import catalog_index
+    from epg_route_binding import scoped_routes
     from epg_ingest import EpgError
     try:
-        digest=json.loads((Path(DATA)/'channel-catalog/manifest.json').read_text())['sha256'];key=(str(DATA),digest)
-        if key not in _CACHE:
-            _,rows=load_catalog(DATA);_CACHE.clear();_CACHE[key]={c['id']:c for c in rows}
-        channel=_CACHE[key][channel_id];identity=context['providerChannelId']
+        channel=catalog_index(DATA)[channel_id];identity=context['providerChannelId']
         if context.get('automaticRouteIdentity') is True:
             if evidence.get('automaticAdmission') != 'publisher_provider_id_v1':raise ValueError()
             expected_country,expected_slug=context['countryCode'],context['channelSlug']
         else:
             expected_country,expected_slug=ALL_CHANNELS[identity]
         if (channel['countryCode']!=expected_country or context['countryCode']!=expected_country or context['channelSlug']!=expected_slug
-                or evidence.get('providerChannelId')!=identity or not channel['routes']
-                or any(route_id(r['url'])!=identity for r in channel['routes'])):raise ValueError()
+                or evidence.get('providerChannelId')!=identity or not scoped_routes(channel,evidence)
+                or any(route_id(r['url'])!=identity for r in scoped_routes(channel,evidence))):raise ValueError()
     except (OSError,ValueError,TypeError,KeyError):raise EpgError('pluto_current_route_edition_requires_review') from None

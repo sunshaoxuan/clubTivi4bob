@@ -10,9 +10,9 @@ Group=bobtv
 WorkingDirectory=/opt/bobtv/site
 Environment=BOBTV_DATA_DIR=/var/lib/bobtv
 ExecStart=/opt/bobtv/venv/bin/python /opt/bobtv/site/epg_publish_worker.py
-TimeoutStartSec=90
-MemoryMax=384M
-CPUQuota=20%
+TimeoutStartSec=240
+MemoryMax=640M
+CPUQuota=60%
 TasksMax=16
 Nice=10
 UMask=0077

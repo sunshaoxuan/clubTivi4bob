@@ -9,7 +9,6 @@ import hashlib
 import json
 import re
 import time
-from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 import urllib.request
 import urllib.error
@@ -237,30 +236,34 @@ def parse_schedule(payload, source, now):
             'rejected': dict(rejected)}}
 
 
-_ROUTE_CACHE = {}
+# Third-party playout routes can omit Rakuten's numeric ID. Each entry is
+# reviewed against the market-specific schedule and the live programme.
+REVIEWED_PLAYOUT_ROUTES = {
+    ('uk', 2590, 'mytime-movie-network'): frozenset({
+        '4c04859a2f0b5e1718a318f6ff93711676c8512ec2939d3969471a35aa26b51d',
+    }),
+}
 
 def verify_current_catalogue_route(channel_id, context, evidence):
     """Recheck live route editions without changing the client identity hash."""
     from catalog_inventory import DATA
-    from epg_discovery import load_catalog
-    manifest_path = Path(DATA)/'channel-catalog/manifest.json'
+    from epg_discovery import catalog_index
+    from epg_route_binding import scoped_routes
     try:
-        manifest = json.loads(manifest_path.read_text())
-        digest = manifest['sha256']
-        key = (str(DATA), digest)
-        if key not in _ROUTE_CACHE:
-            _, channels = load_catalog(DATA)
-            _ROUTE_CACHE.clear()
-            _ROUTE_CACHE[key] = {row['id']: row for row in channels}
-        channel = _ROUTE_CACHE[key].get(channel_id)
+        channel = catalog_index(DATA).get(channel_id)
         if (channel is None or evidence.get('providerMarketCode') != context['marketCode']
                 or evidence.get('providerServiceId') != context['serviceId']):
             raise ValueError()
-        routes = channel.get('routes', [])
+        routes = scoped_routes(channel, evidence)
         if not routes:
             raise ValueError()
+        reviewed = REVIEWED_PLAYOUT_ROUTES.get(
+            (context['marketCode'], context['serviceId'], context.get('channelSlug')), ())
         for route in routes:
-            uri = urlsplit(route['url'].split('|', 1)[0])
+            url = route['url']
+            if hashlib.sha256(url.encode()).hexdigest() in reviewed:
+                continue
+            uri = urlsplit(url.split('|', 1)[0])
             match = re.search(r'/production-(?:LiveChannel-(\d+)|hls-aes128-rtv-(\d+)-playout)/', uri.path)
             if (uri.scheme != 'https' or not uri.hostname
                     or not match or int(match[1] or match[2]) != context['serviceId']):

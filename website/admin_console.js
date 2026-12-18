@@ -212,6 +212,7 @@ const FIGURES = {
   catalog: f => [`新增线路 ${f.routesAdded || 0}`, `淘汰 ${f.routesRemoved || 0}`, `复核 ${f.checked || 0}`],
   'epg-schedules': f => [`更新 ${f.updated || 0} 个频道`, f.failed ? `失败 ${f.failed}` : ''],
   'epg-publisher': f => [f.published ? `发布 ${f.published} 次` : '无变化'],
+  'epg-public-guides': f => [`匹配 ${f.matched || 0}`, `新增 ${f.newChannels || 0}`, `更新 ${f.updatedChannels || 0}`, f.failed ? `来源失败 ${f.failed}` : ''],
   'epg-provider-discovery': f => [`检查 ${f.examined || 0}`, `新匹配 ${f.newMappings || 0}`],
   'epg-source-discovery': f => [`检查 ${f.searched || 0} 个频道`, `读取来源 ${f.sourcesRead || 0}`],
   'epg-runtime-health': f => [f.issues ? `问题 ${f.issues}` : '正常'],
@@ -241,10 +242,13 @@ function runHistory(j) {
 
 function renderMaintenance(m) {
   const day = (m && m.day) || {}, jobs = m ? m.jobs : [], of = (job, key) => jobs.find(j => j.job === job)?.totals[key] || 0;
-  const covered = jobs.find(j => j.job === 'epg-schedules')?.figures.covered || 0;
   const figure = (value, label) => { const s = el('div', 'stat'); s.append(el('b', null, value), el('span', null, label)); return s; };
+  // What clients download, not what the server holds internally.
+  const guide = m && m.guide, coverage = figure(guide ? guide.channels : '—', '已发布节目单的频道');
+  if (guide) coverage.append(guide.channels < guide.dayHigh * 0.9 ? tag(`比 24 小时最高少 ${guide.dayHigh - guide.channels}`, 'bad')
+    : el('span', null, `24 小时 ${guide.dayLow} 至 ${guide.dayHigh}`));
   $('ov-day').replaceChildren(figure(day.routesAdded || 0, '24 小时新增线路'), figure(day.channelsAdded || 0, '24 小时新增频道'),
-    figure(day.routesRemoved || 0, '24 小时淘汰线路'), figure(of('epg-schedules', 'updated'), '24 小时节目单更新次数'), figure(covered, '有节目单的频道'));
+    figure(day.routesRemoved || 0, '24 小时淘汰线路'), figure(of('epg-schedules', 'updated'), '24 小时节目单更新次数'), coverage);
   $('ov-jobs').replaceChildren(...(jobs.length ? jobs.flatMap(j => {
     const tr = el('tr'), name = el('div', 'who-cell'), last = el('div', 'who-cell when-cell'), history = runHistory(j);
     const cell = content => { const td = el('td'); td.append(content); return td; };

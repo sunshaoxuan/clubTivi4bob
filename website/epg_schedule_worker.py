@@ -25,9 +25,14 @@ def safe_error(error):
 
 def due_jobs(conn, now, batch_size):
     selected, waiting, blocked = [], 0, 0
+    # Rotate least-recently serviced jobs first. A frequently refreshed cache
+    # must not keep resetting stable-ID predecessors ahead of older channels.
+    # Existing approval, retry, source grouping and batch limits remain below.
     for candidate in conn.execute('''SELECT a.channel_id FROM epg_mapping_approvals a
       JOIN discovery_jobs j ON j.channel_id=a.channel_id AND j.active=1
-      WHERE a.revoked=0 ORDER BY j.priority,j.channel_id''').fetchall():
+      LEFT JOIN epg_ingestion_jobs work ON work.channel_id=a.channel_id
+      WHERE a.revoked=0 AND a.source_id NOT LIKE 'public-guide-%'
+      ORDER BY coalesce(work.checked_at,0),j.priority,j.channel_id''').fetchall():
         try:
             approved = dict(store._approved(conn, candidate['channel_id']))
         except EpgError:

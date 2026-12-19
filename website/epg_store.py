@@ -443,7 +443,8 @@ def published_channel(mapping):
             'catalogIdentityHash': published_hash, 'confidence': mapping['confidence']}
 
 
-def build_payload(conn, now=None):
+def build_payload(conn, now=None, runway=0):
+    """All publishable channels that still have a programme starting after ``runway`` seconds."""
     now = int(time.time() if now is None else now)
     channels, programmes = [], []
     for (identity,) in conn.execute('SELECT channel_id FROM epg_mapping_approvals ORDER BY channel_id').fetchall():
@@ -473,7 +474,7 @@ def build_payload(conn, now=None):
         # A real source gap at now does not invalidate its dated future rows.
         # Coverage reports measure current + future separately; never invent a
         # current programme or drop the entire channel merely to fill a gap.
-        if not any(p['starts'] > now for p in rows):
+        if not any(p['starts'] > now + runway for p in rows):
             continue
         channel = published_channel(mapping)
         channels.append(channel)
@@ -564,7 +565,7 @@ def _coverage_deadline(payload, now):
     return deadline
 
 
-def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_channels=0):
+def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_channels=0, runway=0):
     """Snapshot first, node proofs next, DB audit and visible pointer together."""
     live_clock = now is None
     now = int(time.time() if now is None else now)
@@ -574,7 +575,7 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_chan
         import fcntl
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         approval_state = approval_fingerprint(conn)
-        payload = build_payload(conn, now)
+        payload = build_payload(conn, now, runway)
         if len(payload['channels']) < minimum_channels:
             raise EpgError('coverage_drop_held')
         raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
@@ -617,7 +618,7 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_chan
             raise EpgError('approval_changed_during_publication')
         # The same window as above: with many channels some row leaves it every minute.
         # Channels that run out meanwhile are caught by the coverage deadline below.
-        if build_payload(conn, now)['version'] != payload['version']:
+        if build_payload(conn, now, runway)['version'] != payload['version']:
             raise EpgError('data_changed_during_publication')
         coverage_deadline = _coverage_deadline(payload, preflight_now)
         with conn:

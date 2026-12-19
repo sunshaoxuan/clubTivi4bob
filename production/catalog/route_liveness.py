@@ -127,8 +127,11 @@ def inspect(url, opener=None, signal=has_signal):
             response.read(512)
     except Exception as error:
         return _outcome(error)
-    if signal(url):
-        return 'ok'
+    try:
+        if signal(url):
+            return 'ok'
+    except http.client.HTTPException:
+        pass  # a reply cut short, judged below like any other failure
     # The address answers without media. A refusal or lost connection further down keeps its own
     # rule; a missing clip is only a silent route, because playlists outlive their clips.
     try:

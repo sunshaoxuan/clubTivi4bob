@@ -64,7 +64,7 @@ SOURCES = (
              GREATER_CHINA if c in GREATER_CHINA else (c,), 8 * HOUR, **EPGPW_CLOCK) for c in EPGPW))
 UNMATCHED_SECONDS = 3 * 86400  # a guide without any of our channels is tried again after this
 
-MAX_COMPRESSED, MAX_DECODED, FETCH_SECONDS = 32 << 20, 400 << 20, 75
+MAX_COMPRESSED, MAX_DECODED, FETCH_SECONDS = 64 << 20, 400 << 20, 75
 # One run starts no further guide after this many seconds or guides.
 RUN_SECONDS, MAX_GUIDES = 110, 12
 MAX_PROGRAMMES = 120  # per channel

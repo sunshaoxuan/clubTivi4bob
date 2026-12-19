@@ -1,4 +1,5 @@
 import hashlib
+from http.client import HTTPException, IncompleteRead
 import json
 from pathlib import Path
 import sqlite3
@@ -242,6 +243,10 @@ class LivenessTests(unittest.TestCase):
             self.assertEqual([outcome(b'#EXTM3U'), outcome(b'#EXTM3U', False), outcome(http(404)), outcome(http(403)), outcome(http(503)),
                               outcome(TimeoutError()), outcome(urllib.error.URLError(ConnectionRefusedError())), outcome(ValueError())],
                              ['ok', 'no_signal', 'gone', 'denied', 'unreachable', 'unreachable', 'unreachable', 'inconclusive'])
+            # One server hanging up in the middle of a reply must not end the whole batch.
+            cut = mock.Mock(side_effect=HTTPException())
+            with mock.patch.object(route_liveness, '_walk', side_effect=IncompleteRead(b'')):
+                self.assertEqual(route_liveness.inspect('http://a.example/1', Opener(b'#EXTM3U'), signal=cut), 'unreachable')
 
     def test_a_viewer_who_played_the_route_outweighs_the_server(self):
         for after in (0, 1800, 3600):

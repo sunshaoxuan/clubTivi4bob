@@ -19,7 +19,8 @@ def publisher_identity(conn):
         conn.execute('UPDATE epg_channel_research_jobs SET identity_evidence=?', (json.dumps(facts),))
 
 
-def test_publisher_auto_imports_without_media_witness(prepared, tmp_path):
+def test_publisher_auto_imports_without_media_witness(prepared, tmp_path, monkeypatch):
+    monkeypatch.setattr(publisher, 'RUNWAY_SECONDS', 0)  # the fixture guide is short
     publisher_identity(prepared)
     payload = body().replace(b'<url>https://fixture.example.org/live.m3u8</url>', b'')
     metadata = {k:v for k,v in META.items() if k != 'explicitProgrammeLicense'}

@@ -61,7 +61,8 @@ def prepared(tmp_path, monkeypatch):
     c.close()
 
 
-def test_licensed_exact_route_reaches_real_worker_publication(prepared, tmp_path):
+def test_licensed_exact_route_reaches_real_worker_publication(prepared, tmp_path, monkeypatch):
+    monkeypatch.setattr(publisher, 'RUNWAY_SECONDS', 0)  # the fixture guide is short
     c = prepared
     receipt = review.validate_one_source(c, tmp_path, NOW, fetcher=lambda _: (body(), META))
     assert receipt['state'] == 'automatic_admission_approved'

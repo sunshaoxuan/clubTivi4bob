@@ -360,9 +360,9 @@ def test_publication_preflight_has_no_write_lock_and_detects_intervening_writes(
         with target:
             target.execute("UPDATE epg_programmes SET title=title || ' changed'")
         writes.append(True)
-    def preflight(connection, now):
+    def preflight(connection, now, runway=0):
         assert not connection.in_transaction
-        payload = real_build(connection, now)
+        payload = real_build(connection, now, runway)
         scans.append(True)
         if len(scans) == 2 and boundary == 'preflight':
             change_data()

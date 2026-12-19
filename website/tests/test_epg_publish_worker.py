@@ -18,6 +18,8 @@ def short_interval(monkeypatch):
     """The fixture guide is too short for the real interval."""
     assert publisher.MINIMUM_INTERVAL == 1800
     monkeypatch.setattr(publisher, 'MINIMUM_INTERVAL', 600)
+    assert publisher.RUNWAY_SECONDS > publisher.MINIMUM_INTERVAL + publisher.HELD_SECONDS
+    monkeypatch.setattr(publisher, 'RUNWAY_SECONDS', 0)
 
 
 def test_missing_database_creates_no_database_or_network_calls(tmp_path):
@@ -157,3 +159,16 @@ def test_a_lasting_loss_is_published_in_the_end(tmp_path, monkeypatch):
         conn.execute("UPDATE epg_mapping_approvals SET revoked=1 WHERE channel_id IN ('c1','c2')")
     states = [publisher.run(tmp_path, now=NOW + 600 * n, node_fetcher=public_fetch(tmp_path, []))['state'] for n in (1, 2, 3)]
     assert states == ['held', 'held', 'published']
+
+
+def test_a_channel_that_runs_out_soon_is_left_out(tmp_path, monkeypatch):
+    """Clients refuse the whole guide once one channel has nothing left to come."""
+    setup(tmp_path, count=2)
+    ingestion.run(tmp_path, now=NOW)
+    with epg.database(tmp_path) as conn:
+        last = {r[0]: r[1] for r in conn.execute('SELECT channel_id,max(starts) FROM epg_programmes GROUP BY channel_id')}
+        short = sorted(last)[0]
+        conn.execute('UPDATE epg_programmes SET starts=starts+36000,stops=stops+36000 WHERE channel_id<>? AND starts>?', (short, NOW))
+    monkeypatch.setattr(publisher, 'RUNWAY_SECONDS', last[short] - NOW)
+    result = publisher.run(tmp_path, now=NOW, node_fetcher=public_fetch(tmp_path, []))
+    assert (result['state'], result['lastPublishedChannelCount']) == ('published', 1)

@@ -228,6 +228,9 @@ def test_names_ids_and_feeds_lead_to_the_right_card():
     streamed = card('p', 'Fights', None, 'US', [f'https://stream.example.org/channel/{own}/master.m3u8'])
     assert matched([streamed], guide((own, 'Other name')), (), platform='PlutoTV') == {'p': ('route', own)}
     assert not matched([streamed], guide((own, 'Other name')), ())
+    short = card('r', 'Fights', None, 'US', ['https://jmp2.uk/rok-123'])
+    assert matched([short], guide(('123', 'Other name')), (), platform='Roku') == {'r': ('route', '123')}
+    assert not matched([short], guide(('123', 'Other name')), (), platform='PlutoTV')
     # Traditional and simplified script, as two cards or one.
     scripts = [card('s1', '民視新聞', None, 'TW'), card('s2', '民视新闻', None, 'TW')]
     assert matched(scripts, guide(('1', '民視新聞台'), ('2', '民視新聞'))) == {'s1': ('name', '2'), 's2': ('name', '2')}

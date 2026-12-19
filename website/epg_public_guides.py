@@ -78,6 +78,8 @@ PLACEHOLDER = re.compile(r'暂无|暂未|未提供|精彩节目|节目预告|以
 # Two guides have these an hour apart, and nothing here tells which one is right.
 UNSETTLED = {'antenainternational', 'protvinternational'}
 FEEDS = {'', 'SD', 'HD', 'FHD', 'UHD', '4K', 'Panregional'}  # the same programmes
+# Short links name the streaming service; the long hexadecimal IDs are unique among all of them.
+SERVICES = {'plu': 'PlutoTV', 'sam': 'SamsungTVPlus', 'rok': 'Roku', 'plex': 'Plex'}
 TIERS = {'route': 3, 'direct': 2, 'name': 2, 'alias': 1}
 
 
@@ -111,8 +113,8 @@ class Cards:
         self.owner = {at: next(iter(ids)) for at, ids in owners.items() if len(ids) == 1}
         self.station = {}
         for channel in channels:
-            for own in {found[1] or found[2] for route in channel.get('routes') or () for found in
-                        re.finditer(r'/channel/([a-f0-9]{24})(?=[/.?]|$)|jmp2\.uk/(?:plu|sam|rok|plex|stvp)-([\w-]+)',
+            for own in {(SERVICES.get(found[2]), found[1] or found[3]) for route in channel.get('routes') or () for found in
+                        re.finditer(r'/channel/([a-f0-9]{24})(?=[/.?]|$)|jmp2\.uk/(plu|sam|rok|plex)-([\w-]+)',
                                     route.get('url') or '')}:
                 self.routes[own].append(channel)
             country, key = channel.get('countryCode'), loose_key(channel['name'])
@@ -147,8 +149,9 @@ class Cards:
 
     def by_id(self, guide, own, direct):
         """Cards for the guide's own ID, with how they were found."""
-        if guide.get('platform') and own in self.routes:
-            return 'route', self.routes[own]
+        if platform := guide.get('platform'):
+            if cards := self.routes.get((platform, own)) or self.routes.get((None, own)):
+                return 'route', cards
         if own in direct:
             identity, feed = direct[own]
             return 'direct', [c for f, c in self.stations.get(identity, ()) if f == feed or f in FEEDS and feed in FEEDS]
@@ -311,7 +314,7 @@ def schedule(rows, now):
 
 def matches(cards, guide, stream, now, direct={}):
     """Channel ID: (card, how it was found, the guide's ID, its names, schedule)."""
-    own = set(direct) | (set(cards.routes) if guide.get('platform') else set()) | set(guide.get('anchor', ())[:1])
+    own = set(direct) | ({i for service, i in cards.routes if service in (None, guide['platform'])} if guide.get('platform') else set()) | set(guide.get('anchor', ())[:1])
     names, spelled, rows = read_guide(stream, cards.knows(guide['countries']), now, guide.get('labels', {}), own,
                                       guide.get('suffix', False))
     lines = {i: line for i, values in rows.items() if len(i) <= 256 and (line := schedule(values, now))}

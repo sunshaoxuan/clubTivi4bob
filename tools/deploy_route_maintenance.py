@@ -19,9 +19,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = 'root@ccnode.briconbric.com'
-PREVIOUS = '68c82061'  # what the server runs now; raise it after each deployment
+PREVIOUS = 'b5f4e658'  # what the server runs now; raise it after each deployment
 # Files the server took from another commit. Empty this after a deployment has replaced them.
-LIVE = {}
+LIVE = {'website/deploy/bobtv-epg-runtime-health.service': 'ce21249c'}
 CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_catalog.py', 'add_route_leads.py')
 WEBSITE = ('admin_console.py', 'admin_console.html', 'admin_console.js', 'admin_console.css',
            'route_lead_review.py', 'route_lead_review.js', 'route_lead_review.css')
@@ -37,7 +37,7 @@ FILES = {**{f'/opt/bobtv/site/{n}': f'production/catalog/{n}' for n in CATALOG},
        '/opt/bobtv/site/route_supply.py': 'production/catalog/route_supply.py',
        **{f'/etc/systemd/system/bobtv-route-supply.{kind}': f'website/deploy/bobtv-route-supply.{kind}' for kind in ('service', 'timer')},
        **{f'/etc/systemd/system/bobtv-route-sample.{kind}': f'website/deploy/bobtv-route-sample.{kind}' for kind in ('service', 'path')},
-       '/etc/systemd/system/bobtv-epg-publisher.service': 'website/deploy/bobtv-epg-publisher.service',
+       **{f'/etc/systemd/system/bobtv-epg-{job}.service': f'website/deploy/bobtv-epg-{job}.service' for job in ('publisher', 'runtime-health')},
        **{f'/etc/systemd/system/bobtv-epg-public-guides.{kind}': f'website/deploy/bobtv-epg-public-guides.{kind}' for kind in ('service', 'timer')},
        **{f'/etc/systemd/system/bobtv-{job}.service.d/60-maintenance-log.conf':
           f'website/deploy/bobtv-{job}.service.d/60-maintenance-log.conf' for job in RECORDED}}

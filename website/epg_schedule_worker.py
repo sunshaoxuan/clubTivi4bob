@@ -18,6 +18,12 @@ from epg_ingest import EpgError, database
 import epg_store as store
 
 
+# A batch is one source. Payloads expire after twice their refresh time, often half an
+# hour, so the queue must empty faster than that. The publisher waits 45 seconds for
+# the shared lock; stay well below it.
+MAX_BATCHES, BATCH_SECONDS = 20, 20
+
+
 def safe_error(error):
     code = str(error) if isinstance(error, EpgError) else 'programme_worker_failure'
     return code if re.fullmatch(r'[a-z0-9_]{1,80}', code) else 'programme_worker_failure'
@@ -90,17 +96,20 @@ def coverage(conn, now):
     return {key: result[key] for key in ('catalogChannels', 'verifiedMappings', 'currentAndFutureChannels')}
 
 
-def _run(directory, now, batch_size, enable_publication, node_fetcher):
+def _run(directory, now, batch_size, enable_publication, node_fetcher, max_batches=1):
     conn = database(directory)
     try:
         discovery.migrate(conn)
         store.migrate(conn)
+        batches, deadline = 0, time.monotonic() + BATCH_SECONDS
         jobs, waiting, blocked = due_jobs(conn, now, batch_size)
         outcome = {'schemaVersion': 1, 'stage': 'programme_ingestion', 'checkedAtUtc': now,
-            'selectedChannels': len(jobs), 'changedChannels': 0, 'retainedChannels': 0,
+            'selectedChannels': 0, 'changedChannels': 0, 'retainedChannels': 0,
             'failedChannels': 0, 'waitingForApprovedPayload': waiting, 'blockedApprovals': blocked,
             'publicationEnabled': enable_publication, 'published': False, 'error': None}
-        if jobs:
+        while jobs:
+            batches += 1
+            outcome['selectedChannels'] += len(jobs)
             # Commit leases before parsing so killed tasks back off on resume.
             with conn:
                 for job in jobs:
@@ -120,13 +129,16 @@ def _run(directory, now, batch_size, enable_publication, node_fetcher):
                              now, 'insufficient_current_future_coverage' if retained else None, row['channelId']))
             except (EpgError, OSError, ValueError, sqlite3.Error) as error:
                 outcome['error'] = safe_error(error)
-                outcome['failedChannels'] = len(jobs)
+                outcome['failedChannels'] += len(jobs)
                 with conn:
                     for job in jobs:
                         attempts = conn.execute('SELECT attempts FROM epg_ingestion_jobs WHERE channel_id=?', (job['channel_id'],)).fetchone()[0]
                         delay = min(21600, 60 * 2 ** min(attempts - 1, 9))
                         conn.execute("UPDATE epg_ingestion_jobs SET state='failed',next_retry=?,last_error=? WHERE channel_id=?",
                             (now + delay, outcome['error'], job['channel_id']))
+            if batches >= max_batches or time.monotonic() >= deadline:
+                break
+            jobs, waiting, blocked = due_jobs(conn, now, batch_size)
         if enable_publication:
             previous = conn.execute("SELECT value FROM epg_checkpoints WHERE name='publication_retry'").fetchone()
             retry = json.loads(previous[0]) if previous else {'failures': 0, 'nextRetryAt': 0}
@@ -167,7 +179,7 @@ def _run(directory, now, batch_size, enable_publication, node_fetcher):
         conn.close()
 
 
-def run(directory, *, now=None, batch_size=5, enable_publication=False, node_fetcher=None):
+def run(directory, *, now=None, batch_size=5, enable_publication=False, node_fetcher=None, max_batches=1):
     if type(batch_size) is not int or not 1 <= batch_size <= 5:
         raise EpgError('batch_size_limit')
     now = int(time.time() if now is None else now)
@@ -180,7 +192,7 @@ def run(directory, *, now=None, batch_size=5, enable_publication=False, node_fet
         except BlockingIOError:
             return {'stage': 'programme_ingestion', 'state': 'already_running'}
         try:
-            return _run(directory, now, batch_size, enable_publication, node_fetcher)
+            return _run(directory, now, batch_size, enable_publication, node_fetcher, max_batches)
         except sqlite3.OperationalError as error:
             # Extended SQLite result codes preserve the primary code in the low byte.
             # Contention can occur even on a read while another writer commits.
@@ -203,7 +215,8 @@ def main():
     parser.add_argument('--data-dir', type=Path, default=Path(DATA) / 'epg')
     parser.add_argument('--enable-publication', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(run(args.data_dir, enable_publication=args.enable_publication)))
+    print(json.dumps(run(args.data_dir, enable_publication=args.enable_publication,
+        max_batches=MAX_BATCHES)))
 
 
 if __name__ == '__main__':

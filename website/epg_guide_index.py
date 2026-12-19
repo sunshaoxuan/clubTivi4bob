@@ -28,7 +28,7 @@ HOUR = 3600
 FILE = 'guide-index.json'
 CHANNELS = 'https://iptv-org.github.io/api/channels.json'
 GUIDES = 'https://iptv-org.github.io/api/guides.json'
-OPENEPG = 'https://www.open-epg.com/app/epgguide.php'
+OPENEPG = 'https://www.open-epg.com/app/guides.php'
 EPGSHARE = 'https://epgshare01.online/epgshare01/'
 MJH = 'https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master/'
 GREATER_CHINA = ('CN', 'HK', 'MO', 'TW')
@@ -115,7 +115,7 @@ def open_epg(page):
     for name in sorted(set(re.findall(r'open-epg\.com/files/([a-z]+)\.xml\.gz', page)) - LEFT_OUT):
         if country := COUNTRIES.get(name):
             found[name] = source('openepg-' + name, f'https://www.open-epg.com/files/{name}.xml.gz',
-                'https://www.open-epg.com/app/epgguide.php', GREATER_CHINA if country in GREATER_CHINA else (country,),
+                'https://www.open-epg.com/app/guides.php', GREATER_CHINA if country in GREATER_CHINA else (country,),
                 24 * HOUR, second=True, suffix=True, **({'anchor': ANCHORS[name]} if name in ANCHORS else {}))
     return list(found.values())
 

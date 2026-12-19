@@ -272,6 +272,16 @@ def test_renamed_card_is_matched_again_soon(world):
     assert result['updatedChannels'] == 1 and 'guide-a' in published(root)
 
 
+def test_guides_read_before_the_comparison_existed_are_read_again(world):
+    root, _, _ = world
+    body = serve({A['id']: guide(('x', '湖南卫视'))})
+    guides.run(root, now=NOW, fetcher=body)
+    with ingest.database(root / 'epg') as conn:
+        conn.execute('DROP TABLE epg_guide_candidates')
+    assert guides.run(root, now=NOW + 60, fetcher=body)['matched'] == 1
+    assert guides.run(root, now=NOW + 120, fetcher=serve({}))['guidesRead'] == 0
+
+
 def test_a_busy_writer_costs_the_guide_nothing(world):
     import fcntl
     root, _, _ = world

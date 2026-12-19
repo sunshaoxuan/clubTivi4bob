@@ -621,6 +621,11 @@ def all_guides(known):
 def migrate(conn):
     discovery.migrate(conn)
     store.migrate(conn)
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='epg_guide_candidates'").fetchone():
+        return
+    # What the guides say has not been kept before: read them all again now.
+    with conn:
+        conn.execute("UPDATE source_health SET next_retry=0 WHERE id LIKE 'public-guide-%'")
     conn.execute('''CREATE TABLE IF NOT EXISTS epg_guide_candidates (
         channel_id TEXT NOT NULL, source_id TEXT NOT NULL, original_id TEXT NOT NULL, identity_hash TEXT NOT NULL,
         tier TEXT NOT NULL, names TEXT NOT NULL, line BLOB NOT NULL, until INTEGER NOT NULL, read_at INTEGER NOT NULL,

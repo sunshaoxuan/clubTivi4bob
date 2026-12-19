@@ -30,7 +30,9 @@ def _published(conn, directory, mappings, now, outcome):
         raw = stream.read(8 * 1024 * 1024 + 1)
     if len(raw) != manifest['compressedBytes'] or hashlib.sha256(raw).hexdigest() != manifest['sha256']:
         raise EpgError('coverage_snapshot_checksum_mismatch')
-    payload = json.loads(decode(raw))
+    raw = decode(raw)
+    payload = json.loads(raw)
+    del raw
     if (not isinstance(payload, dict) or set(payload) != {'schemaVersion', 'version', 'channels', 'programmes', 'dataAttributions'}
             or payload['schemaVersion'] != 1 or payload['version'] != manifest['version']
             or not isinstance(payload['channels'], list) or len(payload['channels']) != manifest['channelCount']
@@ -61,7 +63,7 @@ def _published(conn, directory, mappings, now, outcome):
         if credits.get(mapping['source_id']) != (json.loads(credit[0]) if credit else None):
             continue
         rows = grouped[published_id]
-        expected = store.expected_provenance(mapping)
+        expected = store.published_provenance(mapping)
         if not rows or any(not isinstance(row.get('provenance'), dict)
                 or row.get('sourceId') != mapping['source_id']
                 or row.get('originalChannelId') != mapping['original_id']
@@ -106,6 +108,7 @@ def summarize(conn, now, public_directory=None):
             current = {row['channelId'] for row in eligible['programmes']
                 if row['startUtc'] <= now < row['stopUtc']}
             future = {row['channelId'] for row in eligible['programmes'] if row['startUtc'] > now}
+            del eligible  # the published guide is read next, and each takes much memory
             approved = {_channel(m)['id'] for m in mappings.values()}
             outcome['currentAndFutureChannels'] = len(current & future & approved)
             outcome['channelsWithFutureProgrammes'] = len(future & approved)

@@ -212,11 +212,32 @@ const FIGURES = {
   catalog: f => [`新增线路 ${f.routesAdded || 0}`, `淘汰 ${f.routesRemoved || 0}`, `复核 ${f.checked || 0}`],
   'epg-schedules': f => [`更新 ${f.updated || 0} 个频道`, f.failed ? `失败 ${f.failed}` : ''],
   'epg-publisher': f => [f.published ? `发布 ${f.published} 次` : '无变化'],
-  'epg-public-guides': f => [`匹配 ${f.matched || 0}`, `新增 ${f.newChannels || 0}`, `更新 ${f.updatedChannels || 0}`, f.failed ? `来源失败 ${f.failed}` : ''],
+  'epg-public-guides': f => [`读取 ${f.guidesRead || 0} 个来源`, `匹配 ${f.matched || 0}`, `新增 ${f.newChannels || 0}`, `更新 ${f.updatedChannels || 0}`, f.failed ? `来源失败 ${f.failed}` : ''],
+  'epg-guide-index': f => [`已知来源 ${f.guides || 0}`, `新来源 ${f.newGuides || 0}`, `新台名 ${f.newNames || 0}`],
   'epg-provider-discovery': f => [`检查 ${f.examined || 0}`, `新匹配 ${f.newMappings || 0}`],
   'epg-source-discovery': f => [`检查 ${f.searched || 0} 个频道`, `读取来源 ${f.sourcesRead || 0}`],
   'epg-runtime-health': f => [f.issues ? `问题 ${f.issues}` : '正常'],
 };
+const percent = (covered, listed) => listed ? `${(covered * 100 / listed).toFixed(1)}%` : '—';
+const countryNames = new Intl.DisplayNames(['zh-CN'], {type: 'region'});
+const countryName = code => { try { return code ? countryNames.of(code) : '未标明'; } catch { return code; } };
+
+// How many channels have a schedule, by day and by country.
+function renderCoverage(c) {
+  const days = c ? c.days : [], rows = c ? c.countries : [], more = $('ov-coverage-more');
+  $('ov-coverage-days').textContent = days.length ? '每日覆盖：' + days.slice(-14).map(d =>
+    `${d.day.slice(5).replace('-', '/')} ${d.covered} 个（${percent(d.covered, d.listed)}）`).join(' → ') : '';
+  $('ov-coverage-since').textContent = c && c.since ? `比 ${c.since.slice(5).replace('-', '/')}` : '变化';
+  $('ov-coverage').replaceChildren(...(rows.length ? rows.map((r, i) => {
+    const tr = el('tr'), change = r.covered - r.before, cell = el('td');
+    tr.hidden = i >= 20;
+    cell.append(change < 0 ? tag(`−${-change}`, 'bad') : change ? `+${change}` : '0');
+    tr.append(el('td', null, countryName(r.country)), el('td', null, r.covered), el('td', null, r.listed), el('td', null, percent(r.covered, r.listed)), cell);
+    return tr;
+  }) : [emptyRow(5, '还没有覆盖记录')]));
+  more.hidden = rows.length <= 20;
+  more.onclick = () => { for (const tr of $('ov-coverage').children) tr.hidden = false; more.hidden = true; };
+}
 const RUN_STATE = {failed: '失败', interrupted: '中断'};
 const line = (job, f) => (FIGURES[job] || (() => []))(f).filter(Boolean).join(' · ');
 
@@ -244,7 +265,9 @@ function renderMaintenance(m) {
   const day = (m && m.day) || {}, jobs = m ? m.jobs : [], of = (job, key) => jobs.find(j => j.job === job)?.totals[key] || 0;
   const figure = (value, label) => { const s = el('div', 'stat'); s.append(el('b', null, value), el('span', null, label)); return s; };
   // What clients download, not what the server holds internally.
-  const guide = m && m.guide, coverage = figure(guide ? guide.channels : '—', '已发布节目单的频道');
+  const guide = m && m.guide, today = m && m.coverage && m.coverage.days.at(-1);
+  const coverage = figure(guide ? guide.channels : '—', today ? `有节目单的频道，覆盖率 ${percent(today.covered, today.listed)}` : '已发布节目单的频道');
+  renderCoverage(m && m.coverage);
   if (guide) coverage.append(guide.channels < guide.dayHigh * 0.9 ? tag(`比 24 小时最高少 ${guide.dayHigh - guide.channels}`, 'bad')
     : el('span', null, `24 小时 ${guide.dayLow} 至 ${guide.dayHigh}`));
   $('ov-day').replaceChildren(figure(day.routesAdded || 0, '24 小时新增线路'), figure(day.channelsAdded || 0, '24 小时新增频道'),

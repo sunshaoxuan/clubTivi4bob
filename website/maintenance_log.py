@@ -29,8 +29,9 @@ JOBS = (
     ('route-liveness', '检测线路信号', 1800, '每 30 分钟一批，约 6 小时一轮'),
     ('catalog', '复核并发布目录', 1800, '每 30 分钟'),
     ('epg-schedules', '更新节目单', 60, '每分钟一批'),
-    ('epg-publisher', '发布节目单', 60, '每分钟检查，有变化才发布'),
-    ('epg-public-guides', '更新公开节目单', 300, '每 5 分钟读一个来源，每个来源 3 至 6 小时更新一次'),
+    ('epg-publisher', '发布节目单', 60, '每分钟检查，最多 30 分钟发布一次'),
+    ('epg-public-guides', '更新公开节目单', 300, '每 5 分钟读到期的来源并逐台比对，每个来源 3 至 24 小时更新一次'),
+    ('epg-guide-index', '搜寻公开节目单来源和台名对照', DAY, '每天一次'),
     ('epg-provider-discovery', '匹配节目单（官方服务）', 60, '每分钟一批'),
     ('epg-source-discovery', '搜寻节目单来源', 120, '每 2 分钟一批'),
     ('epg-runtime-health', '节目单健康检查', 600, '每 10 分钟'),
@@ -53,6 +54,9 @@ def database(directory=None):
         conn.execute('''CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, job TEXT NOT NULL,
             started INTEGER NOT NULL, finished INTEGER, state TEXT NOT NULL, figures TEXT NOT NULL DEFAULT '{}')''')
         conn.execute('CREATE INDEX IF NOT EXISTS runs_job ON runs(job,started)')
+        # Channels with a published schedule, at the end of each day and for each country.
+        conn.execute('''CREATE TABLE IF NOT EXISTS guide_coverage (day TEXT NOT NULL, country TEXT NOT NULL,
+            covered INTEGER NOT NULL, listed INTEGER NOT NULL, PRIMARY KEY(day,country))''')
         with conn:
             yield conn
     finally:
@@ -91,8 +95,11 @@ def figures(job, result):
         return {'published': int(result.get('published') is True), **known, **({'note': str(result.get('error'))[:60]} if waiting else {})}
     if job == 'epg-public-guides':
         return {'covered': number('coveredChannels'), 'failed': number('failedGuides'),
-                **{k: number(k) for k in ('matched', 'newChannels', 'updatedChannels')},
+                **{k: number(k) for k in ('guidesRead', 'matched', 'newChannels', 'updatedChannels', 'disputed', 'unconfirmed')},
                 **({'note': str(result.get('sourceId'))[:60] + ' ' + str(result['error'])[:60]} if result.get('error') else {})}
+    if job == 'epg-guide-index':
+        errors = result.get('errors') or []
+        return {k: number(k) for k in ('guides', 'newGuides', 'newNames')} | ({'note': '、'.join(map(str, errors))[:60]} if errors else {})
     if job == 'epg-provider-discovery':
         return {'examined': number('examined'), 'newMappings': number('newMappings')}
     if job == 'epg-source-discovery':
@@ -100,6 +107,31 @@ def figures(job, result):
     if job == 'epg-runtime-health':
         return {'issues': len(result.get('issues') or []), **({} if result.get('state') == 'healthy' else {'note': str(result.get('state'))[:60]})}
     return {}
+
+
+def record_coverage(coverage, directory=None, now=None):
+    """Keep today's figures: {country: [channels with a schedule, channels in the catalogue]}."""
+    day = time.strftime('%Y-%m-%d', time.gmtime(now))
+    try:
+        rows = [(day, str(country)[:2], int(covered), int(listed)) for country, (covered, listed) in coverage.items()]
+        with database(directory) as conn:
+            conn.execute('DELETE FROM guide_coverage WHERE day=?', (day,))
+            conn.executemany('INSERT INTO guide_coverage VALUES(?,?,?,?)', rows)
+    except (OSError, sqlite3.Error, TypeError, ValueError, AttributeError) as error:
+        print(f'maintenance_log: not recorded ({type(error).__name__})', file=sys.stderr)
+
+
+def guide_coverage(conn, now):
+    """Coverage by day, and by country compared with a week ago or the first day known."""
+    days = [dict(row) for row in conn.execute('''SELECT day,sum(covered) AS covered,sum(listed) AS listed FROM guide_coverage
+        GROUP BY day ORDER BY day DESC LIMIT 30''')][::-1]
+    if not days:
+        return {'days': [], 'countries': [], 'since': None}
+    week = time.strftime('%Y-%m-%d', time.gmtime(now - 7 * DAY))
+    since = max((d['day'] for d in days if d['day'] <= week), default=days[0]['day'])
+    before = dict(tuple(r) for r in conn.execute('SELECT country,covered FROM guide_coverage WHERE day=?', (since,)))
+    return {'days': days, 'since': since, 'countries': [{**dict(row), 'before': before.get(row['country'], 0)} for row in conn.execute(
+        'SELECT country,covered,listed FROM guide_coverage WHERE day=? ORDER BY listed DESC,country', (days[-1]['day'],))]}
 
 
 def last_json(text):
@@ -146,6 +178,8 @@ def run(job, command, directory=None):
         _write(directory, 'UPDATE runs SET finished=?,state=?,figures=? WHERE id=?',
                (int(time.time()), state, json.dumps(figures(job, result), ensure_ascii=False), row))
         _write(directory, 'DELETE FROM runs WHERE job=? AND started<?', (job, started - KEEP))
+    if job == 'epg-publisher' and result.get('coverage'):
+        record_coverage(result['coverage'], directory)
     return 128 + stopped[0] if stopped else code if code >= 0 else 128 - code
 
 
@@ -162,7 +196,7 @@ def overview(directory=None, now=None):
     """Each job's latest runs and its totals over 24 hours, then what was published."""
     now = int(time.time()) if now is None else now
     if not (Path(directory or data_dir()) / 'maintenance' / 'runs.sqlite3').is_file():
-        return {'jobs': [], 'changes': [], 'day': {}, 'guide': None}
+        return {'jobs': [], 'changes': [], 'day': {}, 'guide': None, 'coverage': None}
     jobs = []
     with database(directory) as conn:
         for job, label, interval, schedule in JOBS:
@@ -188,7 +222,9 @@ def overview(directory=None, now=None):
         counts = [value['channels'] for row in conn.execute(
             "SELECT figures FROM runs WHERE job='epg-publisher' AND started>=? AND state='ok' ORDER BY started,id", (now - DAY,))
             if 'channels' in (value := json.loads(row[0]))]
+        coverage = guide_coverage(conn, now)
     return {'jobs': jobs, 'changes': changes, 'day': {k: sum(value.get(k, 0) for value in day) for k in COUNTS},
+            'coverage': coverage,
             # Channels with a schedule in the guide that clients download, now and over 24 hours.
             'guide': {'channels': counts[-1], 'dayHigh': max(counts), 'dayLow': min(counts)} if counts else None}
 

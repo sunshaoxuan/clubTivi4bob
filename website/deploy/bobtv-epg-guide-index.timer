@@ -1,0 +1,12 @@
+[Unit]
+Description=Look for new public guides and station names once a day
+
+[Timer]
+OnActiveSec=1min
+OnCalendar=*-*-* 03:40:00 UTC
+AccuracySec=1min
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

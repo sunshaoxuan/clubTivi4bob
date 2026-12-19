@@ -13,6 +13,13 @@ import epg_schedule_worker as ingestion
 from test_epg_schedule_worker import NOW, SOURCE, setup, body, public_fetch, active
 
 
+@pytest.fixture(autouse=True)
+def short_interval(monkeypatch):
+    """The fixture guide is too short for the real interval."""
+    assert publisher.MINIMUM_INTERVAL == 1800
+    monkeypatch.setattr(publisher, 'MINIMUM_INTERVAL', 600)
+
+
 def test_missing_database_creates_no_database_or_network_calls(tmp_path):
     assert publisher.run(tmp_path, now=NOW)['state'] == 'waiting_for_database'
     assert not list(tmp_path.iterdir())

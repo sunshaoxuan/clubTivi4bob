@@ -80,10 +80,11 @@ def cached_capture(source, directory, now):
             except (ValueError, KeyError, TypeError):
                 continue
         coverage = result['coverage']
-        _published(source, Path(directory) / 'public', mappings, now, coverage)
         current = {p['channelId'] for p in payload['programmes']
                    if p['startUtc'] <= now < p['stopUtc']}
         future = {p['channelId'] for p in payload['programmes'] if p['startUtc'] > now}
+        del payload, raw  # the check below reads the guide again
+        _published(source, Path(directory) / 'public', mappings, now, coverage)
         ids = sorted({approved[cid] for cid in current & future & approved.keys()})
         if coverage['publishedSnapshotVerifiedLocally'] and len(ids) == coverage['publishedCurrentAndFutureChannels']:
             result.update(publishedIds=ids, snapshotVersion=manifest['version'],

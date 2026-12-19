@@ -10,7 +10,7 @@ Group=bobtv
 WorkingDirectory=/opt/bobtv/site
 Environment=BOBTV_DATA_DIR=/var/lib/bobtv
 ExecStart=/opt/bobtv/venv/bin/python /opt/bobtv/site/maintenance_log.py run epg-public-guides -- /opt/bobtv/venv/bin/python /opt/bobtv/site/epg_public_guides.py
-TimeoutStartSec=300
+TimeoutStartSec=420
 MemoryMax=512M
 CPUQuota=50%
 TasksMax=16

@@ -49,7 +49,7 @@ def test_overview_reports_scheduled_runs(env):
     import maintenance_log as m
     c, _, data = env
     admin, _uid = login(env, 'boss@example.com')
-    assert c.get('/api/v1/admin/overview', headers=admin).json()['maintenance'] == {'jobs': [], 'changes': [], 'day': {}, 'guide': None}
+    assert c.get('/api/v1/admin/overview', headers=admin).json()['maintenance'] == {'jobs': [], 'changes': [], 'day': {}, 'guide': None, 'coverage': None}
     line = json.dumps({'checked': 5, 'published': True, 'withheld': 2, 'channelCount': 9, 'routeCount': 12,
                        'changes': {'routesAdded': 3, 'routesRemoved': 1, 'channelsAdded': 1, 'channelsRemoved': 0,
                                    'routesAddedNames': ['Kino']}})
@@ -69,6 +69,16 @@ def test_overview_reports_scheduled_runs(env):
         m.run('epg-publisher', [sys.executable, '-c', f'print({line!r})'], data)
     m.run('epg-publisher', [sys.executable, '-c', 'print(\'{"state": "failed", "error": "http_503"}\')'], data)
     assert m.overview(data)['guide'] == {'channels': 690, 'dayHigh': 700, 'dayLow': 650}
+    published = json.dumps({'state': 'published', 'published': True, 'coverage': {'CN': [130, 835], 'US': [180, 1558], '': [0, 7]}})
+    m.run('epg-publisher', [sys.executable, '-c', f'print({published!r})'], data)
+    now = int(__import__('time').time())
+    m.record_coverage({'CN': [20, 800]}, data, now - 8 * 86400)
+    m.record_coverage({'CN': [1, 800]}, data, now - 40 * 86400)
+    coverage = m.overview(data, now)['coverage']
+    assert [(d['covered'], d['listed']) for d in coverage['days']] == [(1, 800), (20, 800), (310, 2400)]
+    assert coverage['countries'] == [{'country': 'US', 'covered': 180, 'listed': 1558, 'before': 0},
+        {'country': 'CN', 'covered': 130, 'listed': 835, 'before': 20}, {'country': '', 'covered': 0, 'listed': 7, 'before': 0}]
+    m.record_coverage({'CN': 'broken'}, data)  # never fails the job
     assert value['changes'] == []  # publications are recorded where they happen, whichever job asked
     m.published({'routesAdded': 0, 'routesRemoved': 0}, data)
     m.published({'routesAdded': 86, 'channelsAdded': 13, 'routesAddedNames': ['Kino']}, data)

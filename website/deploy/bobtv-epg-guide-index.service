@@ -1,0 +1,24 @@
+[Unit]
+Description=BobTV list of public guides and station names
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bobtv
+Group=bobtv
+WorkingDirectory=/opt/bobtv/site
+Environment=BOBTV_DATA_DIR=/var/lib/bobtv
+ExecStart=/opt/bobtv/venv/bin/python /opt/bobtv/site/maintenance_log.py run epg-guide-index -- /opt/bobtv/venv/bin/python /opt/bobtv/site/epg_guide_index.py
+TimeoutStartSec=300
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=16
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/bobtv/epg /var/lib/bobtv/maintenance

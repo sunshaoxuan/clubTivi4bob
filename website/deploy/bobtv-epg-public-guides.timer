@@ -1,5 +1,5 @@
 [Unit]
-Description=Read the most overdue public guide every five minutes
+Description=Read the public guides that are due every five minutes
 
 [Timer]
 OnActiveSec=4min

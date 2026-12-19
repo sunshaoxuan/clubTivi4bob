@@ -167,7 +167,7 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
                   FROM source_health WHERE id IN (SELECT source_id FROM epg_data_grants WHERE revoked=0)
                   AND id IN (SELECT a.source_id FROM epg_mapping_approvals a
                     JOIN discovery_jobs j ON j.channel_id=a.channel_id AND j.active=1 WHERE a.revoked=0)
-                  ORDER BY id LIMIT 401''')]
+                  ORDER BY id LIMIT 1001''')]
                 for source in out['sources']:
                     if source['last_error'] and not re.fullmatch(r'[a-z0-9_:-]{1,100}', source['last_error']):
                         source['last_error'] = 'redacted_unstructured_error'
@@ -177,8 +177,8 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
                         out['issues'].append({'code': 'approved_source_refresh_overdue', 'sourceId': source['id']})
                     if source['failures'] >= 3:
                         out['issues'].append({'code': 'approved_source_repeated_failures', 'sourceId': source['id']})
-                if len(out['sources']) > 400:
-                    out['sources'] = out['sources'][:400]
+                if len(out['sources']) > 1000:
+                    out['sources'] = out['sources'][:1000]
                     out['issues'].append({'code': 'source_health_limit'})
                 db.rollback()
             coverage = out['coverage']

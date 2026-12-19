@@ -23,8 +23,8 @@ from epg_ingest import EpgError, database
 import epg_store as store
 
 
-# Clients fetch the whole guide again for every version.
-MINIMUM_INTERVAL = 600
+# Clients fetch the whole guide again for every version, and it covers thousands of channels.
+MINIMUM_INTERVAL = 1800
 LOCK_WAIT_SECONDS = 45
 # Something else was written meanwhile: nothing is broken, so try again soon.
 CONTENTION = {'approval_changed_during_publication', 'data_changed_during_publication'}
@@ -154,6 +154,12 @@ def run(directory, *, now=None, node_fetcher=None, lock_wait=LOCK_WAIT_SECONDS):
                 outcome.update({'state': 'published' if published['changed'] else 'unchanged',
                     'published': published['changed'], 'version': published['version'],
                     'sha256': published['sha256'], 'failures': 0, 'nextRetryAt': 0})
+                if published['changed']:
+                    # Country: [channels with a schedule, channels in the catalogue].
+                    listed = dict(tuple(row) for row in conn.execute("""SELECT coalesce(json_extract(payload,'$.countryCode'),''),
+                        count(*) FROM discovery_jobs WHERE active=1 GROUP BY 1"""))
+                    outcome['coverage'] = {country: [published['countries'].get(country, 0), count]
+                        for country, count in sorted(listed.items())}
             except BlockingIOError:
                 outcome.update({'state': 'waiting_for_lock', 'nextRetryAt': now + 60})
             except (EpgError, OSError, ValueError, sqlite3.Error) as error:

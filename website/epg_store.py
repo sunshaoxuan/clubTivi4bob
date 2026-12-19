@@ -5,6 +5,7 @@ remain unapproved. Fixture publication tests never write to production data.
 """
 from datetime import datetime, timezone
 import gzip
+from collections import Counter
 from contextlib import nullcontext
 import hashlib
 import json
@@ -32,16 +33,35 @@ PUBLIC_HISTORY_SECONDS = 47 * 3600
 PUBLIC_GUIDE_POLICY = 'public_guide_exact_name_v1'
 
 
+# What clients read of a programme's origin. The full record, up to two kilobytes for
+# every programme, stays in the database; a TV box should not have to load it.
+PUBLISHED_PROVENANCE = ('dataLicense', 'dataLicenseEvidenceUrl', 'sourceEventId', 'movieId', 'episodeId',
+                        'episodeLabel', 'seasonId', 'marketCode', 'serviceId')
+
+
+def _provenance(mapping):
+    evidence = json.loads(mapping['evidence'])
+    return evidence, {'sourceUrl': mapping['source_url'], 'dataLicense': mapping['data_license'],
+        'dataLicenseEvidenceUrl': mapping['evidence_url'], 'mappingEvidence': evidence,
+        'confidence': mapping['confidence'], 'originalChannelNames': json.loads(mapping['names_json'])}
+
+
+def published_provenance(mapping):
+    """What every published programme states about its approval: a digest, and the licence if it has one."""
+    evidence, full = _provenance(mapping)
+    result = {'approval': fingerprint(full)[:16]}
+    if evidence.get('automaticAdmission') != PUBLIC_GUIDE_POLICY:
+        result.update(dataLicense=full['dataLicense'], dataLicenseEvidenceUrl=full['dataLicenseEvidenceUrl'])
+    return result
+
+
 def expected_provenance(mapping):
     """What every stored programme must state about the approval it came from.
 
     Public guides cover hundreds of channels, so their rows carry the source and a
     digest of the approval instead of repeating it in full.
     """
-    evidence = json.loads(mapping['evidence'])
-    full = {'sourceUrl': mapping['source_url'], 'dataLicense': mapping['data_license'],
-        'dataLicenseEvidenceUrl': mapping['evidence_url'], 'mappingEvidence': evidence,
-        'confidence': mapping['confidence'], 'originalChannelNames': json.loads(mapping['names_json'])}
+    evidence, full = _provenance(mapping)
     if evidence.get('automaticAdmission') == PUBLIC_GUIDE_POLICY:
         return {'sourceUrl': full['sourceUrl'], 'approval': fingerprint(full)[:16]}
     return full
@@ -457,10 +477,11 @@ def build_payload(conn, now=None):
             continue
         channel = published_channel(mapping)
         channels.append(channel)
+        approval = published_provenance(mapping)
         for row, provenance in checked_rows:
             programmes.append({'channelId': channel['id'], 'sourceId': row['source_id'], 'originalChannelId': row['original_id'],
                 'title': row['title'], 'startUtc': row['starts'], 'stopUtc': row['stops'],
-                'provenance': provenance})
+                'provenance': {**{k: provenance[k] for k in PUBLISHED_PROVENANCE if provenance.get(k) is not None}, **approval}})
     if not channels or not programmes:
         raise EpgError('no_publishable_current_future_data')
     if len(channels) > 10000 or len(programmes) > 200000:
@@ -611,4 +632,4 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_chan
                 (audit.lastrowid, json.dumps(manifest, separators=(',', ':'))))
             conn.execute('INSERT INTO epg_publication_state VALUES(1,?) ON CONFLICT(id) DO UPDATE SET audit_id=excluded.audit_id',
                 (audit.lastrowid,))
-        return {**manifest, 'changed': True}
+        return {**manifest, 'changed': True, 'countries': dict(Counter(c.get('countryCode') or '' for c in payload['channels']))}

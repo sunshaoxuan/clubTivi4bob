@@ -9,12 +9,12 @@
   <link rel="icon" type="image/png" href="/assets/favicon.png?v=2">
   <link rel="stylesheet" href="/assets/site.css?v=22">
   <link rel="stylesheet" href="/admin/route-leads.css?v=7">
-  <link rel="stylesheet" href="/admin/console.css?v=2">
+  <link rel="stylesheet" href="/admin/console.css?v=3">
   <script src="https://www.gstatic.com/firebasejs/12.1.0/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/12.1.0/firebase-auth-compat.js" defer></script>
   <!-- Route review defines its panel first; the console script then signs in and routes. -->
   <script src="/admin/route-leads.js?v=7" defer></script>
-  <script src="/admin/console.js?v=3" defer></script>
+  <script src="/admin/console.js?v=4" defer></script>
 </head>
 <body class="admin-page">
   <header class="site-header"><div class="container header-inner">
@@ -75,6 +75,15 @@
           <tbody id="ov-jobs"></tbody>
         </table>
       </div>
+      <h2 class="panel-heading">节目单覆盖</h2>
+      <p class="panel-foot" id="ov-coverage-days"></p>
+      <div class="table-card">
+        <table class="admin-table compact">
+          <thead><tr><th>国家或地区</th><th>有节目单</th><th>目录频道</th><th>覆盖率</th><th id="ov-coverage-since">变化</th></tr></thead>
+          <tbody id="ov-coverage"></tbody>
+        </table>
+      </div>
+      <button class="button secondary small" id="ov-coverage-more" type="button" hidden>显示全部</button>
       <h2 class="panel-heading">最近的目录变化</h2>
       <div class="table-card">
         <table class="admin-table compact">

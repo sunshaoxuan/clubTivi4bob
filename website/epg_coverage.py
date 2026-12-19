@@ -61,7 +61,7 @@ def _published(conn, directory, mappings, now, outcome):
         if credits.get(mapping['source_id']) != (json.loads(credit[0]) if credit else None):
             continue
         rows = grouped[published_id]
-        expected = store.expected_provenance(mapping)
+        expected = store.published_provenance(mapping)
         if not rows or any(not isinstance(row.get('provenance'), dict)
                 or row.get('sourceId') != mapping['source_id']
                 or row.get('originalChannelId') != mapping['original_id']

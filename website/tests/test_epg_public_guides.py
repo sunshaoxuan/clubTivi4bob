@@ -231,9 +231,14 @@ def test_names_ids_and_feeds_lead_to_the_right_card():
     short = card('r', 'Fights', None, 'US', ['https://jmp2.uk/rok-123'])
     assert matched([short], guide(('123', 'Other name')), (), platform='Roku') == {'r': ('route', '123')}
     assert not matched([short], guide(('123', 'Other name')), (), platform='PlutoTV')
+    # A full Chinese name with or without "station"; short names keep it.
+    assert matched([card('n', '三立新闻', None, 'TW')], guide(('1', '三立新聞台'))) == {'n': ('name', '1')}
+    both = [card('n', '三立新闻', '三立新闻HD', 'TW'), card('n2', '三立新闻台', None, 'TW')]
+    assert matched(both, guide(('1', '三立新聞台'))).keys() == {'n', 'n2'}
+    assert not matched([card('j', '翡翠', None, 'HK')], guide(('1', '翡翠台')))
     # Traditional and simplified script, as two cards or one.
     scripts = [card('s1', '民視新聞', None, 'TW'), card('s2', '民视新闻', None, 'TW')]
-    assert matched(scripts, guide(('1', '民視新聞台'), ('2', '民視新聞'))) == {'s1': ('name', '2'), 's2': ('name', '2')}
+    assert matched(scripts, guide(('1', '民視新聞台'), ('2', '民視新聞'))) == {'s1': ('name', '1'), 's2': ('name', '1')}
 
 
 def test_failures_and_dropped_stations_keep_the_last_schedule(world):

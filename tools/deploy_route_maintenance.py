@@ -26,7 +26,7 @@ CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_c
 WEBSITE = ('admin_console.py', 'admin_console.html', 'admin_console.js', 'admin_console.css',
            'route_lead_review.py', 'route_lead_review.js', 'route_lead_review.css')
 EPG = ('epg_coverage.py', 'epg_coverage_gaps.py', 'epg_discovery.py', 'epg_guide_index.py', 'epg_pluto.py', 'epg_provider_auto.py',
-       'epg_public_guides.py', 'epg_publish_worker.py', 'epg_rakuten.py', 'epg_route_binding.py',
+       'epg_public_guides.py', 'epg_publish_worker.py', 'epg_rakuten.py', 'epg_rotation_observation.py', 'epg_route_binding.py',
        'epg_runtime_health.py', 'epg_schedule_worker.py', 'epg_store.py')
 RECORDED = ('public-sources', 'route-leads', 'route-liveness', 'catalog', 'epg-schedules', 'epg-publisher',
             'epg-provider-discovery', 'epg-source-discovery', 'epg-runtime-health')

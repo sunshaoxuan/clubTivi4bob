@@ -197,7 +197,8 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
                     and isinstance(previous.get('coverage'), dict)
                     and 0 <= now - previous['checkedAtUtc'] <= 3600):
                 old = previous.get('coverage', {}).get('publishedCurrentAndFutureChannels')
-                if type(old) is int and old > count:
+                # A channel or two end and begin with every publication.
+                if type(old) is int and count < 0.99 * old:
                     out['issues'].append({'code': 'public_coverage_declined', 'previous': old, 'current': count})
             out['nodes'] = []
             for node in NODES:

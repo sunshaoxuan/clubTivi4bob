@@ -479,9 +479,11 @@ def build_payload(conn, now=None):
         channels.append(channel)
         approval = published_provenance(mapping)
         for row, provenance in checked_rows:
-            programmes.append({'channelId': channel['id'], 'sourceId': row['source_id'], 'originalChannelId': row['original_id'],
+            # Most rows add nothing of their own; those of a channel then share one record.
+            own = {k: provenance[k] for k in PUBLISHED_PROVENANCE if provenance.get(k) is not None and k not in approval}
+            programmes.append({'channelId': channel['id'], 'sourceId': channel['sourceId'], 'originalChannelId': channel['originalChannelId'],
                 'title': row['title'], 'startUtc': row['starts'], 'stopUtc': row['stops'],
-                'provenance': {**{k: provenance[k] for k in PUBLISHED_PROVENANCE if provenance.get(k) is not None}, **approval}})
+                'provenance': {**own, **approval} if own else approval})
     if not channels or not programmes:
         raise EpgError('no_publishable_current_future_data')
     if len(channels) > 10000 or len(programmes) > 200000:

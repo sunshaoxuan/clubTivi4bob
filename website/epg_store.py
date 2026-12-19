@@ -635,4 +635,7 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_chan
                 (audit.lastrowid, json.dumps(manifest, separators=(',', ':'))))
             conn.execute('INSERT INTO epg_publication_state VALUES(1,?) ON CONFLICT(id) DO UPDATE SET audit_id=excluded.audit_id',
                 (audit.lastrowid,))
-        return {**manifest, 'changed': True, 'countries': dict(Counter(c.get('countryCode') or '' for c in payload['channels']))}
+        last = {}
+        for p in payload['programmes']:
+            last[p['channelId']] = max(last.get(p['channelId'], 0), p['startUtc'])
+        return {**manifest, 'changed': True, 'runsOutAt': min(last.values()), 'countries': dict(Counter(c.get('countryCode') or '' for c in payload['channels']))}

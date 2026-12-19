@@ -32,6 +32,8 @@ JOBS = (
     ('epg-publisher', '发布节目单', 60, '每分钟检查，最多 30 分钟发布一次'),
     ('epg-public-guides', '更新公开节目单', 300, '每 5 分钟读到期的来源并逐台比对，每个来源 3 至 24 小时更新一次'),
     ('epg-guide-index', '搜寻公开节目单来源和台名对照', DAY, '每天一次'),
+    ('epg-guide-search', '在 GitHub 搜寻新的节目单来源', 3600, '每小时搜一组关键词，通过比对的自动导入，两周后复查'),
+    ('epg-site-guides', '读取电视台和运营商网站的节目表', 3600, '每小时检查，每个网站 10 小时读一次'),
     ('epg-provider-discovery', '匹配节目单（官方服务）', 60, '每分钟一批'),
     ('epg-source-discovery', '搜寻节目单来源', 120, '每 2 分钟一批'),
     ('epg-runtime-health', '节目单健康检查', 600, '每 10 分钟'),
@@ -100,6 +102,12 @@ def figures(job, result):
     if job == 'epg-guide-index':
         errors = result.get('errors') or []
         return {k: number(k) for k in ('guides', 'newGuides', 'newNames')} | ({'note': '、'.join(map(str, errors))[:60]} if errors else {})
+    if job == 'epg-guide-search':
+        return {**{k: number(k) for k in ('repositories', 'filesRead', 'added', 'dropped', 'guides')},
+                **({'note': str(result['error'])[:60]} if result.get('error') else {})}
+    if job == 'epg-site-guides':
+        return {**{k: number(k) for k in ('pages', 'channels', 'programmes')},
+                **({'note': str(result.get('site'))[:30] + ' ' + str(result['error'])[:60]} if result.get('error') else {})}
     if job == 'epg-provider-discovery':
         return {'examined': number('examined'), 'newMappings': number('newMappings')}
     if job == 'epg-source-discovery':

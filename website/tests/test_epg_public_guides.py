@@ -423,3 +423,57 @@ def test_source_list_is_well_formed():
         # What is known of a guide lasts until it is read again, with half a schedule to spare.
         assert source['refreshSeconds'] + guides.AHEAD + guides.EXTEND <= guides.KNOWN
         assert ('open-epg' not in source['url']) or source['refreshSeconds'] >= 86400
+
+
+def test_a_schedule_is_judged_by_when_its_last_programme_begins(five, monkeypatch):
+    """One guide ends with a programme of a whole day; another that says the same goes on for longer."""
+    a, b = use(monkeypatch, 'a', 'b')
+    short = guide(*STATIONS, hours=6).replace(f'stop="{stamp(NOW + 3600 * 6)}"'.encode(), f'stop="{stamp(NOW + 3600 * 29)}"'.encode())
+    guides.run(five, now=NOW, fetcher=serve({a: short}))
+    assert {max(begins for begins, _ in rows) for rows in published(five).values()} == {NOW + 3600 * 5}
+    with ingest.database(five / 'epg') as conn:
+        conn.execute('UPDATE source_health SET next_retry=0')
+    guides.run(five, now=NOW + 1, fetcher=serve({a: short, b: guide(*STATIONS, hours=30)}))
+    rows = published(five)
+    assert len(rows) == 5 and all(max(begins for begins, _ in r) >= NOW + guides.EXTEND for r in rows.values())
+
+
+def test_an_id_does_not_count_against_the_name_beside_it():
+    cards = [dict(ZDF), {**ZDF, 'id': 'guide-k', 'name': 'KiKA', 'epgId': 'KiKA.de@SD'}]
+    names = {'ZDF.de': ['zdf'], 'KiKA.de': ['kika']}
+    stale = {'7': ['KiKA.de', 'SD'], '8': ['KiKA.de', 'SD']}
+    assert matched(cards, guide(('7', 'ZDF')), ('DE',), names, stale) == {'guide-z': ('name', '7')}
+    assert matched(cards, guide(('8', 'Kinderkanal')), ('DE',), names, stale) == {'guide-k': ('direct', '8')}
+
+
+def test_a_plain_id_is_another_name_unless_it_is_common():
+    def card(identity, name, plain):
+        return {**CN, 'id': identity, 'name': name, 'epgId': plain}
+    cards = [card('a', '凤凰卫视频道', '凤凰中文台'), card('b', '某县一套', '新闻综合'), card('c', '甲台电影', '电影天地'),
+             card('d', '乙台电影', '电影天地'), card('e', '江苏体育', '湖南卫视'), dict(CN)]
+    body = guide(('1', '凤凰中文台'), ('2', '新闻综合'), ('3', '电影天地'), ('4', '湖南卫视'))
+    assert matched(cards, body) == {'a': ('alias', '1'), 'guide-a': ('name', '4')}
+
+
+def test_a_confirmed_clock_is_remembered_for_a_while(five, monkeypatch):
+    a, b = use(monkeypatch, 'good', 'other', other={'second': True})
+    assert guides.run(five, now=NOW, fetcher=serve({a: guide(*STATIONS[:4]), b: guide(*STATIONS)}))['coveredChannels'] == 5
+    with ingest.database(five / 'epg') as conn:
+        conn.execute('DELETE FROM epg_guide_candidates WHERE source_id=?', (a,))
+    assert 'unconfirmed' not in guides.run(five, now=NOW + 60, fetcher=serve({}))
+    with ingest.database(five / 'epg') as conn:
+        conn.execute("UPDATE epg_checkpoints SET value=? WHERE name LIKE 'guide_hour_proof:%'", (str(NOW - 4 * 86400),))
+    assert guides.run(five, now=NOW + 120, fetcher=serve({}))['unconfirmed'] == 5
+
+
+def test_a_guide_that_is_gone_is_not_overdue_and_one_that_is_back_is_read(five, monkeypatch):
+    a, b = use(monkeypatch, 'a', 'b')
+    both = guides.SOURCES
+    guides.run(five, now=NOW, fetcher=serve({a: guide(*STATIONS), b: guide(*STATIONS)}))
+    monkeypatch.setattr(guides, 'SOURCES', both[:1])
+    guides.run(five, now=NOW + 60, fetcher=serve({}))
+    with ingest.database(five / 'epg') as conn:
+        state, retry = conn.execute('SELECT state,next_retry FROM source_health WHERE id=?', (b,)).fetchone()
+    assert state == 'retired' and retry > NOW + 86400
+    monkeypatch.setattr(guides, 'SOURCES', both)
+    assert [r['sourceId'] for r in guides.run(five, now=NOW + 120, fetcher=serve({b: guide(*STATIONS)}))['reads']] == [b]

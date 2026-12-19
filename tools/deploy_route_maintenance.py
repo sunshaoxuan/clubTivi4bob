@@ -19,15 +19,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = 'root@ccnode.briconbric.com'
-PREVIOUS = '751cf886'  # what the server runs now; raise it after each deployment
+PREVIOUS = '494a3f65'  # what the server runs now; raise it after each deployment
 # Files the server took from another commit. Empty this after a deployment has replaced them.
 LIVE = {}
 CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_catalog.py', 'add_route_leads.py')
 WEBSITE = ('admin_console.py', 'admin_console.html', 'admin_console.js', 'admin_console.css',
            'route_lead_review.py', 'route_lead_review.js', 'route_lead_review.css')
-EPG = ('epg_coverage.py', 'epg_coverage_gaps.py', 'epg_discovery.py', 'epg_guide_index.py', 'epg_pluto.py', 'epg_provider_auto.py',
+EPG = ('epg_coverage.py', 'epg_coverage_gaps.py', 'epg_discovery.py', 'epg_guide_index.py', 'epg_guide_search.py', 'epg_pluto.py', 'epg_provider_auto.py',
        'epg_public_guides.py', 'epg_publish_worker.py', 'epg_rakuten.py', 'epg_rotation_observation.py', 'epg_route_binding.py',
-       'epg_runtime_health.py', 'epg_schedule_worker.py', 'epg_store.py')
+       'epg_runtime_health.py', 'epg_schedule_worker.py', 'epg_site_guides.py', 'epg_store.py')
 RECORDED = ('public-sources', 'route-leads', 'route-liveness', 'catalog', 'epg-schedules', 'epg-publisher',
             'epg-provider-discovery', 'epg-source-discovery', 'epg-runtime-health')
 # Path on the server: path in Git.
@@ -39,7 +39,7 @@ FILES = {**{f'/opt/bobtv/site/{n}': f'production/catalog/{n}' for n in CATALOG},
        **{f'/etc/systemd/system/bobtv-route-sample.{kind}': f'website/deploy/bobtv-route-sample.{kind}' for kind in ('service', 'path')},
        **{f'/etc/systemd/system/bobtv-epg-{job}.service': f'website/deploy/bobtv-epg-{job}.service' for job in ('publisher', 'runtime-health')},
        **{f'/etc/systemd/system/bobtv-epg-{job}.{kind}': f'website/deploy/bobtv-epg-{job}.{kind}'
-          for job in ('public-guides', 'guide-index') for kind in ('service', 'timer')},
+          for job in ('public-guides', 'guide-index', 'guide-search', 'site-guides') for kind in ('service', 'timer')},
        **{f'/etc/systemd/system/bobtv-{job}.service.d/60-maintenance-log.conf':
           f'website/deploy/bobtv-{job}.service.d/60-maintenance-log.conf' for job in RECORDED}}
 
@@ -94,12 +94,12 @@ try:
  call('systemd-analyze','verify','/etc/systemd/system/bobtv-route-supply.service','/etc/systemd/system/bobtv-route-supply.timer',
   '/etc/systemd/system/bobtv-route-sample.service','/etc/systemd/system/bobtv-route-sample.path',
   '/etc/systemd/system/bobtv-epg-public-guides.service','/etc/systemd/system/bobtv-epg-public-guides.timer',
-  '/etc/systemd/system/bobtv-epg-guide-index.service','/etc/systemd/system/bobtv-epg-guide-index.timer')
+  *[f'/etc/systemd/system/bobtv-epg-{j}.{k}' for j in ('guide-index','guide-search','site-guides') for k in ('service','timer')])
  # A temporary limit set by hand would override the unit's own.
  Path('/run/systemd/system.control/bobtv-epg-publisher.service.d/50-CPUQuota.conf').unlink(missing_ok=True)
- call('systemctl','daemon-reload');call('systemctl','enable','--now','bobtv-route-supply.timer','bobtv-route-sample.path','bobtv-epg-public-guides.timer','bobtv-epg-guide-index.timer')
+ call('systemctl','daemon-reload');call('systemctl','enable','--now','bobtv-route-supply.timer','bobtv-route-sample.path','bobtv-epg-public-guides.timer','bobtv-epg-guide-index.timer','bobtv-epg-guide-search.timer','bobtv-epg-site-guides.timer')
  call('systemctl','restart','bobtv.service');time.sleep(5)
- now=state('bobtv.service','bobtv-route-supply.timer','bobtv-route-sample.path','bobtv-epg-public-guides.timer','bobtv-epg-guide-index.timer')
+ now=state('bobtv.service','bobtv-route-supply.timer','bobtv-route-sample.path','bobtv-epg-public-guides.timer','bobtv-epg-guide-index.timer','bobtv-epg-guide-search.timer','bobtv-epg-site-guides.timer')
  assert set(now.values())=={'active'},now
 except BaseException:
  undo(backup);print(json.dumps({'rolledBack':str(backup)}));raise

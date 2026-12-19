@@ -140,10 +140,15 @@ class Cards:
                     and not at[1].isascii() and not any(c.get('epgId') for c in cards)):
                 # One card may carry the plain name as its ID, or the name without a
                 # picture size; the others are variants. Two scripts are one station.
-                cards = ([c for c in cards if name_key(c.get('epgId')) == name_key(c['name'])]
-                         or [c for c in cards if loose_key(c['name'], label=True) == at[1]])
+                # "三立新闻" and "三立新闻台" are one station as well; two cards of one name may not be.
+                alike = defaultdict(list)
+                for card in cards:
+                    alike[loose_key(card['name'], label=True)].append(card)
+                cards = [c for c in cards if name_key(c.get('epgId')) == name_key(c['name'])] or alike[at[1]]
                 if len(cards) > 1:
                     continue
+                cards = cards + [c for end in ('', '台', '频道') if len(same := alike.get(at[1] + end, ())) == 1
+                                 for c in same if not at[1].isascii() and c not in cards]
             self.named[at] = [c for c in cards if identifier_agrees(c) or name_key(c.get('epgId')) == name_key(c['name'])]
         self.named = {at: cards for at, cards in self.named.items() if cards}
 

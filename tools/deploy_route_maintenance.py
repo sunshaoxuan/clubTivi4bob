@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = 'root@ccnode.briconbric.com'
-PREVIOUS = 'cd77ffb0'  # what the server runs now; raise it after each deployment
+PREVIOUS = '751cf886'  # what the server runs now; raise it after each deployment
 # Files the server took from another commit. Empty this after a deployment has replaced them.
 LIVE = {}
 CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_catalog.py', 'add_route_leads.py')

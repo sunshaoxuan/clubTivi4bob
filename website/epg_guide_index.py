@@ -91,7 +91,9 @@ def loose_key(value, label=False):
         # Accents are only dropped from Latin letters; in other scripts the marks are letters.
         value = ''.join(c if ord(c) > 0x24f and not 0x1e00 <= ord(c) < 0x1f00 else
             ''.join(d for d in unicodedata.normalize('NFKD', c) if not unicodedata.combining(d)) for c in value)
-    return re.sub(r"[.'`’:,!&/|]", '', name_key(name_key(value, label), label))
+    key = re.sub(r"[.'`’:,!&/|]", '', name_key(name_key(value, label), label))
+    # Guides and cards differ in whether they say "station" after a full Chinese name.
+    return key if label else re.sub(r'(?<=[\u4e00-\u9fff]{4})(?:台|频道)$', '', key)
 
 
 def scope(country):

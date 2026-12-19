@@ -214,6 +214,8 @@ const FIGURES = {
   'epg-publisher': f => [f.published ? `发布 ${f.published} 次` : '无变化'],
   'epg-public-guides': f => [`读取 ${f.guidesRead || 0} 个来源`, `匹配 ${f.matched || 0}`, `新增 ${f.newChannels || 0}`, `更新 ${f.updatedChannels || 0}`, f.failed ? `来源失败 ${f.failed}` : ''],
   'epg-guide-index': f => [`已知来源 ${f.guides || 0}`, `新来源 ${f.newGuides || 0}`, `新台名 ${f.newNames || 0}`],
+  'epg-guide-search': f => [`查看 ${f.repositories || 0} 个仓库`, `试读 ${f.filesRead || 0} 份`, `导入 ${f.added || 0}`, f.dropped ? `停用 ${f.dropped}` : ''],
+  'epg-site-guides': f => f.pages ? [`读取 ${f.pages} 页`, `频道 ${f.channels || 0}`, `节目 ${f.programmes || 0}`] : ['没有到期的网站'],
   'epg-provider-discovery': f => [`检查 ${f.examined || 0}`, `新匹配 ${f.newMappings || 0}`],
   'epg-source-discovery': f => [`检查 ${f.searched || 0} 个频道`, `读取来源 ${f.sourcesRead || 0}`],
   'epg-runtime-health': f => [f.issues ? `问题 ${f.issues}` : '正常'],
@@ -232,9 +234,9 @@ function renderCoverage(c) {
     const tr = el('tr'), change = r.covered - r.before, cell = el('td');
     tr.hidden = i >= 20;
     cell.append(change < 0 ? tag(`−${-change}`, 'bad') : change ? `+${change}` : '0');
-    tr.append(el('td', null, countryName(r.country)), el('td', null, r.covered), el('td', null, r.listed), el('td', null, percent(r.covered, r.listed)), cell);
+    tr.append(el('td', null, countryName(r.country)), el('td', null, r.covered), el('td', null, r.listed), el('td', null, r.listed - r.covered), el('td', null, percent(r.covered, r.listed)), cell);
     return tr;
-  }) : [emptyRow(5, '还没有覆盖记录')]));
+  }) : [emptyRow(6, '还没有覆盖记录')]));
   more.hidden = rows.length <= 20;
   more.onclick = () => { for (const tr of $('ov-coverage').children) tr.hidden = false; more.hidden = true; };
 }

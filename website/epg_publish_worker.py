@@ -26,14 +26,17 @@ import epg_store as store
 # Clients fetch the whole guide again for every version, and it covers thousands of channels.
 MINIMUM_INTERVAL = 1800
 # Clients refuse the whole guide once a single channel in it has nothing left to come,
-# so none may run out before the next publication, even one held back for hours.
-RUNWAY_SECONDS = 4 * 3600
+# so none may run out before the next publication and a few failed attempts at it.
+# A longer margin would cost all channels whose guide ends at midnight their evening.
+RUNWAY_SECONDS = 90 * 60
 LOCK_WAIT_SECONDS = 45
 # Something else was written meanwhile: nothing is broken, so try again soon.
 CONTENTION = {'approval_changed_during_publication', 'data_changed_during_publication'}
 # A sudden loss is more often a fault here than a real change. The last guide stays
-# public while it is looked into, but not for longer than this.
+# public while it is looked into, but not for longer than this, and never until a
+# channel in it runs out: then clients would lose the whole guide.
 HELD_SHARE, HELD_SECONDS = 0.8, 3 * 3600
+HELD_MARGIN = MINIMUM_INTERVAL + 600
 
 
 def safe_error(error):
@@ -132,8 +135,14 @@ def run(directory, *, now=None, node_fetcher=None, lock_wait=LOCK_WAIT_SECONDS):
             held_since = previous.get('heldSince')
             if type(held_since) is not int or not 0 <= held_since <= now:
                 held_since = now
+            # Unknown right after an update, when the active guide was made with a longer margin.
+            runs_out = previous.get('runsOutAt')
+            if type(runs_out) is not int:
+                runs_out = last_publication(conn) + RUNWAY_SECONDS
+            outcome['runsOutAt'] = runs_out
             minimum = 0
-            if not active.get('activeCoverageExpired', True) and now - held_since < HELD_SECONDS:
+            if (not active.get('activeCoverageExpired', True) and now - held_since < HELD_SECONDS
+                    and runs_out - now > HELD_MARGIN):
                 minimum = int(active['lastPublishedChannelCount'] * HELD_SHARE)
             with conn:
                 conn.execute("UPDATE epg_publisher_attempts SET finished_at=?,state='interrupted',error_code='worker_interrupted' WHERE state='publishing' AND finished_at IS NULL", (now,))
@@ -158,6 +167,7 @@ def run(directory, *, now=None, node_fetcher=None, lock_wait=LOCK_WAIT_SECONDS):
                     'published': published['changed'], 'version': published['version'],
                     'sha256': published['sha256'], 'failures': 0, 'nextRetryAt': 0})
                 if published['changed']:
+                    outcome['runsOutAt'] = published['runsOutAt']
                     # Country: [channels with a schedule, channels in the catalogue].
                     listed = dict(tuple(row) for row in conn.execute("""SELECT coalesce(json_extract(payload,'$.countryCode'),''),
                         count(*) FROM discovery_jobs WHERE active=1 GROUP BY 1"""))

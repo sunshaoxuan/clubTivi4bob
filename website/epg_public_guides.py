@@ -39,6 +39,8 @@ import epg_guide_index as index
 from epg_guide_index import GREATER_CHINA, HOUR, loose_key, name_key, scope, source
 from epg_ingest import EpgError, NoRedirect, database, timestamp
 from epg_publish_worker import guide_writers_paused
+import epg_guide_search as search
+import epg_site_guides as sites
 import epg_store as store
 from process_channel_inventory import _HTTPSHandler
 from source_registry import validate_public_url
@@ -49,6 +51,15 @@ CONFIDENCE = 0.97
 # epg.pw writes Beijing time and calls it UTC, for every country.
 EPGPW = ('CN', 'HK', 'TW', 'BR', 'CA', 'DE', 'FR', 'GB', 'ID', 'IN', 'NZ', 'PH', 'RU', 'SG', 'ZA')
 EPGPW_CLOCK = {'labels': {'+0000': '+0800'}, 'family': 'epgpw', 'second': True}
+# Guides that people keep on GitHub. Nobody vouches for them, so others must confirm the clock.
+def github(name, path, countries, **options):
+    return source(name, f'https://raw.githubusercontent.com/{path}', 'https://github.com/' + '/'.join(path.split('/')[:2]),
+                  countries, 12 * HOUR, second=True, **options)
+
+
+# One tool writes all of these, so they count as one voice.
+INDIA = (('jiotv', '.xml.gz', None), ('airtel', '.xml.gz', 'airtelxstream.in'), ('dishtv', '.xml.gz', 'dishtv.in'),
+         ('sundirectgo', '.xml.gz', 'sundirectgo.in'), ('yupptv', '.xml', None), ('zee5', '.xml', 'zee5.com'))
 CIS = ('RU', 'UA', 'BY', 'KZ', 'MD', 'AM', 'GE', 'UZ', 'KG', 'AZ', 'LV', 'LT', 'EE')
 # The guides of epg_guide_index come on top. "second" marks guides with a record of wrong
 # hours: they lose against any other guide and stand alone only while others confirm them.
@@ -61,7 +72,17 @@ SOURCES = (
            'https://github.com/kuke31/xmlgz', GREATER_CHINA, 6 * HOUR),
     source('iptvx', 'https://doas.top/epg.xml.gz', 'https://iptvx.one/EPG', CIS, 8 * HOUR, direct='iptvx'),
     *(source(f'epgpw-{c.lower()}', f'https://epg.pw/xmltv/epg_{c}.xml.gz', 'https://epg.pw/xmltv.html',
-             GREATER_CHINA if c in GREATER_CHINA else (c,), 8 * HOUR, **EPGPW_CLOCK) for c in EPGPW))
+             GREATER_CHINA if c in GREATER_CHINA else (c,), 8 * HOUR, **EPGPW_CLOCK) for c in EPGPW),
+    github('51zmt', 'taksssss/tv/main/epg/51zmt.xml.gz', GREATER_CHINA),
+    github('ccsh', 'CCSH/IPTV/main/e.xml.gz', GREATER_CHINA),
+    *(github('india-' + name, f'jasonramg/iptv-epg/main/epg/{name}{end}', ('IN',), family='jasonramg',
+             **({'direct': listed} if listed else {})) for name, end, listed in INDIA),
+    github('tvepg', 'mitthu786/tvepg/main/epg.xml.gz', ('IN',)),  # its numbers are not those of the operator
+    github('bdix', 'saeidrahmanbd/BDIX-IPTV/main/epg/epg.xml', ('BD',), ids=True),
+    github('doblem', 'davidmuma/EPG_dobleM/master/EPG_dobleM.xml.gz', ('ES',)),
+    github('autoadjusted', 'CesarOvies/EPG-AutoAdjusted/main/output/epg.xml.gz', ('BR',)),
+    github('latino', 'acidjesuz/EPGTalk/master/Latino_guide.xml.gz', ('MX',)),
+    github('hot', 'YoavR1/hot-family-epg/main/guide.xml.gz', ('IL',), ids=True))
 UNMATCHED_SECONDS = 3 * 86400  # a guide without any of our channels is tried again after this
 
 MAX_COMPRESSED, MAX_DECODED, FETCH_SECONDS = 64 << 20, 400 << 20, 75
@@ -80,6 +101,8 @@ UNSETTLED = {'antenainternational', 'protvinternational'}
 FEEDS = {'', 'SD', 'HD', 'FHD', 'UHD', '4K', 'Panregional'}  # the same programmes
 # Short links name the streaming service; the long hexadecimal IDs are unique among all of them.
 SERVICES = {'plu': 'PlutoTV', 'sam': 'SamsungTVPlus', 'rok': 'Roku', 'plex': 'Plex'}
+# Names that many stations use; as the ID of a card they do not say which one is meant.
+GENERIC = re.compile('(?:电视|新闻|综合|公共|都市|城市|生活|影视|影院|电影|经济|财经|少儿|卡通|文艺|科教|体育|文旅|旅游|娱乐|教育|资讯|法制|交通|农业|农村|乡村|国际|民生|购物|频道|台)+')
 TIERS = {'route': 3, 'direct': 2, 'name': 2, 'alias': 1}
 
 
@@ -151,14 +174,32 @@ class Cards:
                                  for c in same if not at[1].isascii() and c not in cards]
             self.named[at] = [c for c in cards if identifier_agrees(c) or name_key(c.get('epgId')) == name_key(c['name'])]
         self.named = {at: cards for at, cards in self.named.items() if cards}
+        # Some cards carry the usual name of their station as a plain ID. It counts when
+        # no other card or station has it.
+        plain = defaultdict(list)
+        for channel in channels:
+            key, country = loose_key(channel.get('epgId')), channel.get('countryCode')
+            if country and len(key) >= 4 and not key.isascii() and not GENERIC.fullmatch(key) and name_key(channel['name']) not in UNSETTLED:
+                plain[scope(country), key].append(channel)
+        self.plain = {at: cards for at, cards in plain.items() if len(cards) == 1 and at not in named
+                      and self.station.get(cards[0]['id']) in owners.get(at, set()) | {None}}
 
-    def by_id(self, guide, own, direct):
-        """Cards for the guide's own ID, with how they were found."""
+    def by_id(self, guide, own, direct, keys=()):
+        """Cards for the guide's own ID, with how they were found.
+
+        Operators give the number of a closed station to a new one, and lists of such
+        numbers lag behind. So an ID does not count when the name beside it belongs to
+        another station of that country.
+        """
         if platform := guide.get('platform'):
             if cards := self.routes.get((platform, own)) or self.routes.get((None, own)):
                 return 'route', cards
         if own in direct:
             identity, feed = direct[own]
+            place = scope(index.country_of(identity))
+            named = {self.owner[place, k] for k in keys if (place, k) in self.owner}
+            if named and identity not in named:
+                return None, []
             return 'direct', [c for f, c in self.stations.get(identity, ()) if f == feed or f in FEEDS and feed in FEEDS]
         return None, []
 
@@ -173,6 +214,9 @@ class Cards:
                 # Further cards of the same station get the same schedule.
                 same = [c for f, c in self.stations.get(self.station.get(card['id']), ()) if f in FEEDS]
                 return 'name', same if card in same else hits[0]
+        if not hits and not owners:
+            hits = [cards for p in places for k in keys if (cards := self.plain.get((p, k)))]
+            return ('alias', hits[0]) if hits and all(cards is hits[0] for cards in hits) else (None, [])
         if len(owners) == 1:
             return 'alias', [c for f, c in self.stations.get(next(iter(owners)), ()) if f in FEEDS]
         return None, []
@@ -180,7 +224,7 @@ class Cards:
     def knows(self, countries):
         """Names worth reading programmes for."""
         places = {scope(c) for c in countries}
-        return ({k for p, k in self.named if p in places}
+        return ({k for found in (self.named, self.plain) for p, k in found if p in places}
                 | {k for (p, k), identity in self.owner.items() if p in places and identity in self.stations})
 
 
@@ -206,6 +250,13 @@ def fetch(source, target, clock=time.monotonic):
             digest.update(chunk)
             target.write(chunk)
     return digest.hexdigest()
+
+
+def local_copy(path, target):
+    """The same for a file that epg_site_guides has written."""
+    data = path.read_bytes()
+    target.write(data)
+    return hashlib.sha256(data).hexdigest()
 
 
 def decoded(stream):
@@ -331,7 +382,7 @@ def matches(cards, guide, stream, now, direct={}):
     clear = {key for key, ids in owners.items() if all(relation(lines[ids[0]], lines[i]) == 'same' for i in ids[1:])}
     found, reasons = {}, Counter(ambiguous_in_guide=len(owners) - len(clear), no_schedule=len(rows) - len(lines))
     for identity, line in sorted(lines.items()):
-        tier, hits = cards.by_id(guide, identity, direct)
+        tier, hits = cards.by_id(guide, identity, direct, names.get(identity, ()))
         if not hits and guide['countries']:
             tier, hits = cards.by_name({k for k in names.get(identity, ()) if k in clear}, guide['countries'])
         for card in hits:
@@ -339,6 +390,11 @@ def matches(cards, guide, stream, now, direct={}):
                 found[card['id']] = card, tier, identity, spelled.get(identity, [])[:16], line
     reasons['clockProved'] = int(on_the_hour(guide.get('anchor'), rows))
     return found, +reasons, len(names)
+
+
+def reach(line):
+    """When the last programme of a schedule begins. Some guides let that one run for a whole day."""
+    return line[-1][0]
 
 
 def on_the_hour(anchor, rows):
@@ -520,7 +576,7 @@ def decide(channels, guides, proved=(), present={}):
             reasons['unconfirmed'] += 1
         else:
             result[channel_id] = sorted(members, key=lambda s: (s not in alone, guides[s].get('second', False),
-                home not in guides[s]['countries'], -TIERS[lines[s]['tier']], -(lines[s]['until'] // HOUR), s))
+                home not in guides[s]['countries'], -TIERS[lines[s]['tier']], -(reach(lines[s]['line']) // HOUR), s))
     return result, reasons, {'agreed': dict(agreed), 'shifted': dict(shifted), 'wrong': sorted(wrong),
                              'alone': sorted(alone & {s for s in guides if guides[s].get('second')})}
 
@@ -538,9 +594,9 @@ def store_channel(conn, guide, row, now):
     if same:
         stored = [tuple(r) for r in conn.execute('''SELECT starts,stops,title FROM epg_programmes WHERE channel_id=?
             AND source_id=? AND original_id=? AND stops>? ORDER BY starts''', (channel_id, sid, original, now - PAST))]
-        until = max((b for _, b, _ in stored), default=0)
-        if (until >= min(now + EXTEND, line[-1][1])
-                and [r for r in stored if r[1] > now] == [r for r in row['line'] if r[1] > now and r[0] < until]):
+        last = max((a for a, _, _ in stored), default=0)
+        if (last >= min(now + EXTEND, reach(line))
+                and [r for r in stored if r[1] > now] == [r for r in row['line'] if r[1] > now and r[0] <= last]):
             return 'kept'
         # Keep what has just ended if the new guide starts later.
         line = [r for r in stored if r[1] <= line[0][0]] + line
@@ -578,11 +634,16 @@ def choose(conn, directory, guides, now, lock_wait):
             # Something may have changed while the lock was awaited.
             order = [s for s in picked.get(channel_id, ()) if s in lines]
             if order:
-                # Changing between guides that agree would only cost a download.
+                # Changing between guides that agree would only cost a download, unless one ends too soon.
+                near = lambda s: min(reach(lines[s]['line']), now + EXTEND)
                 mine = present.get(channel_id)
-                sid = mine if mine in order and lines[mine]['until'] > now + EXTEND else order[0]
+                sid = max(([mine] if mine in order else []) + order, key=near)
                 outcome[store_channel(conn, guides[sid], lines[sid], now)] += 1
         conn.execute('DELETE FROM epg_guide_candidates WHERE until<?', (now,))
+        # A guide read once a day has ever less to compare as its day goes by. That it agreed
+        # with others holds for a while; hours that start to differ still rule it out at once.
+        conn.executemany('INSERT OR REPLACE INTO epg_checkpoints VALUES(?,?)', [('guide_hour_proof:' + s, json.dumps(now))
+            for s in clocks['alone'] if clocks['agreed'].get(guides[s].get('family', s), 0) >= 3])
         conn.execute('INSERT OR REPLACE INTO epg_checkpoints VALUES(?,?)', ('public_guide_clocks', json.dumps(clocks)))
     return {**reasons, **outcome}
 
@@ -594,6 +655,11 @@ def due(conn, guides, now):
             conn.execute('''INSERT INTO source_health(id,url,configuration) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE
                 SET configuration=excluded.configuration WHERE configuration<>excluded.configuration''',
                 (guide['id'], guide['url'], json.dumps(guide, sort_keys=True)))
+        # Guides come and go with the lists. One that is gone is not overdue; one that is back is due.
+        for sid, state in conn.execute("SELECT id,state FROM source_health WHERE id LIKE 'public-guide-%'").fetchall():
+            if (sid in guides) == (state == 'retired'):
+                conn.execute('UPDATE source_health SET state=?,next_retry=?,failures=0 WHERE id=?',
+                    ('pending', 0, sid) if sid in guides else ('retired', now + 3650 * 86400, sid))
     renamed = {row[0] for row in conn.execute('''SELECT DISTINCT a.source_id FROM epg_mapping_approvals a
         JOIN discovery_jobs j ON j.channel_id=a.channel_id AND j.active=1
         WHERE a.source_id LIKE 'public-guide-%' AND a.revoked=0 AND a.catalog_identity_hash!=j.identity_hash''')}
@@ -614,10 +680,11 @@ def covered(conn, now):
         WHERE a.source_id LIKE 'public-guide-%' AND a.revoked=0 AND s.coverage_end>?''', (now,)).fetchone()[0]
 
 
-def all_guides(known):
+def all_guides(known, directory=None):
     """Guides by ID, the built-in ones first."""
     guides = {s['id']: s for s in SOURCES}
-    for listed in known.get('lists', {}).values():
+    local = [s for s in sites.guides() if (Path(directory) / s['file']).is_file()] if directory else []
+    for listed in (*known.get('lists', {}).values(), local, search.found(directory) if directory else ()):
         for guide in listed:
             guides.setdefault(guide['id'], guide)
     return guides
@@ -651,9 +718,11 @@ def run(root=DATA, *, now=None, fetcher=fetch, lock_wait=60, clock=time.monotoni
         try:
             migrate(conn)
             known = index.load(directory)
-            guides, direct = all_guides(known), known.get('direct', {})
+            guides, direct = all_guides(known, directory), known.get('direct', {})
             ready = due(conn, guides, now)
             cards = Cards(discovery.catalog_index(root).values(), known.get('names', {}), known.get('renamed', {})) if ready else None
+            # Some guides use the IDs of the iptv-org list themselves.
+            own = {i + ('@' + f if f else ''): [i, f] for i, held in cards.stations.items() for f in {'', *(f for f, _ in held)}} if cards else {}
             del known
             started, reads = clock(), []
             for guide, failures in ready[:MAX_GUIDES]:
@@ -665,9 +734,10 @@ def run(root=DATA, *, now=None, fetcher=fetch, lock_wait=60, clock=time.monotoni
                         (now, retry, guide['id']))
                 try:
                     with tempfile.TemporaryFile() as body:
-                        digest = fetcher(guide, body)
+                        digest = local_copy(directory / guide['file'], body) if guide.get('file') else fetcher(guide, body)
                         body.seek(0)
-                        found, rejected, listed = matches(cards, guide, body, now, direct.get(guide.get('direct'), {}))
+                        found, rejected, listed = matches(cards, guide, body, now,
+                            own if guide.get('ids') else direct.get(guide.get('direct'), {}))
                     remember(conn, guide, found, digest, now)
                     if rejected.get('clockProved'):
                         with conn:

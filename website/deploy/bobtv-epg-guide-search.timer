@@ -1,0 +1,12 @@
+[Unit]
+Description=Search for further public guides every hour
+
+[Timer]
+OnActiveSec=4min
+OnCalendar=*-*-* *:17:00 UTC
+AccuracySec=1min
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

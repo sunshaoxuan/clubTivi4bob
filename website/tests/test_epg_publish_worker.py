@@ -18,7 +18,9 @@ def short_interval(monkeypatch):
     """The fixture guide is too short for the real interval."""
     assert publisher.MINIMUM_INTERVAL == 1800
     monkeypatch.setattr(publisher, 'MINIMUM_INTERVAL', 600)
-    assert publisher.RUNWAY_SECONDS > publisher.MINIMUM_INTERVAL + publisher.HELD_SECONDS
+    # What is held back leaves room for one more publication before a channel runs out.
+    assert publisher.RUNWAY_SECONDS > publisher.HELD_MARGIN + 1800 > 3600
+    monkeypatch.setattr(publisher, 'HELD_MARGIN', 0)
     monkeypatch.setattr(publisher, 'RUNWAY_SECONDS', 0)
 
 
@@ -172,3 +174,17 @@ def test_a_channel_that_runs_out_soon_is_left_out(tmp_path, monkeypatch):
     monkeypatch.setattr(publisher, 'RUNWAY_SECONDS', last[short] - NOW)
     result = publisher.run(tmp_path, now=NOW, node_fetcher=public_fetch(tmp_path, []))
     assert (result['state'], result['lastPublishedChannelCount']) == ('published', 1)
+
+
+def test_a_held_guide_is_replaced_before_a_channel_in_it_runs_out(tmp_path, monkeypatch):
+    setup(tmp_path, count=5)
+    ingestion.run(tmp_path, now=NOW)
+    monkeypatch.setattr(publisher, 'RUNWAY_SECONDS', 0)
+    first = publisher.run(tmp_path, now=NOW, node_fetcher=public_fetch(tmp_path, []))
+    with epg.database(tmp_path) as conn:
+        assert first['runsOutAt'] == conn.execute(
+            'SELECT min(m) FROM (SELECT max(starts) AS m FROM epg_programmes GROUP BY channel_id)').fetchone()[0]
+        conn.execute("UPDATE epg_mapping_approvals SET revoked=1 WHERE channel_id IN ('c1','c2')")
+    assert publisher.run(tmp_path, now=NOW + 600, node_fetcher=public_fetch(tmp_path, []))['state'] == 'held'
+    monkeypatch.setattr(publisher, 'HELD_MARGIN', first['runsOutAt'] - NOW - 1200)
+    assert publisher.run(tmp_path, now=NOW + 1200, node_fetcher=public_fetch(tmp_path, []))['state'] == 'published'

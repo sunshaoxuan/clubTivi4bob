@@ -57,6 +57,8 @@ ANCHORS = {
     'vietnam': ['HTV7.vn', '60 giây', 'Asia/Ho_Chi_Minh', '18:30']}
 # Free streaming services run their own schedule under a name shared with others.
 PLATFORMS = ('Plex', 'PlutoTV', 'Roku', 'SamsungTVPlus')
+# Other sites whose station IDs iptv-org maps, and that some guide here uses.
+MAPPED = {'airtelxstream.in', 'dishtv.in', 'gatotv.com', 'mytvsuper.com', 'sundirectgo.in', 'webtv.delta.nl', 'zee5.com'}
 
 SIMPLIFIED = str.maketrans(
     '亞來價優別創劇動喬國報場娛宮岡島嶺庫愛慶戲時會東極樂歐歡沖溫濟灣災為無環畫盤競節粵絡經綜綫網線聞艷華葉藝蘭蝦衛衝製見視覽訊語調謡譜財賀資質購輪農週遊運選釣釧銀鏡長門開間陽際電韓頃項'
@@ -64,7 +66,9 @@ SIMPLIFIED = str.maketrans(
     '況涼減湯溝準滅漢潔澤濱濰煉熱牽狀獨獎產療盡監',
     '亚来价优别创剧动乔国报场娱宫冈岛岭库爱庆戏时会东极乐欧欢冲温济湾灾为无环画盘竞节粤络经综线网线闻艳华叶艺兰虾卫冲制见视览讯语调谣谱财贺资质购轮农周游运选钓钏银镜长门开间阳际电韩顷项'
     '频馆马惊体鸟凤丽黄儿学术车证点台亲龙贵龟书数云广铁烟胜兴义总医养余连过还这里后对从发业么专员议联赛当灵静风飞鸡鸭鱼盐麦齐苏宁图队陆阴随险杂离难须顾显类饭骑验斗党龄样机权桥档归杀气决'
-    '况凉减汤沟准灭汉洁泽滨潍炼热牵状独奖产疗尽监')
+    '况凉减汤沟准灭汉洁泽滨潍炼热牵状独奖产疗尽监') | str.maketrans(
+    '費紀實識異處記錄瀾峽區裝測試緯強鉅獻',
+    '费纪实识异处记录澜峡区装测试纬强巨献')
 TAGS = re.compile(r'^\s*\[[^\]]*\]\s*|\s*\[(?:not 24/7|geo-blocked)\]', re.I)
 # A country or picture size in brackets says where a card was found, not which station it is.
 PLACES = re.compile(r'''\s*\((?:argentina|australia|bolivia|brazil|canada|chile|colombia|costa\ rica|ecuador|el\ salvador
@@ -157,6 +161,8 @@ def build(channels, guides):
             path, _, own = guide['site_id'].partition('#')
         elif guide['site'] == 'epg.iptvx.one':
             path, own = 'iptvx', guide['site_id']
+        elif guide['site'] in MAPPED:
+            path, own = guide['site'], guide['site_id']
         else:
             continue
         if path and own:
@@ -205,7 +211,7 @@ def run(root=DATA, *, now=None, fetcher=None):
             if len(fresh) < len(names) * 0.8 or not ids:
                 raise ValueError('short list')
             names, direct, renamed = fresh, ids, moved
-            lists = {**lists, 'mjh': mjh(p for p in ids if p != 'iptvx')}
+            lists = {**lists, 'mjh': mjh(p for p in ids if p != 'iptvx' and p not in MAPPED)}
         except (EpgError, OSError, ValueError, TypeError, KeyError):
             errors.append('iptv-org')
         for name, url, parse in (('openepg', OPENEPG, open_epg), ('epgshare', EPGSHARE, epgshare)):

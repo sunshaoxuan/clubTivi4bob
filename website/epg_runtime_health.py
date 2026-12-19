@@ -30,8 +30,9 @@ OVERDUE_SECONDS, PUBLIC_GUIDE_OVERDUE_SECONDS = 4 * 3600, 8 * 3600
 # systemd's point of view. These thresholds make an unproductive loop visible.
 SEARCH_PAUSE_ALERT_SECONDS = 24 * 3600
 COVERAGE_LOST_ALERT_SECONDS = 86400
-# Clients refuse the guide once one channel in it has ended; an hour is enough to act.
-ENDS_SOON_SECONDS = 3600
+# Clients refuse the guide once one channel in it has ended. A new one is due every half
+# hour with ninety minutes to go, so this means that publishing has stopped.
+ENDS_SOON_SECONDS = 1800
 AUTO_SEARCH_CONTROL = 'channel_auto_search_control'
 PROPERTIES = ('Id', 'ActiveState', 'UnitFileState', 'Result', 'ExecMainStatus',
               'ExecMainStartTimestampMonotonic', 'ExecMainExitTimestampMonotonic')

@@ -52,6 +52,9 @@ def _published(conn, directory, mappings, now, outcome):
         if programme['channelId'] not in channels:
             raise EpgError('coverage_snapshot_content_mismatch')
         grouped[programme['channelId']].append(programme)
+    # Clients refuse the guide as soon as one channel in it has nothing left to come.
+    outcome['publishedGuideUsableUntilUtc'] = min(
+        (max((row['startUtc'] for row in grouped[identity]), default=0) for identity in channels), default=0)
     count, future_count = 0, 0
     for identity, mapping in mappings.items():
         expected_channel = _channel(mapping)

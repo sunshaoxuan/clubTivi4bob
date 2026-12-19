@@ -30,6 +30,8 @@ OVERDUE_SECONDS, PUBLIC_GUIDE_OVERDUE_SECONDS = 4 * 3600, 8 * 3600
 # systemd's point of view. These thresholds make an unproductive loop visible.
 SEARCH_PAUSE_ALERT_SECONDS = 24 * 3600
 COVERAGE_LOST_ALERT_SECONDS = 86400
+# Clients refuse the guide once one channel in it has ended; an hour is enough to act.
+ENDS_SOON_SECONDS = 3600
 AUTO_SEARCH_CONTROL = 'channel_auto_search_control'
 PROPERTIES = ('Id', 'ActiveState', 'UnitFileState', 'Result', 'ExecMainStatus',
               'ExecMainStartTimestampMonotonic', 'ExecMainExitTimestampMonotonic')
@@ -184,6 +186,9 @@ def inspect(directory, *, now=None, uptime=None, unit_reader=units, node_reader=
             coverage = out['coverage']
             if coverage.get('coverageError') or not coverage.get('publishedSnapshotVerifiedLocally'):
                 out['issues'].append({'code': 'public_snapshot_not_verified'})
+            if coverage.get('publishedGuideUsableUntilUtc', now + ENDS_SOON_SECONDS + 1) <= now + ENDS_SOON_SECONDS:
+                out['issues'].append({'code': 'published_guide_about_to_be_refused',
+                                      'usableUntilUtc': coverage['publishedGuideUsableUntilUtc']})
             count = coverage['publishedCurrentAndFutureChannels']
             if count == 0:
                 out['issues'].append({'code': 'no_current_and_future_public_coverage'})

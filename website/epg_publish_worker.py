@@ -25,6 +25,9 @@ import epg_store as store
 
 # Clients fetch the whole guide again for every version, and it covers thousands of channels.
 MINIMUM_INTERVAL = 1800
+# Clients refuse the whole guide once a single channel in it has nothing left to come,
+# so none may run out before the next publication, even one held back for hours.
+RUNWAY_SECONDS = 4 * 3600
 LOCK_WAIT_SECONDS = 45
 # Something else was written meanwhile: nothing is broken, so try again soon.
 CONTENTION = {'approval_changed_during_publication', 'data_changed_during_publication'}
@@ -150,7 +153,7 @@ def run(directory, *, now=None, node_fetcher=None, lock_wait=LOCK_WAIT_SECONDS):
             try:
                 with guide_writers_paused(directory, lock_wait):
                     published = store.publish(conn, directory / 'public', now=None if live_clock else now,
-                        node_fetcher=read_node, minimum_channels=minimum)
+                        node_fetcher=read_node, minimum_channels=minimum, runway=RUNWAY_SECONDS)
                 outcome.update({'state': 'published' if published['changed'] else 'unchanged',
                     'published': published['changed'], 'version': published['version'],
                     'sha256': published['sha256'], 'failures': 0, 'nextRetryAt': 0})

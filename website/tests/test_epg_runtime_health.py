@@ -26,7 +26,8 @@ def healthy_units():
 
 
 @pytest.fixture
-def live(tmp_path):
+def live(tmp_path, monkeypatch):
+    monkeypatch.setattr(health, 'ENDS_SOON_SECONDS', 0)  # the fixture guide is short
     setup(tmp_path)
     worker.run(tmp_path, now=NOW)
     with database(tmp_path) as conn:
@@ -79,6 +80,13 @@ def test_node_timeout_has_safe_error_and_keeps_db(live):
     report = inspect(live, node_reader=fail)
     assert 'secret' not in json.dumps(report)
     assert report['state'] == 'degraded'
+
+
+def test_a_guide_that_clients_will_soon_refuse_is_reported(live, monkeypatch):
+    assert inspect(live)['issues'] == []
+    monkeypatch.setattr(health, 'ENDS_SOON_SECONDS', 86400)
+    issue = inspect(live)['issues'][0]
+    assert issue['code'] == 'published_guide_about_to_be_refused' and issue['usableUntilUtc'] > NOW
 
 
 def test_recent_coverage_drop_is_reported(live):

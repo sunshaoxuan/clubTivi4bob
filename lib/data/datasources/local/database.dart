@@ -128,6 +128,10 @@ class AppDatabase extends _$AppDatabase {
       'ON catalog_epg_routes(catalog_channel_id)',
     );
     await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_epg_channels_source_channel '
+      'ON epg_channels(source_id, channel_id)',
+    );
+    await customStatement(
       'CREATE INDEX IF NOT EXISTS idx_epg_programmes_channel_time '
       'ON epg_programmes(epg_channel_id, start, stop)',
     );

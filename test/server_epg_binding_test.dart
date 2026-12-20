@@ -173,6 +173,7 @@ void main() {
 
   test('the database creates the guide lookup indexes on open', () async {
     for (final entry in const {
+      'idx_epg_channels_source_channel': ['source_id', 'channel_id'],
       'idx_catalog_epg_routes_catalog': ['catalog_channel_id'],
       'idx_epg_programmes_channel_time': ['epg_channel_id', 'start', 'stop'],
     }.entries) {

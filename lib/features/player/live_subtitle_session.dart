@@ -113,6 +113,7 @@ class LiveSubtitleSession {
           ?.call(source)
           .timeout(const Duration(milliseconds: 500));
     } catch (_) {}
+    if (_disposed || generation != _generation) return source;
     final production = const {
       'bobtv.briconbric.com',
       'cndrp.com',
@@ -181,7 +182,6 @@ class LiveSubtitleSession {
       _localAudio = local;
       unawaited(
         local.start(source, context).catchError((Object error) {
-          local.failed();
           AppDiagnostics.instance.log('client_subtitle_start_error', {
             'errorType': error.runtimeType.toString(),
           });

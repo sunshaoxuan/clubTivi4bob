@@ -46,10 +46,12 @@ class ServerEpgProgrammeLookup {
       JOIN epg_mappings m ON m.channel_id=c.id AND m.epg_source_id=?
       JOIN epg_sources e ON e.id=m.epg_source_id AND e.enabled=1
       JOIN server_epg_programme_identities p ON p.channel_id=m.epg_channel_id
-      JOIN server_epg_identities s ON m.epg_channel_id=? || '_' || s.channel_id
+      JOIN server_epg_identities s ON s.channel_id=substr(m.epg_channel_id,length(?)+2)
+        AND m.epg_channel_id=? || '_' || s.channel_id
       WHERE c.stream_url=? AND p.start_utc<=? AND p.stop_utc>? LIMIT 2
     ''',
           variables: [
+            Variable(serverEpgSourceId),
             Variable(serverEpgSourceId),
             Variable(serverEpgSourceId),
             Variable(source),
@@ -76,6 +78,17 @@ class ServerEpgProgrammeLookup {
     );
     if (programme['catalogChannelId'] != identity['id']) {
       return null;
+    }
+    // Route-specific EPG IDs are not public catalogue IDs. Only after
+    // verifying this exact route, use the service's player-guide contract.
+    final channel = row.read<String>('catalog_id');
+    if (identity['id'] != channel) {
+      return playerProgramme(
+        channel,
+        programme['title'] as String,
+        programme['startUtc'] as int,
+        programme['stopUtc'] as int,
+      );
     }
     return Map.unmodifiable(programme);
   }
@@ -126,10 +139,28 @@ class ServerEpgProgrammeLookup {
     if (programmes.length != 1) return null;
     final row = programmes.single;
     final channel = binding.read<String>('catalog_id');
-    final title = row.read<String>('title').trim();
-    if (title.isEmpty || title.runes.length > 200) return null;
-    final start = row.read<int>('start') + shift;
-    final stop = row.read<int>('stop') + shift;
+    return playerProgramme(
+      channel,
+      row.read<String>('title'),
+      row.read<int>('start') + shift,
+      row.read<int>('stop') + shift,
+    );
+  }
+
+  static Map<String, Object?>? playerProgramme(
+    String channel,
+    String rawTitle,
+    int start,
+    int stop,
+  ) {
+    final title = rawTitle.trim();
+    if (title.isEmpty ||
+        title.runes.length > 200 ||
+        title.runes.any((c) => c < 32) ||
+        stop <= start ||
+        stop - start > 8 * 3600) {
+      return null;
+    }
     final digest = sha256.convert(
       utf8.encode(jsonEncode([channel, title, start, stop])),
     );

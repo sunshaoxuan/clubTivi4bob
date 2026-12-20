@@ -261,10 +261,16 @@ void main() {
       expect(mappings, hasLength(1));
       expect(mappings.single.channelId, _localId);
       final lookup = ServerEpgProgrammeLookup(database, now: () => _at);
-      expect(
-        await lookup.forSource('https://media.example.org/live.m3u8'),
-        isNotNull,
-      );
+      final hint = await lookup.forSource('https://media.example.org/live.m3u8');
+      expect(hint?['catalogChannelId'], api.catalogIdentity['id']);
+      expect(hint?['contextKind'], 'player-epg-v1');
+      final material = jsonEncode([
+        api.catalogIdentity['id'],
+        'Synthetic programme 0',
+        _epoch - 1800,
+        _epoch + 1800,
+      ]);
+      expect(hint?['key'], 'player-epg:${sha256.convert(utf8.encode(material))}');
       expect(
         await lookup.forSource('https://relay.example.org/live.m3u8'),
         isNull,

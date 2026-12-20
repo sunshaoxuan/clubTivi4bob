@@ -1239,5 +1239,10 @@
   "解除绑定失败，请稍后重试": "No se pudo desvincular este dispositivo. Inténtalo más tarde.",
   "全屏播放": "Reproducir a pantalla completa",
   "清除搜索": "Borrar búsqueda",
-  "暂停": "Pausar"
+  "暂停": "Pausar",
+  "节目表同步中…": "Sincronizando la guía de programación…",
+  "节目表下载失败，稍后自动重试": "No se pudo descargar la guía. Se reintentará automáticamente",
+  "节目表更新失败，暂用已有节目表，稍后自动重试": "No se pudo actualizar la guía. Se usa la guardada y se reintentará automáticamente",
+  "节目表“{0}”下载失败，稍后自动重试": "No se pudo descargar la guía «{0}». Se reintentará automáticamente",
+  "立即重试": "Reintentar ahora"
 }

@@ -113,7 +113,9 @@ class _ServerEpgCacheStatusState extends State<ServerEpgCacheStatus> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           child: Text(
-            '${expired || state.version == null
+            '${state.syncing
+                ? AppMessages.text(context, '节目表同步中…')
+                : expired || state.version == null
                 ? '暂无最新节目表'
                 : usingCache
                 ? '节目表暂用缓存'

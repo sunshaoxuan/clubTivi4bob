@@ -1239,5 +1239,10 @@
   "解除绑定失败，请稍后重试": "Impossible de dissocier cet appareil. Réessayez plus tard.",
   "全屏播放": "Lire en plein écran",
   "清除搜索": "Effacer la recherche",
-  "暂停": "Pause"
+  "暂停": "Pause",
+  "节目表同步中…": "Synchronisation du guide des programmes…",
+  "节目表下载失败，稍后自动重试": "Échec du téléchargement du guide. Nouvelle tentative automatique",
+  "节目表更新失败，暂用已有节目表，稍后自动重试": "Échec de la mise à jour du guide. Guide enregistré utilisé, nouvelle tentative automatique",
+  "节目表“{0}”下载失败，稍后自动重试": "Échec du téléchargement du guide « {0} ». Nouvelle tentative automatique",
+  "立即重试": "Réessayer"
 }

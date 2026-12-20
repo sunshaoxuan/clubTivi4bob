@@ -553,6 +553,73 @@ void main() {
     },
   );
 
+  test('first download is visible and completion clears it', () async {
+    final phases = <String>[];
+    service.state.addListener(() => phases.add(service.state.value.phase));
+    expect(await service.check(), isTrue);
+    expect(phases, ['syncing', 'updated']);
+    phases.clear();
+    expect(await service.check(forceVersionCheck: true), isFalse);
+    expect(phases, isNot(contains('syncing')));
+  });
+
+  test('manual retry skips local backoff and shows progress', () async {
+    api.error = const SocketException('offline');
+    expect(await service.check(), isFalse);
+    expect(service.state.value.phase, 'failed');
+    expect(await service.check(forceVersionCheck: true), isFalse);
+    expect(api.checks, 1);
+    api.error = null;
+    final phases = <String>[];
+    service.state.addListener(() => phases.add(service.state.value.phase));
+    expect(await service.retry(), isTrue);
+    expect(phases, ['syncing', 'updated']);
+  });
+
+  test('manual retry still honours a server Retry-After', () async {
+    api.error = const BobTvApiException(
+      'epg_manifest_status',
+      statusCode: 429,
+      retryAfter: Duration(minutes: 10),
+    );
+    expect(await service.check(), isFalse);
+    api.error = null;
+    expect(await service.retry(), isFalse);
+    expect(api.checks, 1);
+    clock = clock.add(const Duration(minutes: 11));
+    expect(await service.retry(), isTrue);
+  });
+
+  test('guide syncs as soon as the first channels arrive', () async {
+    service.dispose();
+    service = ServerEpgSyncService(
+      database: database,
+      api: api,
+      now: () => clock,
+      decode: decodeServerEpg,
+    );
+    final updated = Completer<void>();
+    service.state.addListener(() {
+      if (service.state.value.phase == 'updated') updated.complete();
+    });
+    service.start();
+    await service.check();
+    expect(api.checks, 0);
+    await database.upsertProvider(
+      db.ProvidersCompanion.insert(id: 'p', name: 'P', type: 'm3u'),
+    );
+    await database.upsertChannels([
+      db.ChannelsCompanion.insert(
+        id: 'c',
+        providerId: 'p',
+        name: 'Channel',
+        streamUrl: 'https://example.org/live.m3u8',
+      ),
+    ]);
+    await updated.future.timeout(const Duration(seconds: 10));
+    expect(api.downloads, 1);
+  });
+
   test('unchanged versions do not download or parse again', () async {
     await service.check();
     await service.check(forceVersionCheck: true);

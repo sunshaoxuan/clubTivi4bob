@@ -88,6 +88,7 @@ import 'channel_programme_strip.dart';
 import 'inline_expanded_channel_grid.dart';
 import 'channel_card_feedback.dart';
 import 'channel_epg_badge.dart';
+import '../guide/epg_sync_notice.dart';
 import 'channel_card_playback_binding.dart';
 import 'radio_card_spectrum.dart';
 import 'shared_sync_badge.dart';
@@ -3930,6 +3931,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
                     )
                   else
                     _buildTopBar(context),
+                  const EpgSyncNotice(),
                   Expanded(
                     child: Row(
                       children: [
@@ -4015,106 +4017,113 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       backgroundColor: BobTvPalette.deep,
       resizeToAvoidBottomInset: false,
       body: SafeArea(
-        child: MobileChannelHome(
-          video: _previewChannel == null
-              ? const Center(
-                  child: Icon(Icons.tv, size: 64, color: Colors.white24),
-                )
-              : _buildActiveVideo(),
-          channels: [
-            for (final channel in _filteredChannels)
-              MobileChannelItem(
-                id: channel.id,
-                name: _channelDisplayName(channel),
-                sourceId: channel.providerId,
-                programme: _getChannelNowPlaying(channel),
-                hasProgrammeGuide: _hasProgrammeGuide(channel),
-                logoUrl: channel.tvgLogo,
-                favorite: _favoritedChannelIds.contains(channel.id),
+        child: Column(
+          children: [
+            const EpgSyncNotice(),
+            Expanded(
+              child: MobileChannelHome(
+                video: _previewChannel == null
+                    ? const Center(
+                        child: Icon(Icons.tv, size: 64, color: Colors.white24),
+                      )
+                    : _buildActiveVideo(),
+                channels: [
+                  for (final channel in _filteredChannels)
+                    MobileChannelItem(
+                      id: channel.id,
+                      name: _channelDisplayName(channel),
+                      sourceId: channel.providerId,
+                      programme: _getChannelNowPlaying(channel),
+                      hasProgrammeGuide: _hasProgrammeGuide(channel),
+                      logoUrl: channel.tvgLogo,
+                      favorite: _favoritedChannelIds.contains(channel.id),
+                    ),
+                ],
+                sources: {
+                  for (final provider in _providers) provider.id: provider.name,
+                },
+                categories: _groups.isEmpty ? [_selectedGroup] : _groups,
+                category: _selectedGroup,
+                countries: _internationalCountries,
+                country: _selectedGroup == '国际' ? _selectedInternationalCountry : '',
+                currentId: _previewChannel?.id,
+                currentName: _previewChannel == null
+                    ? null
+                    : _channelDisplayName(_previewChannel!),
+                programme: _previewChannel == null
+                    ? null
+                    : _getChannelNowPlaying(_previewChannel!),
+                loading: _categoryLoading,
+                muted: _volume == 0,
+                playing: service.player.state.playing,
+                onCategory: _selectMobileCategory,
+                onSelect: (id) async {
+                  final index = _filteredChannels.indexWhere(
+                    (channel) => channel.id == id,
+                  );
+                  if (index < 0) return false;
+                  final selectedChannel = _filteredChannels[index];
+                  await _selectChannel(index, direct: true);
+                  final generation = _channelSelectionGeneration;
+                  if (!mounted || service.currentChannelId != id) return false;
+                  try {
+                    // The view must mount before waiting for its native texture.
+                    await WidgetsBinding.instance.endOfFrame;
+                    if (!_allowsAudioOnly(selectedChannel)) {
+                      await (service.activeVideoController.value ??
+                              service.videoController)
+                          .waitUntilFirstFrameRendered
+                          .timeout(const Duration(seconds: 30));
+                    }
+                  } catch (_) {
+                    return false;
+                  }
+                  return mounted &&
+                      generation == _channelSelectionGeneration &&
+                      service.currentChannelId == id &&
+                      service.currentUrl != null &&
+                      service.player.state.playing;
+                },
+                onPause: () async {
+                  if (service.player.state.playing) {
+                    await service.pause();
+                  } else {
+                    await service.player.play();
+                  }
+                  if (mounted) setState(() {});
+                },
+                onMute: () => _setPreviewVolume(_volume == 0 ? _preMuteVolume : 0),
+                recentIds: _mobileRecentIds,
+                onRecentChanged: (ids) {
+                  _mobileRecentIds = ids;
+                  unawaited(
+                    SharedPreferences.getInstance().then((prefs) async {
+                      await prefs.setStringList('mobile_recent_channel_ids', ids);
+                    }),
+                  );
+                },
+                onMore: () => unawaited(_showMobileTools()),
+                subtitleControl:
+                    _previewChannel == null || _allowsAudioOnly(_previewChannel!)
+                    ? null
+                    : _buildPreviewSubtitleButton(),
+                details: _buildMobileDetails(),
+                onChannelFavorite: (id) async {
+                  final channel = _filteredChannels
+                      .where((c) => c.id == id)
+                      .firstOrNull;
+                  if (channel != null) await _handleRouteMenuFavorite(channel);
+                },
+                onChannelActions: (id) async {
+                  final channel = _filteredChannels
+                      .where((c) => c.id == id)
+                      .firstOrNull;
+                  if (channel != null) await _showMobileChannelActions(channel);
+                },
+                onManageSources: () => context.push('/providers'),
               ),
+            ),
           ],
-          sources: {
-            for (final provider in _providers) provider.id: provider.name,
-          },
-          categories: _groups.isEmpty ? [_selectedGroup] : _groups,
-          category: _selectedGroup,
-          countries: _internationalCountries,
-          country: _selectedGroup == '国际' ? _selectedInternationalCountry : '',
-          currentId: _previewChannel?.id,
-          currentName: _previewChannel == null
-              ? null
-              : _channelDisplayName(_previewChannel!),
-          programme: _previewChannel == null
-              ? null
-              : _getChannelNowPlaying(_previewChannel!),
-          loading: _categoryLoading,
-          muted: _volume == 0,
-          playing: service.player.state.playing,
-          onCategory: _selectMobileCategory,
-          onSelect: (id) async {
-            final index = _filteredChannels.indexWhere(
-              (channel) => channel.id == id,
-            );
-            if (index < 0) return false;
-            final selectedChannel = _filteredChannels[index];
-            await _selectChannel(index, direct: true);
-            final generation = _channelSelectionGeneration;
-            if (!mounted || service.currentChannelId != id) return false;
-            try {
-              // The view must mount before waiting for its native texture.
-              await WidgetsBinding.instance.endOfFrame;
-              if (!_allowsAudioOnly(selectedChannel)) {
-                await (service.activeVideoController.value ??
-                        service.videoController)
-                    .waitUntilFirstFrameRendered
-                    .timeout(const Duration(seconds: 30));
-              }
-            } catch (_) {
-              return false;
-            }
-            return mounted &&
-                generation == _channelSelectionGeneration &&
-                service.currentChannelId == id &&
-                service.currentUrl != null &&
-                service.player.state.playing;
-          },
-          onPause: () async {
-            if (service.player.state.playing) {
-              await service.pause();
-            } else {
-              await service.player.play();
-            }
-            if (mounted) setState(() {});
-          },
-          onMute: () => _setPreviewVolume(_volume == 0 ? _preMuteVolume : 0),
-          recentIds: _mobileRecentIds,
-          onRecentChanged: (ids) {
-            _mobileRecentIds = ids;
-            unawaited(
-              SharedPreferences.getInstance().then((prefs) async {
-                await prefs.setStringList('mobile_recent_channel_ids', ids);
-              }),
-            );
-          },
-          onMore: () => unawaited(_showMobileTools()),
-          subtitleControl:
-              _previewChannel == null || _allowsAudioOnly(_previewChannel!)
-              ? null
-              : _buildPreviewSubtitleButton(),
-          details: _buildMobileDetails(),
-          onChannelFavorite: (id) async {
-            final channel = _filteredChannels
-                .where((c) => c.id == id)
-                .firstOrNull;
-            if (channel != null) await _handleRouteMenuFavorite(channel);
-          },
-          onChannelActions: (id) async {
-            final channel = _filteredChannels
-                .where((c) => c.id == id)
-                .firstOrNull;
-            if (channel != null) await _showMobileChannelActions(channel);
-          },
-          onManageSources: () => context.push('/providers'),
         ),
       ),
     );
@@ -4589,6 +4598,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
                       ],
                     ),
                   ),
+                  const EpgSyncNotice(),
                   Expanded(
                     child: SimpleHomeContent(
                       preview: RepaintBoundary(child: _buildSimplePreview()),

@@ -265,6 +265,22 @@
         "android-x64"
       ],
       "scope": "Seven-platform release of the reviewed device-local Xtream catalog with source-account isolation"
+    },
+    {
+      "version": "1.4.14+18",
+      "displayVersion": "1.4.14",
+      "status": "allocated",
+      "date": "2026-12-20",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Visible programme guide sync status with automatic and manual retry, and guide sync on first channel load"
     }
   ]
 }

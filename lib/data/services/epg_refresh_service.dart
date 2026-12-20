@@ -16,8 +16,17 @@ import '../datasources/parsers/xmltv_parser.dart';
 import '../datasources/remote/xtream_client.dart';
 import '../models/server_epg_snapshot.dart';
 import '../../features/providers/provider_manager.dart';
+import 'epg_ui_refresh.dart';
 import 'local_epg_binding.dart';
 import 'playlist_epg_sources.dart';
+
+/// Visible progress of the user's own guide sources. Names are the labels the
+/// user gave the sources; addresses and credentials are never included.
+class EpgRefreshStatus {
+  const EpgRefreshStatus({this.syncing = false, this.failed = const {}});
+  final bool syncing;
+  final Map<String, String> failed;
+}
 
 class EpgRefreshService {
   final db.AppDatabase _db;
@@ -27,6 +36,100 @@ class EpgRefreshService {
   bool _stopping = false;
   Timer? _refreshTimer;
   Future<void>? _refreshing;
+  final state = ValueNotifier(const EpgRefreshStatus());
+  final _downloading = <String>{};
+  final _failed = <String, String>{};
+  Timer? _retryTimer;
+  int _retryRounds = 0;
+  EpgUiRefresh? _sourceWatch;
+
+  void _publish() {
+    if (_stopping) return;
+    state.value = EpgRefreshStatus(
+      syncing: _downloading.isNotEmpty,
+      failed: Map.unmodifiable(_failed),
+    );
+  }
+
+  Future<void> _refreshVisibly(String sourceId) async {
+    _downloading.add(sourceId);
+    _publish();
+    try {
+      await _refreshSource(sourceId);
+      _failed.remove(sourceId);
+    } catch (_) {
+      if (!_stopping) {
+        final source = (await _db.getAllEpgSources())
+            .where((source) => source.id == sourceId && source.enabled)
+            .firstOrNull;
+        if (source != null) _failed[sourceId] = source.name;
+      }
+      rethrow;
+    } finally {
+      _downloading.remove(sourceId);
+      _publish();
+      _followFailures();
+    }
+  }
+
+  /// Retry only what failed, backing off from 30 seconds to 15 minutes.
+  void _followFailures() {
+    if (_failed.isEmpty || _stopping) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _retryRounds = 0;
+      _sourceWatch?.dispose();
+      _sourceWatch = null;
+      return;
+    }
+    if (_refreshTimer == null) return;
+    // Disabling or deleting a broken source clears its warning.
+    _sourceWatch ??= EpgUiRefresh(
+      _db.watchEpgChanges(),
+      _dropRemovedFailures,
+      debounce: const Duration(milliseconds: 300),
+    );
+    if (_retryTimer != null) return;
+    final seconds = 30 * (1 << _retryRounds.clamp(0, 5));
+    _retryTimer = Timer(Duration(seconds: seconds.clamp(30, 900)), () {
+      _retryTimer = null;
+      _retryRounds++;
+      unawaited(_retryFailed());
+    });
+  }
+
+  Future<void> _dropRemovedFailures() async {
+    if (_stopping) return;
+    final enabled = (await _db.getAllEpgSources())
+        .where((source) => source.enabled)
+        .map((source) => source.id)
+        .toSet();
+    final before = _failed.length;
+    _failed.removeWhere((id, _) => !enabled.contains(id));
+    if (_failed.length == before) return;
+    _publish();
+    _followFailures();
+  }
+
+  /// Manual retry of every failed source, starting a fresh backoff.
+  Future<void> retryFailed() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryRounds = 0;
+    return _retryFailed();
+  }
+
+  Future<void> _retryFailed() async {
+    await _track(_dropRemovedFailures);
+    for (final id in _failed.keys.toList()) {
+      if (_stopping) return;
+      try {
+        await refreshSource(id);
+      } catch (error) {
+        debugPrint('[EPG] Guide retry failed: ${error.runtimeType}');
+      }
+    }
+  }
 
   /// Keep XMLTV current while the player remains open, including fullscreen.
   /// Each check respects the refresh interval configured for that source.
@@ -59,6 +162,10 @@ class EpgRefreshService {
     _stopping = true;
     _refreshTimer?.cancel();
     _refreshTimer = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _sourceWatch?.dispose();
+    _sourceWatch = null;
     for (final dio in _downloads.toList()) {
       dio.close(force: true);
     }
@@ -79,7 +186,7 @@ class EpgRefreshService {
   /// Refresh a single EPG source by ID.
   Future<void> refreshSource(String sourceId) => _sourceRefreshes.putIfAbsent(
     sourceId,
-    () => _track(() => _refreshSource(sourceId)).whenComplete(() {
+    () => _track(() => _refreshVisibly(sourceId)).whenComplete(() {
       _sourceRefreshes.remove(sourceId);
     }),
   );

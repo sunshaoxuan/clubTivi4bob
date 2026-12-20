@@ -29,6 +29,10 @@ class ServerEpgSyncStatus {
   // Safe diagnostic codes only. Never contains upstream URLs or credentials.
   final String? error;
   final List<ServerEpgAttribution> attributions;
+
+  /// A guide is being fetched or imported right now. Routine version checks of
+  /// a current guide stay silent.
+  bool get syncing => phase == 'syncing';
   bool expiredAt(DateTime at) =>
       coverageEnd == null || !coverageEnd!.isAfter(at);
 }
@@ -67,6 +71,10 @@ class ServerEpgSyncService {
   DateTime? _retryAt, _nextCheckAt;
   bool _started = false, _disposed = false;
   bool _connectivityRetry = false, _recheckAfterReconnect = false;
+  // The server asked clients to wait; a manual retry must respect that too.
+  bool _serverBackoff = false;
+  StreamSubscription<void>? _channelArrival;
+  bool _channelsChanged = false;
   int _failures = 0;
   List<ServerEpgAttribution> _attributions = const [];
 
@@ -74,6 +82,35 @@ class ServerEpgSyncService {
     if (_started || _disposed) return;
     _started = true;
     unawaited(check());
+  }
+
+  /// Manual retry skips the local backoff but never a server's Retry-After.
+  Future<bool> retry() {
+    if (_disposed) return Future.value(false);
+    if (_running == null && !_serverBackoff) {
+      _retryAt = null;
+      _failures = 0;
+    }
+    return check(forceVersionCheck: true);
+  }
+
+  /// The catalogue may load after the first check. Sync as soon as it does
+  /// instead of leaving the guide empty until the next poll.
+  void _waitForChannels() {
+    if (!_started || _disposed) return;
+    _channelArrival ??= database.watchChannelChanges().listen((_) {
+      if (_running != null) {
+        _channelsChanged = true;
+      } else {
+        unawaited(check());
+      }
+    });
+  }
+
+  void _stopWaitingForChannels() {
+    unawaited(_channelArrival?.cancel());
+    _channelArrival = null;
+    _channelsChanged = false;
   }
 
   void onAppResumed() => unawaited(check(forceVersionCheck: true));
@@ -106,6 +143,9 @@ class ServerEpgSyncService {
       if (catchUp && !_disposed) {
         _clearConnectivityRetry();
         unawaited(check(forceVersionCheck: true));
+      } else if (_channelsChanged && !_disposed) {
+        _channelsChanged = false;
+        unawaited(check());
       } else {
         _schedule();
       }
@@ -125,8 +165,10 @@ class ServerEpgSyncService {
     if (requirePlayableChannels &&
         UserSourcePolicy.enabled &&
         !await database.hasPlayableChannels()) {
+      _waitForChannels();
       return false;
     }
+    _stopWaitingForChannels();
     final now = _now().toUtc();
     if (_retryAt?.isAfter(now) == true ||
         !forced && _nextCheckAt?.isAfter(now) == true) {
@@ -164,6 +206,12 @@ class ServerEpgSyncService {
         }
         return false;
       }
+      if (_disposed) return false;
+      if (installed == null ||
+          state.value.phase == 'failed' ||
+          _status('', installed).expiredAt(now)) {
+        state.value = _status('syncing', installed);
+      }
       final manifest = await api.fetchEpgManifest();
       if (_disposed) return false;
       var changed = false;
@@ -183,6 +231,9 @@ class ServerEpgSyncService {
             .getSingleOrNull();
         if (installed?.version != manifest.version ||
             programmeReceipt?.read<String>('version') != manifest.version) {
+          if (!state.value.syncing) {
+            state.value = _status('syncing', installed);
+          }
           final bytes = await api.downloadEpgSnapshot(manifest);
           if (_disposed) return false;
           final snapshot = await _decode({
@@ -283,6 +334,7 @@ class ServerEpgSyncService {
       }
       _failures = 0;
       _connectivityRetry = false;
+      _serverBackoff = false;
       _retryAt = null;
       _nextCheckAt = _now().toUtc().add(pollInterval);
       if (!_disposed) {
@@ -300,6 +352,7 @@ class ServerEpgSyncService {
       _failures++;
       _connectivityRetry =
           error is SocketException || error is TimeoutException;
+      _serverBackoff = error is BobTvApiException && error.retryAfter != null;
       var wait = Duration(
         seconds: math.min(1800, 30 * (1 << math.min(6, _failures - 1))),
       );
@@ -431,6 +484,7 @@ class ServerEpgSyncService {
     if (_disposed) return;
     _disposed = true;
     _timer?.cancel();
+    _stopWaitingForChannels();
     if (_ownsApi) api.close();
     state.dispose();
   }

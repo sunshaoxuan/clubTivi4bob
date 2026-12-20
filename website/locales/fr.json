@@ -204,7 +204,7 @@
       [
         "2026-12-20",
         "v1.4.14 · État de synchronisation du guide",
-        "BobTV indique maintenant quand le guide des programmes est en cours de téléchargement. Un échec est signalé et relancé automatiquement, avec un bouton pour réessayer aussitôt. Le message disparaît une fois le guide prêt, et le guide se synchronise dès le premier chargement des chaînes."
+        "BobTV indique maintenant quand le guide des programmes est en cours de téléchargement. Un échec est signalé et relancé automatiquement, avec un bouton pour réessayer aussitôt. Le message disparaît une fois le guide prêt, et le guide se synchronise dès le premier chargement des chaînes. Le guide se charge plus vite. La recherche de sous-titres fonctionne à nouveau sur les flux dont les identifiants de guide différaient. La reconnexion automatique après expiration de la session de sous-titres a été améliorée."
       ],
       [
         "2026-12-15",

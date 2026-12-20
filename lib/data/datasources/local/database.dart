@@ -124,6 +124,14 @@ class AppDatabase extends _$AppDatabase {
       'identity_hash TEXT NOT NULL, name TEXT NOT NULL, epg_id TEXT, group_name TEXT)',
     );
     await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_catalog_epg_routes_catalog '
+      'ON catalog_epg_routes(catalog_channel_id)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS idx_epg_programmes_channel_time '
+      'ON epg_programmes(epg_channel_id, start, stop)',
+    );
+    await customStatement(
       'CREATE TABLE IF NOT EXISTS catalog_presentation_context '
       '(local_channel_id TEXT PRIMARY KEY, country_code TEXT, region_code TEXT)',
     );

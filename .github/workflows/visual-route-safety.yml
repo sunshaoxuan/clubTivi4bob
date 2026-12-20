@@ -36,3 +36,9 @@ jobs:
         run: >-
           flutter test --no-pub --dart-define=BOBTV_USER_SOURCES_ONLY=false
           test/shared_catalog_events_test.dart
+      - name: Verify guide bindings and subtitle recovery with public catalogue fixtures
+        run: >-
+          flutter test --no-pub --dart-define=BOBTV_USER_SOURCES_ONLY=false
+          test/server_epg_binding_test.dart
+          test/subtitle_session_recovery_test.dart
+          test/live_subtitle_session_test.dart

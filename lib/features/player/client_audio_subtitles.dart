@@ -20,6 +20,12 @@ import 'subtitle_status.dart';
 import 'subtitle_variants.dart';
 import 'offline_asr_policy.dart';
 
+class _ObservationRejected implements Exception {}
+
+class _ProgrammeRejected implements Exception {
+  const _ProgrammeRejected();
+}
+
 /// One local decoder tap and offline ASR worker per viewing session. Only text
 /// observations cross the service boundary; video and PCM stay on the device.
 class ClientAudioSubtitles {
@@ -29,8 +35,10 @@ class ClientAudioSubtitles {
     this.segmentAt, {
     required this.onChanged,
     this.programmeLookup,
+    http.Client? client,
     required ValueNotifier<SubtitleVariantOptions> variantOptions,
-  }) : _variants = SubtitleVariantSelection(
+  }) : _client = client ?? http.Client(),
+       _variants = SubtitleVariantSelection(
          variantOptions,
          SubtitlePreferences.instance.language.tag,
        );
@@ -65,7 +73,7 @@ class ClientAudioSubtitles {
   Timer? _timer, _poll, _startupRetry, _workerRetry;
   int _workerFailures = 0;
   int _startupFailures = 0;
-  final _client = http.Client();
+  final http.Client _client;
   bool _polling = false, _queuedRefresh = false;
   Completer<Map<String, dynamic>>? _recognition;
   bool _disposed = false,
@@ -111,7 +119,7 @@ class ClientAudioSubtitles {
     try {
       await _start(source, programme);
       _startupFailures = 0;
-    } catch (_) {
+    } catch (error) {
       _timer?.cancel();
       _poll?.cancel();
       final worker = _worker;
@@ -128,7 +136,12 @@ class ClientAudioSubtitles {
       _directory = null;
       _session = null;
       if (_disposed) return;
-      failed();
+      if (error is _ProgrammeRejected) {
+        phase = SubtitlePhase.programmeUnavailable;
+        onChanged();
+      } else {
+        failed();
+      }
       final seconds = math.min(60, 5 * (1 << math.min(_startupFailures++, 4)));
       AppDiagnostics.instance.log('client_subtitle_start_retry', {
         'delaySeconds': seconds,
@@ -165,21 +178,20 @@ class ClientAudioSubtitles {
   Future<void> _start(String source, Map<String, Object?>? programme) async {
     _source = source;
     final request = _variants.request;
-    final body = await _post('sessions', {
-      'source': source,
-      'programme': programme,
-      'language': request.query['language'],
-      'features': ['clientClockV1'],
-    });
+    if (_usesPlayerGuide && programme == null) {
+      throw const _ProgrammeRejected();
+    }
+    final body = await _openSession(programme, request);
     if (_disposed) return;
     _session = body['session'] as String;
     _accept(body, request, acknowledgesRequest: !_variants.hasPin);
     if (_variants.pending) unawaited(_refresh());
-    if (_clockAvailable) await _launchWorker();
     _poll = Timer.periodic(
       const Duration(seconds: 5),
       (_) => unawaited(_refresh()),
     );
+    if (_clockAvailable) await _launchWorker();
+    if (_disposed) return;
     _timer = Timer.periodic(
       const Duration(milliseconds: 100),
       (_) => unawaited(_tick()),
@@ -192,6 +204,32 @@ class ClientAudioSubtitles {
           : 'baseline',
       'audioUploaded': false,
     });
+  }
+
+  Future<Map<String, dynamic>> _openSession(
+    Map<String, Object?>? programme,
+    SubtitleVariantRequest request,
+  ) async {
+    Future<Map<String, dynamic>> open(Map<String, Object?>? context) =>
+        _post('sessions', {
+          'source': _source,
+          'programme': context,
+          'language': request.query['language'],
+          'features': ['clientClockV1'],
+        });
+    try {
+      return await open(programme);
+    } on _ProgrammeRejected {
+      // A stale server EPG key can be resolved by the service using the
+      // same public route. Never discard a player-selected guide binding.
+      if (_disposed ||
+          programme == null ||
+          _usesPlayerGuide ||
+          programme['programmeSourceId'] == null) {
+        rethrow;
+      }
+      return open(null);
+    }
   }
 
   Future<void> _launchWorker() async {
@@ -325,6 +363,15 @@ class ClientAudioSubtitles {
         'status': response.statusCode,
         'operation': path.contains('observations') ? 'observations' : 'session',
       });
+      if (path == 'sessions' && response.statusCode == 404) {
+        final error = jsonDecode(response.body);
+        if (error is Map && error['error'] == 'unsupported_or_stale_programme') {
+          throw const _ProgrammeRejected();
+        }
+      }
+      if (path.endsWith('/observations') && response.statusCode == 404) {
+        throw _ObservationRejected();
+      }
       throw HttpException('Subtitle response ${response.statusCode}');
     }
     return jsonDecode(response.body) as Map<String, dynamic>;
@@ -407,6 +454,7 @@ class ClientAudioSubtitles {
         return;
       }
       if (response.statusCode == 200) {
+        _playerProgrammeStale = false;
         _accept(
           jsonDecode(response.body) as Map<String, dynamic>,
           request,
@@ -419,6 +467,13 @@ class ClientAudioSubtitles {
         if (!_usesPlayerGuide || next != null) {
           await _renewProgramme(session, next);
         }
+      }
+    } on _ProgrammeRejected {
+      if (!_disposed && session == _session) {
+        _playerProgrammeStale = true;
+        _timeline = null;
+        _transportLocked = false;
+        render();
       }
     } catch (_) {
     } finally {
@@ -437,12 +492,7 @@ class ClientAudioSubtitles {
     if (_disposed || session != _session) return;
     _variants.renewSession();
     final replacement = _variants.request;
-    final body = await _post('sessions', {
-      'source': _source,
-      'programme': next,
-      'language': replacement.query['language'],
-      'features': ['clientClockV1'],
-    });
+    final body = await _openSession(next, replacement);
     if (_disposed || session != _session) return;
     _session = body['session'] as String;
     _playerProgrammeStale = false;
@@ -897,6 +947,11 @@ class ClientAudioSubtitles {
         _accept(response, request, acknowledgesRequest: false);
       }
     } catch (error) {
+      if (error is _ObservationRejected &&
+          !_disposed && epoch == _epoch && !_polling) {
+        // Revalidate the session via GET. Never replay a rejected observation.
+        unawaited(_refresh());
+      }
       AppDiagnostics.instance.log('client_subtitle_observation_error', {
         'errorType': error.runtimeType.toString(),
       });

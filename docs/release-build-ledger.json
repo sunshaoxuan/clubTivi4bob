@@ -281,6 +281,22 @@
         "android-x64"
       ],
       "scope": "Visible programme guide sync status with automatic and manual retry, and guide sync on first channel load"
+    },
+    {
+      "version": "1.4.14+19",
+      "displayVersion": "1.4.14",
+      "status": "allocated",
+      "date": "2026-12-21",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Guide sync status, indexed programme loading, scoped guide identity and subtitle session recovery"
     }
   ]
 }

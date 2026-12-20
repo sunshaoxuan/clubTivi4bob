@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 85
     env:
@@ -55,8 +55,8 @@ jobs:
           export BOBTV_CMAKE="$(command -v cmake)"
           flutter build macos --release --no-pub
           app=build/macos/Build/Products/Release/BobTV.app
-          lipo -verify_arch x86_64 arm64 "$app/Contents/MacOS/BobTV"
-          lipo -verify_arch x86_64 arm64 "$app/Contents/Frameworks/App.framework/App"
+          lipo "$app/Contents/MacOS/BobTV" -verify_arch x86_64 arm64
+          lipo "$app/Contents/Frameworks/App.framework/App" -verify_arch x86_64 arm64
           mkdir inputs
           ditto -c -k --norsrc --keepParent "$app" inputs/universal.zip
       - name: Seal compilation inputs for local assembly

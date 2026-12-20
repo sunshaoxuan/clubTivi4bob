@@ -171,6 +171,18 @@ void main() {
     };
   }
 
+  test('the database creates the guide lookup indexes on open', () async {
+    for (final entry in const {
+      'idx_catalog_epg_routes_catalog': ['catalog_channel_id'],
+      'idx_epg_programmes_channel_time': ['epg_channel_id', 'start', 'stop'],
+    }.entries) {
+      final rows = await database
+          .customSelect("PRAGMA index_info('${entry.key}')")
+          .get();
+      expect(rows.map((row) => row.read<String>('name')), entry.value);
+    }
+  });
+
   test('CCTV-6 reuses the active local or manual mapped programme', () async {
     const route = 'https://media.example.org/live.m3u8';
     const localGuide = 'local-cn';

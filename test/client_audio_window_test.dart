@@ -7,6 +7,35 @@ Uint8List samples(int count, int value) =>
 
 void main() {
   test(
+    'short English clues keep audio times and skip low confidence or noise',
+    () {
+      Map<String, dynamic> word(String text, double confidence, int time) => {
+        'word': text,
+        'probability': confidence,
+        'start': time,
+        'end': time + .2,
+      };
+      final keyword = word(' lighthouse,', .96, 7);
+      final words = [
+        word('[MUSIC]', .99, 0),
+        word('please', .71, 2),
+        word('unreliable', .4, 4),
+        keyword,
+      ];
+      List<dynamic> observe(List<dynamic> input, String? language) =>
+          alignmentObservation(input, reliableDialogueWords(input), language);
+      expect(observe(words, 'en'), [keyword]);
+      expect(observe(words, 'fr'), isEmpty);
+      expect(observe(words, null), isEmpty);
+      expect(observe([word('ok', .99, 1)], 'en'), isEmpty);
+      final phrase = [word('we', .82, 1), word('found', .85, 2), keyword];
+      expect(observe(phrase, 'en'), phrase);
+      final full = [...phrase, word('again', .7, 9)];
+      expect(observe(full, 'en'), same(full));
+    },
+  );
+
+  test(
     'only credible timestamped dialogue enables a text alignment attempt',
     () {
       expect(reliableDialogueWords([]), isEmpty);

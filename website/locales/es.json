@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2026-12-22",
+        "v1.4.15 · Sincronización de subtítulos en inglés",
+        "Los diálogos en inglés detectados durante la búsqueda de subtítulos también ayudan a sincronizarlos. BobTV puede combinar las marcas de tiempo de varias frases separadas por pausas."
+      ],
+      [
         "2026-12-20",
         "v1.4.14 · Estado de sincronización de la guía",
         "BobTV indica ahora cuándo se está descargando la guía de programación. Si la descarga falla, avisa y reintenta automáticamente, con un botón para reintentar al momento. El aviso desaparece cuando la guía está lista, y la guía se sincroniza en cuanto se cargan los canales por primera vez. La guía se carga más rápido. Se corrigió la búsqueda de subtítulos en las emisiones con identificadores de guía diferentes y se mejoró la reconexión automática al caducar la sesión de subtítulos."

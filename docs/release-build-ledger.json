@@ -297,6 +297,22 @@
         "android-x64"
       ],
       "scope": "Guide sync status, indexed programme loading, scoped guide identity and subtitle session recovery"
+    },
+    {
+      "version": "1.4.15+20",
+      "displayVersion": "1.4.15",
+      "status": "allocated",
+      "date": "2026-12-22",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Timestamped English dialogue across pauses and subtitle discovery"
     }
   ]
 }

@@ -366,6 +366,43 @@ class ClientClockTests(unittest.TestCase):
                 h.ingest(t,self.observation(h,words=words,serial=2,language='zh-CN'))
             self.assertEqual(h.sessions[t]['language'],'zh-CN')
 
+    def test_discovery_delay_reuses_early_speech_on_heartbeats(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = self.hub(d)
+            token = h.create(h.source, None, 'en', ['clientClockV1'])
+            state = h.sessions[token]
+            candidates, h.candidates = h.candidates, None
+            for i in range(3):
+                words = [dict(word=w, start=j*.25, end=j*.25+.2, probability=.96)
+                         for j, w in enumerate(candidates[0]['tracks']['en'][i]['text'].split()
+                                               + ['other']*5)]
+                h.ingest(token, self.observation(h, start=3+i*3, end=6+i*3,
+                                                serial=i+1, words=words))
+            self.assertEqual(state['unmatchedWindows'], 0)
+            self.assertFalse(state['exhausted'])
+            h.candidates = candidates
+            for i in range(3):
+                h.ingest(token, self.observation(h, serial=4+i, start=18+i, end=19+i))
+            self.assertAlmostEqual(state['intercept'], 100.)
+            self.assertEqual(state['lastWindow']['end'], 21)
+            self.assertFalse(state.get('earlySpeech'))
+
+    def test_discovery_delay_expires_or_clears_on_boundary(self):
+        for change in (dict(ad=True), dict(epoch=2), dict(asset='new'),
+                       dict(start=144, end=145)):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as d:
+                h = self.hub(d)
+                token = h.create(h.source, None, 'en', ['clientClockV1'])
+                candidates, h.candidates = h.candidates, None
+                h.ingest(token, self.observation(h, words=[
+                    dict(word='traveller', start=2, end=3, probability=.97)]))
+                self.assertTrue(h.sessions[token].get('earlySpeech'))
+                h.candidates = candidates
+                with patch('client_clock.align') as match:
+                    h.ingest(token, self.observation(h, serial=2, **change))
+                    match.assert_not_called()
+                self.assertFalse(h.sessions[token].get('earlySpeech'))
+
     def sparse_movie(self, d):
         h = self.hub(d)
         names = 'mountains elephant mystery orchestra passenger lighthouse tomorrow thunderstorm horizon'.split()

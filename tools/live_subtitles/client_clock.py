@@ -570,6 +570,8 @@ class TextHub:
                 session.update(epoch=epoch,asset=asset,reference=None,intercept=None,rate=session.get('priorRate',1.),points={},rateVerified=False,programmeKey=self.programme['key'],unmatchedWindows=0,exhausted=False,pendingAnchors={})
             window=previous if delayed and previous and previous['end']>end else dict(start=start,end=end)
             session.update(lastObservation=highest,lastAccess=time.time(),lastWindow=window,ad=ad)
+            if changed or ad or (words and speech != 'en'):
+                session.pop('earlySpeech', None)
             if ad or (words and speech != 'en'):
                 session.pop('fragmentClocks', None)
             if ad:
@@ -586,7 +588,28 @@ class TextHub:
                 self.event('advert_observation',session=token,epoch=epoch,start=start,end=end)
                 return
             projected=self.project_transport(session,clock,start=start,end=end,position=position,epoch=epoch,asset=asset,token=token)
-            if not words:return
+            # Discovery can outlast multiple ASR windows. Missing references
+            # cannot count as acoustic failures. Keep a short in-memory queue
+            # per playback epoch, never audio, and use original media times.
+            early = session.get('earlySpeech', [])
+            cutoff = max(position, window['end']) - 120
+            early[:] = [item for item in early if item[0] >= cutoff]
+            if session['reference'] is not None or session.get('adStart') is not None:
+                early.clear()
+            if not self.candidates and session['reference'] is None:
+                if words and speech == 'en' and self.candidates is None and session.get('adStart') is None:
+                    early[:] = [item for item in early if item[0] != start]
+                    if start >= cutoff:
+                        early.append((start, end, words))
+                    session['earlySpeech'] = sorted(early, key=lambda item: item[0])[-8:]
+                return
+            if not words:
+                if not early or projected or session.get('audioLanguage') not in (None, 'en'):
+                    return
+                # Drain at most one validated window per normal heartbeat.
+                # A current heartbeat's transport clock cannot date old speech.
+                start, end, words = early.pop(0)
+                speech, prior_speech, clock = 'en', session.get('audioLanguage'), None
             if speech=='en':self.ensure_clock_draft()
             prior=session.get('priorReference')
             known=session['reference'] or session.get('lastMatchedReference') or prior
@@ -835,7 +858,7 @@ class TextHub:
             for key in ('lastMatchedReference', 'priorReference', 'priorRate',
                         'priorRateVerified', 'priorAsset', 'sourceModel', 'transportAt',
                         'pendingTransport', 'candidateKey', 'acceptedClock',
-                        'editionSwitch', 'clockJump', 'sparseClockProposal', 'fragmentClocks'):
+                        'editionSwitch', 'clockJump', 'sparseClockProposal', 'fragmentClocks', 'earlySpeech'):
                 session.pop(key, None)
             session.update(reference=None, intercept=None, rate=1., rateVerified=False,
                            points={}, pendingAnchors={}, unmatchedWindows=0, exhausted=False,

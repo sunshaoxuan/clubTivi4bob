@@ -52,11 +52,27 @@ jobs:
           #include "tools/diagnostics/native_disposal_fixture.c"
           C
           echo "BOBTV_NATIVE_DISPOSAL_TEST_LIBRARY=$RUNNER_TEMP/fixture.so" >> "$GITHUB_ENV"
-      - name: Full Flutter regression with public catalog fixtures
-        run: flutter test --no-pub --dart-define=BOBTV_USER_SOURCES_ONLY=false
-      - name: Verify private source defaults without overrides
-        run: >-
-          flutter test --no-pub
-          test/xtream_private_catalog_test.dart
-          test/playlist_epg_discovery_test.dart
+      - name: Run all Flutter suites in their declared source mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          public=(
+            test/bobtv_community_service_test.dart
+            test/channel_inventory_sync_service_test.dart
+            test/channel_route_sync_service_test.dart
+            test/channel_route_transfer_test.dart
+            test/device_favorites_sync_test.dart
+            test/lightweight_background_test.dart
+            test/server_epg_binding_test.dart
+            test/shared_catalog_events_test.dart
+            test/website_channel_catalog_service_test.dart
+          )
+          mapfile -t suites < <(find test -name '*_test.dart' -type f | sort)
+          private=()
+          for file in "${suites[@]}"; do
+            if [[ " ${public[*]} " != *" $file "* ]]; then private+=("$file"); fi
+          done
+          (( ${#public[@]} + ${#private[@]} == ${#suites[@]} ))
+          flutter test --no-pub --dart-define=BOBTV_USER_SOURCES_ONLY=false "${public[@]}"
+          flutter test --no-pub "${private[@]}"
       - run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings

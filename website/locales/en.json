@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-22",
+        "v1.4.15 · English subtitle sync",
+        "English dialogue detected while subtitles are loading now helps align them. BobTV can combine timestamps from several short exchanges across pauses."
+      ],
+      [
         "2026-12-20",
         "v1.4.14 · Programme guide sync status",
         "BobTV now shows when the programme guide is downloading. A failed download is reported and retried automatically, with a button to retry at once. The notice disappears when the guide is ready, and the guide syncs as soon as channels first load. The programme guide loads faster. Fixed subtitle searches on routes with mismatched guide IDs and improved reconnection when a subtitle session expires."

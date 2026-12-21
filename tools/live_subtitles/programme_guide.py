@@ -12,7 +12,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit, urlencode, quote
 from urllib.request import Request, urlopen
-from service import snapshot, public_read, official_imdb_id
+from service import snapshot, unload_snapshots, channel_programmes, public_read, official_imdb_id
 from subtitle_catalog import title_norm
 
 
@@ -139,7 +139,10 @@ def route_key(source):
 
 
 class ProgrammeGuide:
+    IDLE_SECONDS = 60
+
     def __init__(self):
+        self.catalog_used = 0
         self.lock=threading.RLock();self.metadata={};self.identities={};self.catalog=None;self.catalog_at=0;self.indexed_catalog=None;self.route_index={}
         self.player_lookup_attempts = []
         self.player_lookup_slots = threading.BoundedSemaphore(2)
@@ -153,6 +156,17 @@ class ProgrammeGuide:
                         if route is not None:index.setdefault(route,[]).append(channel)
                 self.route_index=index;self.indexed_catalog=catalog
             return self.route_index.get(key,[]) if key is not None else []
+
+    def unload_idle(self):
+        """Hold the catalogue and the programmes only while someone needs them."""
+        channel_programmes.unload()
+        with self.lock:
+            if self.catalog is None or time.monotonic() - self.catalog_used <= self.IDLE_SECONDS:
+                return False
+            self.catalog = self.indexed_catalog = None
+            self.route_index = {}
+        unload_snapshots()
+        return True
 
     def player_search_identity(self, programme):
         title = programme['title']
@@ -180,7 +194,8 @@ class ProgrammeGuide:
         return {**programme, **result, 'searchable': True} if result else None
 
     def channel(self,source):
-        with self.lock:catalog=self.catalog
+        with self.lock:
+            self.catalog_used=time.monotonic();catalog=self.catalog
         if catalog is None:
             catalog=snapshot('channel-catalog')
             with self.lock:self.catalog=catalog;self.catalog_at=time.monotonic()
@@ -195,8 +210,8 @@ class ProgrammeGuide:
     def current(self,channel_id,source):
         if time.monotonic()-self.catalog_at>25:
             catalog=snapshot('channel-catalog')
-            with self.lock:self.catalog=catalog;self.catalog_at=time.monotonic()
-        now=time.time();guide=snapshot('epg');rows=[p for p in guide['programmes'] if p['channelId']==channel_id and p['startUtc']<=now<p['stopUtc']]
+            with self.lock:self.catalog=catalog;self.catalog_at=self.catalog_used=time.monotonic()
+        now=time.time();rows=[p for p in channel_programmes(channel_id) if p['startUtc']<=now<p['stopUtc']]
         if len(rows)!=1:raise ValueError('unambiguous_current_programme_required')
         p=rows[0];facts=p.get('provenance',{});movie=facts.get('movieId');episode=facts.get('episodeId');event=facts.get('sourceEventId')
         key=f"{p['sourceId']}:{p['originalChannelId']}:{event or p['startUtc']}:{p['stopUtc']}:{movie or episode or '-'}"

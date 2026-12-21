@@ -65,6 +65,38 @@ def ensure_discovery_headroom(cgroup_mount=Path('/sys/fs/cgroup'), membership=Pa
         raise DiscoveryDeferred('subtitle_service_memory_pressure')
 
 
+class InUse:
+    """Tell the guide jobs that someone is using subtitles, so that they stay away.
+
+    The mark is a lock on a file. It cannot outlive this process, however it ends.
+    website/epg_subtitle_gate.py reads it.
+    """
+    LINGER_SECONDS = 60
+
+    def __init__(self, path):
+        self.path, self.lock = path, threading.Lock()
+        self.file, self.used = None, 0
+
+    def touch(self):
+        with self.lock:
+            self.used = time.monotonic()
+            if self.file is None:
+                file = self.path.open('a')
+                try:
+                    fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    # A job is reading the mark at this moment. The next second will do.
+                    file.close()
+                else:
+                    self.file = file
+
+    def expire(self):
+        with self.lock:
+            if self.file and time.monotonic() - self.used > self.LINGER_SECONDS:
+                self.file.close()
+                self.file = None
+
+
 def write_workspace(path, data, writer=None):
     """Charge writes before they touch disk, including temporary atomic copies."""
     write = writer or (lambda target, body: target.write_bytes(body))

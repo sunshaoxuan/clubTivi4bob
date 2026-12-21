@@ -58,6 +58,17 @@ written permission for indexing. These stay outside the automatic provider set.
 [ASSRT API documentation](https://assrt.net/api/doc)
 [YIFY terms](https://yts-subs.com/legal-information)
 
+## Memory
+
+The service holds no guide while nobody uses it. `ChannelProgrammes` in `service.py`
+streams the published snapshot and keeps only the programmes of the channels being
+watched. They are unloaded 60 seconds after the last request, when they have ended,
+and when another guide is published. The channel catalogue is unloaded after 60 idle
+seconds as well.
+
+While someone uses subtitles the service locks `in-use.lock` in its root. The guide
+jobs that need much memory stay away meanwhile; see `website/epg_subtitle_gate.py`.
+
 ## Session API
 
 POST `sessions`: `{source, language}`. Unsupported sources return 404, and the

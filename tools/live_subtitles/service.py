@@ -5,9 +5,11 @@ retrieves existing subtitle files and runs local ASR for alignment only. Media
 and subtitle caches are private, bounded to the active viewing session.
 """
 import argparse
+import contextlib
 import os
 import gzip
 import hashlib
+import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -42,74 +44,260 @@ def public_read(url):
 
 _SNAPSHOT_CACHE = {}
 _SNAPSHOT_LOCK = threading.RLock()
+SNAPSHOT_LIMIT = 32 * 1024 * 1024
+
+
+def local_activation(kind, private_root):
+    """The digest and file of the snapshot that is active now. Reads no snapshot."""
+    if kind not in ('channel-catalog', 'epg'):
+        raise ValueError('unreviewed_snapshot_kind')
+    folder = Path(private_root) / kind
+    if kind == 'epg':
+        # Match the authoritative API activation. EPG has no mutable
+        # filesystem manifest; its audit and activation commit together.
+        database = folder / 'epg.sqlite3'
+        with contextlib.closing(sqlite3.connect(
+                database.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as conn:
+            row = conn.execute('''SELECT m.manifest,a.version,a.sha256
+                FROM epg_publication_state s
+                JOIN epg_publication_manifests m ON m.audit_id=s.audit_id
+                JOIN epg_publication_audit a ON a.id=s.audit_id WHERE s.id=1''').fetchone()
+        if not row:
+            raise ValueError('local_epg_activation_required')
+        manifest = json.loads(row[0])
+        if manifest.get('version') != row[1] or manifest.get('sha256') != row[2]:
+            raise ValueError('local_epg_activation_mismatch')
+        folder = folder / 'public'
+    else:
+        manifest = json.loads((folder / 'manifest.json').read_bytes())
+    digest = manifest['sha256']
+    if not re.fullmatch(r'[a-f0-9]{64}', digest):
+        raise ValueError('invalid_local_snapshot_digest')
+    return digest, folder / 'snapshots' / (digest + '.json.gz')
+
+
+def public_activation(kind):
+    manifest = json.loads(public_read(NODE + '/api/v1/' + kind + '/manifest'))
+    path = manifest['snapshotUrl']
+    if not path.startswith('/api/v1/' + kind + '/snapshots/'):
+        raise ValueError('unreviewed_snapshot_url')
+    return manifest['sha256'], NODE + path
+
+
+def checked_local(stream, digest):
+    # Asking for the limit itself would reserve that much memory for a small file.
+    raw = stream.read(min(SNAPSHOT_LIMIT, os.fstat(stream.fileno()).st_size) + 1)
+    if len(raw) > SNAPSHOT_LIMIT:
+        raise ValueError('local_snapshot_size')
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError('local_snapshot_checksum')
+    return raw
+
+
+def checked_public(url, digest):
+    raw = public_read(url)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError('public_snapshot_checksum')
+    return raw
+
 
 def snapshot(kind):
+    """The whole channel catalogue. The guide is far larger: see channel_programmes."""
+    if kind != 'channel-catalog':
+        raise ValueError('unreviewed_snapshot_kind')
     private_root = os.environ.get('BOBTV_SUBTITLE_SNAPSHOT_ROOT')
     if private_root:
-        if kind not in ('channel-catalog', 'epg'):
-            raise ValueError('unreviewed_snapshot_kind')
-        folder = Path(private_root) / kind
-        if kind == 'epg':
-            # Match the authoritative API activation. EPG has no mutable
-            # filesystem manifest; its audit and activation commit together.
-            database = folder / 'epg.sqlite3'
-            with __import__('contextlib').closing(sqlite3.connect(
-                    database.resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as conn:
-                row = conn.execute('''SELECT m.manifest,a.version,a.sha256
-                    FROM epg_publication_state s
-                    JOIN epg_publication_manifests m ON m.audit_id=s.audit_id
-                    JOIN epg_publication_audit a ON a.id=s.audit_id WHERE s.id=1''').fetchone()
-            if not row:
-                raise ValueError('local_epg_activation_required')
-            manifest = json.loads(row[0])
-            if manifest.get('version') != row[1] or manifest.get('sha256') != row[2]:
-                raise ValueError('local_epg_activation_mismatch')
-            folder = folder / 'public'
-        else:
-            manifest = json.loads((folder / 'manifest.json').read_bytes())
-        digest = manifest['sha256']
-        if not re.fullmatch(r'[a-f0-9]{64}', digest):
-            raise ValueError('invalid_local_snapshot_digest')
+        digest, path = local_activation(kind, private_root)
         # Serialize loading so concurrent viewers share one checked object.
         # Cache keys include the root and activated digest, so a new activation
         # is verified before replacing the last usable in-memory snapshot.
         cache_key = ('local', str(Path(private_root).resolve()), kind)
         with _SNAPSHOT_LOCK:
-            path = folder / 'snapshots' / (digest + '.json.gz')
             with path.open('rb') as stream:
                 stat = os.fstat(stream.fileno())
                 revision = (digest, stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns, stat.st_size)
                 cached = _SNAPSHOT_CACHE.get(cache_key)
                 if cached and cached[0] == revision:
                     return cached[1]
-                raw = stream.read(32 * 1024 * 1024 + 1)
-                if len(raw) > 32 * 1024 * 1024:
-                    raise ValueError('local_snapshot_size')
-            if hashlib.sha256(raw).hexdigest() != digest:
-                raise ValueError('local_snapshot_checksum')
-            with gzip.GzipFile(fileobj=__import__('io').BytesIO(raw)) as file:
-                decoded = file.read(32 * 1024 * 1024 + 1)
-            if len(decoded) > 32 * 1024 * 1024:
+                raw = checked_local(stream, digest)
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as file:
+                decoded = file.read(SNAPSHOT_LIMIT + 1)
+            if len(decoded) > SNAPSHOT_LIMIT:
                 raise ValueError('local_snapshot_size')
             value = json.loads(decoded)
             _SNAPSHOT_CACHE[cache_key] = (revision, value)
             return value
-    manifest = json.loads(public_read(NODE + '/api/v1/' + kind + '/manifest'))
-    path = manifest['snapshotUrl']
-    if not path.startswith('/api/v1/' + kind + '/snapshots/'):
-        raise ValueError('unreviewed_snapshot_url')
+    digest, url = public_activation(kind)
     with _SNAPSHOT_LOCK:
         cached=_SNAPSHOT_CACHE.get(kind)
-        if cached and cached[0]==manifest['sha256']:return cached[1]
-    raw = public_read(NODE + path)
-    if hashlib.sha256(raw).hexdigest() != manifest['sha256']:
-        raise ValueError('public_snapshot_checksum')
-    decoded = gzip.decompress(raw)
-    if len(decoded) > 32 * 1024 * 1024:
+        if cached and cached[0]==digest:return cached[1]
+    decoded = gzip.decompress(checked_public(url, digest))
+    if len(decoded) > SNAPSHOT_LIMIT:
         raise ValueError('public_snapshot_decoded_limit')
     value=json.loads(decoded)
-    with _SNAPSHOT_LOCK:_SNAPSHOT_CACHE[kind]=(manifest['sha256'],value)
+    with _SNAPSHOT_LOCK:_SNAPSHOT_CACHE[kind]=(digest,value)
     return value
+
+
+def unload_snapshots():
+    with _SNAPSHOT_LOCK:
+        _SNAPSHOT_CACHE.clear()
+
+
+def array_items(stream, name):
+    """Yield the items of one top-level array of a JSON object, one at a time.
+
+    The published guide holds tens of thousands of programmes. Decoding it whole
+    needs about 200 MB; this needs one chunk of text and one item.
+    """
+    reader = io.TextIOWrapper(stream, encoding='utf-8')
+    decode = json.JSONDecoder().raw_decode
+    text, at, total, ended = '', 0, 0, False
+
+    def more():
+        nonlocal text, at, total, ended
+        chunk = reader.read(1 << 18)
+        total += len(chunk)
+        if total > SNAPSHOT_LIMIT:
+            raise ValueError('snapshot_decoded_limit')
+        ended = not chunk
+        text, at = text[at:] + chunk, 0
+
+    def symbol():
+        nonlocal at
+        while True:
+            while at < len(text) and text[at] in ' \t\r\n':
+                at += 1
+            if at < len(text):
+                return text[at]
+            if ended:
+                raise ValueError('incomplete_snapshot')
+            more()
+
+    def expect(allowed):
+        nonlocal at
+        found = symbol()
+        if found not in allowed:
+            raise ValueError('invalid_snapshot')
+        at += 1
+        return found
+
+    def value():
+        nonlocal at
+        symbol()
+        while True:
+            try:
+                result, end = decode(text, at)
+                # A number cut off by the end of the chunk also decodes.
+                if end < len(text):
+                    at = end
+                    return result
+            except json.JSONDecodeError:
+                pass
+            if ended:
+                raise ValueError('invalid_snapshot')
+            more()
+
+    expect('{')
+    while True:
+        key = value()
+        expect(':')
+        if symbol() == '[':
+            at += 1
+            if symbol() == ']':
+                at += 1
+            else:
+                while True:
+                    item = value()
+                    if key == name:
+                        yield item
+                    if expect(',]') == ']':
+                        break
+        else:
+            value()
+        if key == name:
+            return
+        if expect(',}') == '}':
+            raise ValueError('invalid_snapshot')
+
+
+class ChannelProgrammes:
+    """The programmes of the channels being watched, and of no others.
+
+    Nothing is held until a channel is asked for. A channel's programmes go when
+    nobody has asked for them for a while, when they have ended, and when another
+    guide has been published.
+    """
+    IDLE_SECONDS = 60
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.loading = threading.Lock()
+        self.held = {}
+
+    def __call__(self, channel_id):
+        private_root = os.environ.get('BOBTV_SUBTITLE_SNAPSHOT_ROOT')
+        if private_root:
+            digest, place = local_activation('epg', private_root)
+            revision = ('local', str(Path(private_root).resolve()), digest)
+        else:
+            digest, place = public_activation('epg')
+            revision = ('public', digest)
+        rows = self.find(channel_id, revision)
+        if rows is not None:
+            return rows
+        # One reader at a time. Channels already held never wait for it.
+        with self.loading:
+            rows = self.find(channel_id, revision)
+            if rows is not None:
+                return rows
+            if private_root:
+                with place.open('rb') as stream:
+                    raw = checked_local(stream, digest)
+            else:
+                raw = checked_public(place, digest)
+            now = time.time()
+            with self.lock:
+                # The other channels being watched need the new guide as well.
+                rows = {channel: [] for channel, entry in self.held.items()
+                        if entry['revision'] != revision}
+            rows[channel_id] = []
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+                for programme in array_items(stream, 'programmes'):
+                    wanted = rows.get(programme['channelId'])
+                    if wanted is not None and programme['stopUtc'] > now:
+                        wanted.append(programme)
+            with self.lock:
+                for channel, programmes in rows.items():
+                    previous = self.held.get(channel)
+                    if previous or channel == channel_id:
+                        self.held[channel] = dict(revision=revision, rows=programmes, used=time.monotonic()
+                            if channel == channel_id else previous['used'])
+            return list(rows[channel_id])
+
+    def find(self, channel_id, revision):
+        with self.lock:
+            self.unload_locked()
+            entry = self.held.get(channel_id)
+            if not entry or entry['revision'] != revision:
+                return None
+            entry['used'] = time.monotonic()
+            return list(entry['rows'])
+
+    def unload(self):
+        with self.lock:
+            self.unload_locked()
+
+    def unload_locked(self):
+        now, clock = time.time(), time.monotonic()
+        for channel, entry in list(self.held.items()):
+            if clock - entry['used'] > self.IDLE_SECONDS:
+                del self.held[channel]
+            elif any(row['stopUtc'] <= now for row in entry['rows']):
+                entry['rows'] = [row for row in entry['rows'] if row['stopUtc'] > now]
+
+
+channel_programmes = ChannelProgrammes()
 
 
 def official_imdb_id(metadata):
@@ -133,9 +321,9 @@ def official_imdb_id(metadata):
 
 def current_guide():
     now = int(time.time())
-    catalog, guide = snapshot('channel-catalog'), snapshot('epg')
+    catalog = snapshot('channel-catalog')
     channel,route = pilot_channel(catalog)
-    programmes = [p for p in guide['programmes'] if p['channelId'] == channel['id'] and p['startUtc'] <= now < p['stopUtc']]
+    programmes = [p for p in channel_programmes(channel['id']) if p['startUtc'] <= now < p['stopUtc']]
     if len(programmes) != 1:
         raise ValueError('unambiguous_current_programme_required')
     p = programmes[0]; facts = p['provenance']; movie = facts.get('movieId')

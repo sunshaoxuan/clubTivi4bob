@@ -1,5 +1,5 @@
 """One independently verified EPG/alignment state per channel, shared file cache."""
-from resource_limits import audit_legacy_workspaces, clock_event, collect_workspaces
+from resource_limits import InUse, audit_legacy_workspaces, clock_event, collect_workspaces
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -20,6 +20,7 @@ class MultiTextHub:
     def __init__(self,root,cache,guide=None,hub_factory=TextHub,maintenance=True):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
         self.cache=cache;self.guide=guide or ProgrammeGuide();self.hub_factory=hub_factory
+        self.in_use=InUse(self.root/'in-use.lock')
         self.lock=threading.RLock();self.channels={};self.created={};self.last_guide_success=time.time()
         self.traffic=dict(receivedJsonBytes=0,sentJsonBytes=0,outboundRequests=0,outboundMediaRequests=0,outboundHosts={})
         def audit(event,args):
@@ -45,6 +46,7 @@ class MultiTextHub:
     def maintain(self):
         next_cleanup = 0
         while not self.stop_event.wait(1):
+            self.release_idle()
             if time.monotonic() >= next_cleanup and hasattr(self.cache, 'collect'):
                 next_cleanup = time.monotonic() + 300
                 try:
@@ -67,6 +69,15 @@ class MultiTextHub:
             for child in children:
                 if child not in self.pending and not child.stop_event.is_set():
                     self.pending[child]=self.pool.submit(child.maintain_once)
+
+    def release_idle(self):
+        """Give memory back, and let the guide jobs run, once nobody needs subtitles."""
+        try:
+            if self.active_session_count:self.in_use.touch()
+            else:self.in_use.expire()
+        except OSError as error:self.event('subtitle_use_mark_failed',errorType=type(error).__name__)
+        unload=getattr(self.guide,'unload_idle',None)
+        if unload and unload():self.event('subtitle_catalogue_unloaded')
 
     def event(self,kind,**facts):
         clock_event(self.root, kind, facts)
@@ -97,6 +108,8 @@ class MultiTextHub:
             return bool(child and child.valid_context(source,programme))
         except (ValueError,KeyError,OSError):return False
     def create(self,source,context,language,features=()):
+        try:self.in_use.touch()
+        except OSError as error:self.event('subtitle_use_mark_failed',errorType=type(error).__name__)
         channel,initial=self.guide.resolve(source,context);cid=channel['id']
         local = is_player_epg(initial[1])
         key = cid

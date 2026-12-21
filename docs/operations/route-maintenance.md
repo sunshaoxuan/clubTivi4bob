@@ -22,6 +22,16 @@ ccnode 上由 systemd 定时器运行，结果显示在 `/admin` 概览的「定
 
 `bobtv-route-supply` 和 `bobtv-epg-public-guides` 是新增的定时器，其余原来就有。原有的服务通过 `60-maintenance-log.conf` 改由 `maintenance_log.py run 任务 -- 原命令` 启动；命令、输出和退出码不变，记录失败也不影响任务本身。记录在 `/var/lib/bobtv/maintenance/runs.sqlite3`，保留 30 天。「最近的目录变化」和 24 小时增减由发布动作本身记录，不论哪个任务或页面触发；`bobtv-route-recovery` 自行补回的个别线路不计入。「失败」包含对已停用线路的复测。
 
+## 给字幕服务让路
+
+服务器内存不够节目单任务和字幕服务同时使用。`epg-source-discovery`、`epg-discovery`、`epg-provider-discovery`、`epg-publisher`、`epg-schedules`、`epg-runtime-health` 每个占 180 至 370 MB，因此通过 `70-subtitle-gate.conf` 改由 `epg_subtitle_gate.py` 启动：
+
+- 有人使用字幕时不启动；正在运行的会被停止，下次从已保存的进度继续。最后一次使用结束约 4 分钟后恢复。
+- 前三个和后三个各为一组，每组同时只运行一个。
+- 例外：发布最多让路 20 分钟，更新节目单 1 小时，其余 3 小时，超过后运行一次。公开的节目单只留 90 分钟余量，发布若一直让路，所有客户端都会拒收整份节目单。
+
+让路时退出码为 75，日志里的 `state` 是 `deferred`。被停止的任务在 `/admin` 记为中断。其他节目单任务占用不到 80 MB，不受影响。
+
 ## 上线还是审核
 
 每次测试 160 个地址，其中 40 个名额留给新频道。候选地址必须先测到画面数据。能播放后：

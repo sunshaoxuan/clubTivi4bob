@@ -18,7 +18,8 @@ class LiveServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             folder=Path(root)/'epg';snapshots=folder/'public/snapshots'
             snapshots.mkdir(parents=True)
-            expected=dict(programmes=[dict(title='Current film')])
+            film=dict(channelId='film',title='Current film',startUtc=0,stopUtc=time.time()+900)
+            expected=dict(programmes=[film])
             raw=gzip.compress(json.dumps(expected).encode())
             digest=hashlib.sha256(raw).hexdigest()
             (snapshots/(digest+'.json.gz')).write_bytes(raw)
@@ -31,13 +32,14 @@ class LiveServiceTests(unittest.TestCase):
                 conn.execute('INSERT INTO epg_publication_manifests VALUES(2,?)',
                     (json.dumps(dict(version='v2',sha256=digest)),))
             (folder/'manifest.json').write_text(json.dumps(dict(version='stale',sha256='0'*64)))
+            programmes=service.ChannelProgrammes()
             with patch.dict('os.environ',{'BOBTV_SUBTITLE_SNAPSHOT_ROOT':root}),patch('service.public_read') as network:
-                self.assertEqual(service.snapshot('epg'),expected)
+                self.assertEqual(programmes('film'),[film])
                 network.assert_not_called()
                 with sqlite3.connect(folder/'epg.sqlite3') as conn:
                     conn.execute("UPDATE epg_publication_audit SET sha256=?",('0'*64,))
                 with self.assertRaisesRegex(ValueError,'local_epg_activation_mismatch'):
-                    service.snapshot('epg')
+                    programmes('film')
 
     def test_unchanged_verified_snapshot_is_not_downloaded_again(self):
         import gzip,hashlib,service

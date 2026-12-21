@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import threading
 import time
 import uuid
-from live_engine import align, fit_clock_rate, clock_rate_confident, short_cue_clock_evidence, short_cue_clock_cluster
+from live_engine import consistent_sparse_group, align, fit_clock_rate, clock_rate_confident, short_cue_clock_evidence, short_cue_clock_cluster
 from subtitle_cache import CachedCues, RETRY_TTL
 from resource_limits import DISCOVERY, DiscoveryDeferred, clock_event, workspace
 from subtitle_ai import CHINESE, TARGET_NAMES
@@ -36,6 +36,40 @@ def finite(value, low, high):
 TRANSLATION_SLOTS = threading.BoundedSemaphore(2)
 DISCOVERY_BACKPRESSURE_SECONDS = 5
 FILM_PROGRESS = .81
+
+
+def accumulate_fragments(session, candidate, cues, fragments, end, rate):
+    """Keep only bounded numeric evidence, never transcript or raw audio."""
+    key = (candidate['page'], track_fingerprint(cues))
+    histories = session.setdefault('fragmentClocks', {})
+    if key not in histories and len(histories) >= 16:
+        histories.pop(next(iter(histories)))
+    cutoff = max(end, session['lastWindow']['end']) - 120
+    history = {k: a for k, a in histories.get(key, {}).items() if a['asrStart'] >= cutoff}
+    fresh = set()
+    for anchor in fragments:
+        cue = anchor['cue']
+        if anchor['asrStart'] < cutoff or cue in history:
+            continue
+        history[cue] = anchor
+        fresh.add(cue)
+    history = dict(sorted(history.items(),
+                          key=lambda pair: pair[1]['asrStart'])[-128:])
+    histories[key] = history
+    if not fresh or len(history) < 3:
+        return []
+    cluster = consistent_sparse_group([
+        dict(a, offset=a['subtitleStart'] - rate * a['asrStart']) for a in history.values()])
+    if not any(a['cue'] in fresh for a in cluster):
+        return []
+    # One-word votes require strong collective confidence and tighter timing.
+    singles = [a for a in cluster if a['words'] == 1]
+    if singles:
+        center = statistics.median(a['offset'] for a in cluster)
+        if (statistics.median(a['confidence'] for a in singles) < .8
+                or any(abs(a['offset'] - center) > .35 for a in cluster)):
+            return []
+    return cluster
 
 
 class TextHub:
@@ -520,6 +554,7 @@ class TextHub:
                 session.pop('semanticClockLimit',None)
                 session.pop('pendingTransport',None)
                 session.pop('speechHistory',None)
+                session.pop('fragmentClocks',None)
                 session.pop('clockJump',None);session.pop('acceptedClock',None);session.pop('editionSwitch',None)
                 session.pop('sparseClockProposal',None)
                 if session['programmeKey']!=self.programme['key']:
@@ -535,7 +570,12 @@ class TextHub:
                 session.update(epoch=epoch,asset=asset,reference=None,intercept=None,rate=session.get('priorRate',1.),points={},rateVerified=False,programmeKey=self.programme['key'],unmatchedWindows=0,exhausted=False,pendingAnchors={})
             window=previous if delayed and previous and previous['end']>end else dict(start=start,end=end)
             session.update(lastObservation=highest,lastAccess=time.time(),lastWindow=window,ad=ad)
+            if changed or ad or (words and speech != 'en'):
+                session.pop('earlySpeech', None)
+            if ad or (words and speech != 'en'):
+                session.pop('fragmentClocks', None)
             if ad:
+                session.pop('sparseClockProposal', None)
                 session.pop('semanticState',None)
                 session.pop('semanticClockLimit',None)
                 if changed or 'adStart' not in session:
@@ -548,7 +588,28 @@ class TextHub:
                 self.event('advert_observation',session=token,epoch=epoch,start=start,end=end)
                 return
             projected=self.project_transport(session,clock,start=start,end=end,position=position,epoch=epoch,asset=asset,token=token)
-            if not words:return
+            # Discovery can outlast multiple ASR windows. Missing references
+            # cannot count as acoustic failures. Keep a short in-memory queue
+            # per playback epoch, never audio, and use original media times.
+            early = session.get('earlySpeech', [])
+            cutoff = max(position, window['end']) - 120
+            early[:] = [item for item in early if item[0] >= cutoff]
+            if session['reference'] is not None or session.get('adStart') is not None:
+                early.clear()
+            if not self.candidates and session['reference'] is None:
+                if words and speech == 'en' and self.candidates is None and session.get('adStart') is None:
+                    early[:] = [item for item in early if item[0] != start]
+                    if start >= cutoff:
+                        early.append((start, end, words))
+                    session['earlySpeech'] = sorted(early, key=lambda item: item[0])[-8:]
+                return
+            if not words:
+                if not early or projected or session.get('audioLanguage') not in (None, 'en'):
+                    return
+                # Drain at most one validated window per normal heartbeat.
+                # A current heartbeat's transport clock cannot date old speech.
+                start, end, words = early.pop(0)
+                speech, prior_speech, clock = 'en', session.get('audioLanguage'), None
             if speech=='en':self.ensure_clock_draft()
             prior=session.get('priorReference')
             known=session['reference'] or session.get('lastMatchedReference') or prior
@@ -562,6 +623,7 @@ class TextHub:
             if pinned := session.get('variantId'):
                 trial = self.variant_catalog().matching(pinned)
             selected=None
+            fallback = []
             foreign=speech=='en' and any(source_language(c)!='en' for c in trial)
             heard=self.recent_speech(session,words,start,end) if foreign else None
             for candidate in trial:
@@ -569,7 +631,10 @@ class TextHub:
                 if cues is None:continue
                 candidate_rate=session['rate'] if session.get('candidateKey')==candidate['page'] else session.get('priorRate',1.) if candidate is prior else 1.
                 spoken,begin=heard if foreign and source_language(candidate)!='en' and session['reference'] is None else (words,start)
-                offset,anchors=align(spoken,cues,begin,rate=candidate_rate,language=speech)
+                fragments = [] if (speech == 'en' and source_language(candidate) == 'en'
+                                   and session.get('adStart') is None) else None
+                offset,anchors=align(spoken,cues,begin,rate=candidate_rate,language=speech,
+                                     fragments=fragments)
                 # Accumulate distinct, exact cue-onset matches across overlapping
                 # windows. Epoch/asset changes clear this evidence completely.
                 fresh_ids={a['cue'] for a in anchors}
@@ -613,6 +678,13 @@ class TextHub:
                 if hypotheses:
                     _,_,candidate_rate,offset,anchors=max(hypotheses,key=lambda h:(h[0],h[1]))
                 if offset is not None:selected=(candidate,anchors,candidate_rate);break
+                if fragments:
+                    group = accumulate_fragments(session, candidate, cues, fragments, end, candidate_rate)
+                    if group:
+                        fallback.append((candidate, group, candidate_rate))
+            # Stronger ordinary evidence from any edition wins.
+            if selected is None and len(fallback) == 1:
+                selected = fallback[0]
             matcher=getattr(self,'semantic_matcher',None)
             if selected is None and clock is not None:
                 ai=getattr(getattr(self,'cache',None),'ai',None)
@@ -658,11 +730,15 @@ class TextHub:
             accepted=session.get('acceptedClock',{})
             if any(anchor.get('sparseWords') for anchor in anchors):
                 offset = statistics.median(a['subtitleStart'] - selected_rate * a['asrStart'] for a in anchors)
+                fingerprint = track_fingerprint(self.clock_cues(candidate, speech) or [])
                 trusted = (accepted.get('page') == candidate['page']
+                           and session.get('acceptedTrack') == fingerprint
                            and abs(accepted['intercept'] - offset) < .6)
                 if not trusted:
                     proposal = session.get('sparseClockProposal')
                     cue_ids = {a['cue'] for a in anchors}
+                    if proposal and proposal.get('track') != fingerprint:
+                        proposal = None
                     agrees = (proposal and proposal['page'] == candidate['page']
                               and 3 <= end - proposal['end'] <= 40
                               and abs(proposal['intercept'] - offset) < .55
@@ -671,7 +747,7 @@ class TextHub:
                         if (not proposal or proposal['page'] != candidate['page']
                                 or end - proposal['end'] > 40
                                 or abs(proposal['intercept'] - offset) >= .55):
-                            session['sparseClockProposal'] = dict(page=candidate['page'], end=end,
+                            session['sparseClockProposal'] = dict(page=candidate['page'], end=end, track=fingerprint,
                                                                    intercept=offset, cueIds=cue_ids)
                         return
             session.pop('sparseClockProposal',None)
@@ -721,6 +797,7 @@ class TextHub:
                 session['points']={a['cue']:dict(cue=a['cue'],sourcePts=a['asrStart'],subtitleStart=a['subtitleStart']) for a in anchors}
                 self.event('acoustic_clock_jump_confirmed',session=token,epoch=epoch,start=start,end=end,innovationSeconds=innovation)
             session.pop('clockJump',None)
+            session['acceptedTrack'] = track_fingerprint(self.clock_cues(candidate, speech) or [])
             session['acceptedClock']=dict(page=candidate['page'],rate=rate,intercept=intercept)
             warm_rate=bool(candidate is session.get('priorReference') and session.get('priorRateVerified',False) and abs(rate-session.get('priorRate',rate))<1e-8)
             candidate = self.pin_reference(candidate, session.get('lastMatchedReference'))
@@ -737,7 +814,7 @@ class TextHub:
             trusted_rate=session.get('rateVerified',False) or candidate is session.get('priorReference') and session.get('priorRateVerified',False) and abs(rate-session.get('priorRate',rate))<1e-8
             movie_end=max(end+12,position+12) if trusted_rate else end+12
             self.clock_window(session,candidate,start,movie_end,rate,intercept)
-            self.event('client_acoustic_lock',referenceId=hashlib.sha256(candidate['page'].encode()).hexdigest(),session=token,epoch=epoch,start=start,end=end,rate=rate,intercept=intercept,anchors=anchors,residualSeconds=residuals,clockRateVerified=session['rateVerified'],clockRateReused=warm_rate,alignmentMethod='semantic_dialogue' if semantic_verified else 'exact_dialogue')
+            self.event('client_acoustic_lock',referenceId=hashlib.sha256(candidate['page'].encode()).hexdigest(),session=token,epoch=epoch,start=start,end=end,rate=rate,intercept=intercept,anchors=anchors,residualSeconds=residuals,clockRateVerified=session['rateVerified'],clockRateReused=warm_rate,alignmentMethod='semantic_dialogue' if semantic_verified else 'sparse_dialogue' if any(a.get('sparseWords') for a in anchors) else 'exact_dialogue')
             if resuming:
                 session['acousticResumeEpoch']=epoch
                 if clock:session['transportAt']=time.time()
@@ -781,7 +858,7 @@ class TextHub:
             for key in ('lastMatchedReference', 'priorReference', 'priorRate',
                         'priorRateVerified', 'priorAsset', 'sourceModel', 'transportAt',
                         'pendingTransport', 'candidateKey', 'acceptedClock',
-                        'editionSwitch', 'clockJump', 'sparseClockProposal'):
+                        'editionSwitch', 'clockJump', 'sparseClockProposal', 'fragmentClocks', 'earlySpeech'):
                 session.pop(key, None)
             session.update(reference=None, intercept=None, rate=1., rateVerified=False,
                            points={}, pendingAnchors={}, unmatchedWindows=0, exhausted=False,

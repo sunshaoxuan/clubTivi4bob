@@ -25,6 +25,24 @@ List<dynamic> reliableDialogueWords(List<dynamic> words) => words.where((word) {
       !RegExp(r'^\s*[\[(].*[\])]\s*$').hasMatch(text);
 }).toList();
 
+/// Short English observations can contribute a gapped phrase or a distinctive
+/// onset. Keep source times intact even when recognition finishes much later.
+List<dynamic> alignmentObservation(
+  List<dynamic> words,
+  List<dynamic> dialogue,
+  String? language,
+) {
+  if (dialogue.length >= 4) return words;
+  if (language != 'en') return const [];
+  final strong = dialogue
+      .where((w) => (w['probability'] as num) >= .75)
+      .toList();
+  if (strong.length >= 3) return strong;
+  return strong
+      .where((w) => RegExp(r'[a-zA-Z]{6,}').hasMatch(w['word'] as String))
+      .toList();
+}
+
 class PcmWindow {
   const PcmWindow(this.start, this.bytes, this.gapSeconds);
   final double start, gapSeconds;

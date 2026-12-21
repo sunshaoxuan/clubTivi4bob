@@ -366,6 +366,132 @@ class ClientClockTests(unittest.TestCase):
                 h.ingest(t,self.observation(h,words=words,serial=2,language='zh-CN'))
             self.assertEqual(h.sessions[t]['language'],'zh-CN')
 
+    def test_discovery_delay_reuses_early_speech_on_heartbeats(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = self.hub(d)
+            token = h.create(h.source, None, 'en', ['clientClockV1'])
+            state = h.sessions[token]
+            candidates, h.candidates = h.candidates, None
+            for i in range(3):
+                words = [dict(word=w, start=j*.25, end=j*.25+.2, probability=.96)
+                         for j, w in enumerate(candidates[0]['tracks']['en'][i]['text'].split()
+                                               + ['other']*5)]
+                h.ingest(token, self.observation(h, start=3+i*3, end=6+i*3,
+                                                serial=i+1, words=words))
+            self.assertEqual(state['unmatchedWindows'], 0)
+            self.assertFalse(state['exhausted'])
+            h.candidates = candidates
+            for i in range(3):
+                h.ingest(token, self.observation(h, serial=4+i, start=18+i, end=19+i))
+            self.assertAlmostEqual(state['intercept'], 100.)
+            self.assertEqual(state['lastWindow']['end'], 21)
+            self.assertFalse(state.get('earlySpeech'))
+
+    def test_discovery_delay_expires_or_clears_on_boundary(self):
+        for change in (dict(ad=True), dict(epoch=2), dict(asset='new'),
+                       dict(start=144, end=145)):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as d:
+                h = self.hub(d)
+                token = h.create(h.source, None, 'en', ['clientClockV1'])
+                candidates, h.candidates = h.candidates, None
+                h.ingest(token, self.observation(h, words=[
+                    dict(word='traveller', start=2, end=3, probability=.97)]))
+                self.assertTrue(h.sessions[token].get('earlySpeech'))
+                h.candidates = candidates
+                with patch('client_clock.align') as match:
+                    h.ingest(token, self.observation(h, serial=2, **change))
+                    match.assert_not_called()
+                self.assertFalse(h.sessions[token].get('earlySpeech'))
+
+    def sparse_movie(self, d):
+        h = self.hub(d)
+        names = 'mountains elephant mystery orchestra passenger lighthouse tomorrow thunderstorm horizon'.split()
+        cues = [dict(index=i+1, start=100+i*12, end=104+i*12,
+                     text=f'{name} behind the wooden bridge') for i, name in enumerate(names)]
+        h.candidates[0]['tracks']['en'] = cues
+        token = h.create(h.source, None, 'en', ['clientClockV1'])
+        def hear(i, *, triple=False, drift=0, **kwargs):
+            start = i*12 + drift
+            parts = ['the', names[i], 'bridge'] if triple else [names[i]]
+            words = [dict(word=w, start=j*.55, end=j*.55+.25, probability=.96)
+                     for j, w in enumerate(parts)]
+            args = dict(start=start, end=start+6, serial=i+1, words=words)
+            args.update(kwargs)
+            h.ingest(token, self.observation(h, **args))
+        return h.sessions[token], hear, cues
+
+    def test_fragmented_english_gapped_cues_require_new_confirmation(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, hear, cues = self.sparse_movie(d)
+            for cue in cues:
+                cue['text'] = 'the ' + cue['text']
+            for i in range(3):
+                hear(i, triple=True)
+            self.assertIsNone(state['reference'])
+            self.assertIn('sparseClockProposal', state)
+            hear(2, triple=True, serial=4, end=35)
+            self.assertIsNone(state['reference'])
+            hear(3, triple=True, serial=5)
+            self.assertAlmostEqual(state['intercept'], 100.)
+
+    def test_fragmented_english_delayed_words_project_to_viewer_position(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, hear, cues = self.sparse_movie(d)
+            cues.append(dict(index=10, start=215, end=219, text='At the current position'))
+            for i in range(8):
+                hear(i, position=i*12+32)
+                if i < 3:
+                    self.assertIsNone(state['reference'])
+            self.assertTrue(state['rateVerified'])
+            self.assertAlmostEqual(state['intercept'], 100.)
+            window = state['windows'][-1]
+            self.assertGreater(window['end'], 116)
+            self.assertEqual(window['tracks'][0]['cues'][-1]['start'], 115)
+
+    def test_fragmented_english_mixed_confidence_and_timing_jitter(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, hear, cues = self.sparse_movie(d)
+            for i, (confidence, onset) in enumerate(((.777, 1.34), (.843, 1.32),
+                                                       (.904, 1.32), (.88, 1.38))):
+                hear(i, words=[dict(word=cues[i]['text'].split()[0], start=onset,
+                                    end=onset+.2, probability=confidence)])
+            self.assertAlmostEqual(state['intercept'], 98.67)
+            self.assertFalse(state['rateVerified'])
+
+    def test_fragmented_english_confirmation_cannot_cross_track_replacement(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, hear, cues = self.sparse_movie(d)
+            for i in range(3):
+                hear(i)
+            self.assertIn('sparseClockProposal', state)
+            cues[0]['text'] = 'a different version'
+            for i in range(3, 6):
+                hear(i)
+            self.assertIsNone(state['reference'])
+            hear(6)
+            self.assertAlmostEqual(state['intercept'], 100.)
+
+    def test_fragmented_english_rejects_ambiguous_or_stale_evidence(self):
+        for mode in ('duplicate', 'epoch', 'ad', 'asset', 'drift', 'replacement', 'weak'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
+                state, hear, cues = self.sparse_movie(d)
+                if mode == 'duplicate':
+                    cues.extend([{**c, 'index': c['index']+20, 'start': c['start']+200,
+                                  'end': c['end']+200} for c in cues[:4]])
+                for i in range(4):
+                    args = {}
+                    if mode == 'replacement' and i == 2:
+                        cues[0]['text'] = 'a completely different cut'
+                    if mode == 'epoch' and i >= 2: args['epoch'] = 2
+                    if mode == 'asset' and i >= 2: args['asset'] = 'other'
+                    if mode == 'ad' and i == 2: args.update(ad=True, words=[])
+                    if mode == 'drift': args['drift'] = i*2
+                    if mode == 'weak':
+                        args['words'] = [dict(word=cues[i]['text'].split()[0], start=0, end=.3, probability=.76)]
+                    hear(i, **args)
+                self.assertIsNone(state['reference'])
+                self.assertNotIn('sparseClockProposal', state)
+
     def test_sparse_proposal_requires_later_window_with_a_fresh_cue(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = self.hub(directory)

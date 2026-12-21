@@ -1106,22 +1106,26 @@ class ClientAudioSubtitles {
         final end = start + bytes.length / 32000;
         // Empty/effects-only windows consume capture time, never a text-match
         // request. The next overlapping window keeps collecting dialogue.
-        if (dialogue.length < 4) return;
-        if (_ad == false && asset == _asset) {
-          _lastSpeech = (
-            start: start,
-            end: end,
-            words: words,
-            epoch: epoch,
-            asset: asset,
-            audioLanguage: audioLanguage,
-            programmeKey: _programme?['key'],
-          );
-        }
+        final observation = alignmentObservation(
+          words,
+          dialogue,
+          audioLanguage,
+        );
+        if (observation.isEmpty || _ad != false || asset != _asset) return;
+
+        _lastSpeech = (
+          start: start,
+          end: end,
+          words: observation,
+          epoch: epoch,
+          asset: asset,
+          audioLanguage: audioLanguage,
+          programmeKey: _programme?['key'],
+        );
         await _observe(
           start,
           end,
-          words,
+          observation,
           epoch,
           asset,
           false,

@@ -38,7 +38,7 @@ def acoustic_norm(text):
             for part in expansions.get(token, token).split()]
 
 
-def sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, existing):
+def sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, existing, fragments=None):
     """Require unique cue placements from ordered words with gaps and matching times."""
     starts = {}
     for index, token in enumerate(asr):
@@ -79,11 +79,37 @@ def sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, existing):
     for anchor in possible:
         if anchor.get('sparseWords'):
             cue_candidates.setdefault(anchor['asrStart'], set()).add(anchor['cue'])
+    if fragments is not None:
+        # Only a cue onset has an independent time in SRT. A lone word
+        # elsewhere in the line cannot establish that time.
+        counts = Counter(token for values in cue_words.values() for token in values)
+        for cue in cues:
+            values = cue_words[cue['index']]
+            if not values or '♪' in cue['text'] or cue['index'] in anchored:
+                continue
+            first = values[0]
+            if len(first) < 6 or counts[first] != 1:
+                continue
+            for index in starts.get(first, ()):
+                word = owners[index]
+                if (word['end'] <= word['start']
+                        or acoustic_norm(word['word']) != [first]):
+                    continue
+                observed = timeline + word['start']
+                if observed not in cue_candidates:
+                    fragments.append(dict(cue=cue['index'], subtitleStart=cue['start'],
+                        asrStart=observed, offset=cue['start'] - rate * observed,
+                        words=1, confidence=word['probability'], sparseWords=True))
+        fragments.extend(a for a in possible if a.get('sparseWords')
+                         and len(cue_candidates[a['asrStart']]) == 1)
+    return consistent_sparse_group([a for a in possible if not a.get('sparseWords')
+                                    or len(cue_candidates[a['asrStart']]) == 1])
+
+
+def consistent_sparse_group(possible):
+    """Reject competing placements, even when they cross window boundaries."""
     groups = {}
-    ordered = sorted(
-        (a for a in possible if not a.get('sparseWords') or len(cue_candidates[a['asrStart']]) == 1),
-        key=lambda anchor: anchor['offset'],
-    )
+    ordered = sorted(possible, key=lambda anchor: anchor['offset'])
     offsets = [anchor['offset'] for anchor in ordered]
     for center in offsets:
         first = bisect_right(offsets, center - .55)
@@ -137,7 +163,7 @@ def short_cue_clock_cluster(anchors, fresh_ids=None):
     return best
 
 
-def align(words, cues, timeline, *, rate=1., language='en'):
+def align(words, cues, timeline, *, rate=1., language='en', fragments=None):
     def tokenize(text):
         if language == 'en':
             return acoustic_norm(text)
@@ -244,7 +270,7 @@ def align(words, cues, timeline, *, rate=1., language='en'):
     if short_cluster:
         return statistics.median(a['offset'] for a in short_cluster), short_cluster
     if language == 'en':
-        sparse = sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, anchors)
+        sparse = sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, anchors, fragments)
         if sparse:
             return statistics.median(a['offset'] for a in sparse), sparse
     return None, anchors

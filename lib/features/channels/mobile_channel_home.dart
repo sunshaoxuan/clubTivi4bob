@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/bobtv_palette.dart';
 import '../../core/i18n/app_language.dart';
+import '../../core/logo_image.dart';
 import '../../core/server_image.dart';
 import '../../core/server_egress.dart';
 import 'channel_logo_surface.dart';
@@ -69,6 +70,7 @@ class MobileChannelHome extends StatefulWidget {
     this.country = '',
     this.currentId,
     this.currentName,
+    this.onShown,
     this.programme,
     this.loading = false,
     this.muted = false,
@@ -83,6 +85,9 @@ class MobileChannelHome extends StatefulWidget {
   final Future<void> Function(String)? onChannelActions;
   final Widget video;
   final List<MobileChannelItem> channels;
+
+  /// Called with the ID of each channel card that is built.
+  final void Function(String id)? onShown;
   final Map<String, String> sources;
   final List<String> categories;
   final String category;
@@ -606,7 +611,10 @@ class _MobileChannelHomeState extends State<MobileChannelHome>
                         mainAxisExtent: 112 * scale.clamp(1, 2.5),
                       ),
                       itemCount: visible.length,
-                      itemBuilder: (context, index) => _card(visible[index]),
+                      itemBuilder: (context, index) {
+                        widget.onShown?.call(visible[index].id);
+                        return _card(visible[index]);
+                      },
                     );
                   },
                 ),
@@ -714,7 +722,7 @@ class _MobileChannelHomeState extends State<MobileChannelHome>
                                       channel.logoImage ??
                                       ((channel.logoUrl?.isNotEmpty ?? false)
                                           ? ResizeImage(
-                                              NetworkImage(
+                                              LogoImage(
                                                 ServerEgress.imageUrl(
                                                   channel.logoUrl!,
                                                 ),

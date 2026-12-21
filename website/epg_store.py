@@ -24,11 +24,22 @@ from epg_ingest import NoRedirect
 from process_channel_inventory import _HTTPHandler, _HTTPSHandler
 from urllib.request import build_opener, ProxyHandler
 from snapshot_retention import mark_activated
+from epg_programme_pack import channel_list, encode, pack_path, prune_packs, write_pack
 
 NODES = ('https://bobtv.briconbric.com', 'https://cndrp.com/bobtv')
 # Released clients reject any row more than 48 hours old at import time.
 # Leave time for the immutable snapshot to be downloaded after publication.
 PUBLIC_HISTORY_SECONDS = 47 * 3600
+# Limits of the complete snapshot, enforced by every released client. Clients that
+# read single channels are not bound by them, so a guide that outgrows them is
+# shortened in the snapshot only and publication goes on.
+SNAPSHOT_PROGRAMMES = 200000
+SNAPSHOT_DECODED = 32 * 1024 * 1024
+SNAPSHOT_COMPRESSED = 8 * 1024 * 1024
+# Days ahead and seconds back, tried in this order.
+SNAPSHOT_WINDOWS = (*((days, PUBLIC_HISTORY_SECONDS) for days in (14, 7, 5, 4, 3, 2, 1)),
+                    (1, 86400), (1, 6 * 3600), (1, 0))
+MAX_PROGRAMMES = 1000000
 # Schedules from general public guides, matched by exact station name.
 PUBLIC_GUIDE_POLICY = 'public_guide_exact_name_v1'
 
@@ -487,7 +498,7 @@ def build_payload(conn, now=None, runway=0):
                 'provenance': {**own, **approval} if own else approval})
     if not channels or not programmes:
         raise EpgError('no_publishable_current_future_data')
-    if len(channels) > 10000 or len(programmes) > 200000:
+    if len(channels) > 10000 or len(programmes) > MAX_PROGRAMMES:
         raise EpgError('publication_size_limit')
     sources = {c['sourceId'] for c in channels}
     attributions = [{'sourceId': row['source_id'], **json.loads(row['metadata'])}
@@ -501,6 +512,45 @@ def _node_fetch(url):
     opener = build_opener(ProxyHandler({}), NoRedirect(), _HTTPHandler(),
                           _HTTPSHandler(), ReadAuthHandler())
     return fetch({'url': url}, opener=opener)[0]
+
+
+def complete_snapshot(payload, now, runway=0):
+    """The guide as one file for released clients, with as much of it as their limits allow."""
+    reason = 'publication_size_limit'
+    for days, back in SNAPSHOT_WINDOWS:
+        end, seen, kept = now + days * 86400, {}, []
+        # Rows of a channel are in time order. Clients refuse a guide in which any
+        # channel has nothing to come, so its first later programme always stays.
+        for row in payload['programmes']:
+            if row['stopUtc'] <= now - back:
+                continue
+            if row['startUtc'] <= end or not seen.get(row['channelId']):
+                kept.append(row)
+            seen[row['channelId']] = seen.get(row['channelId']) or row['startUtc'] > now + runway
+        if len(kept) > SNAPSHOT_PROGRAMMES:
+            reason = 'publication_size_limit'
+            continue
+        if len(kept) == len(payload['programmes']):
+            guide = payload
+        else:
+            core = {**{key: value for key, value in payload.items() if key != 'version'}, 'programmes': kept}
+            guide = {**core, 'version': 'epg-' + fingerprint(core)}
+        raw = encode(guide)
+        if len(raw) > SNAPSHOT_DECODED:
+            reason = 'publication_decoded_limit'
+            continue
+        compressed = gzip.compress(raw, mtime=0)
+        if len(compressed) <= SNAPSHOT_COMPRESSED:
+            return guide, compressed
+        reason = 'publication_compressed_limit'
+    raise EpgError(reason)
+
+
+def _valid_channel_list(manifest):
+    value = manifest.get('channelList')
+    return value is None or (isinstance(value, dict) and set(value) == {'sha256', 'compressedBytes'}
+        and isinstance(value['sha256'], str) and re.fullmatch(r'[a-f0-9]{64}', value['sha256']) is not None
+        and type(value['compressedBytes']) is int and 1 <= value['compressedBytes'] <= SNAPSHOT_COMPRESSED)
 
 
 def active_manifest(conn):
@@ -528,6 +578,7 @@ def active_manifest(conn):
                 or any(type(manifest.get(key)) is not int or not low <= manifest[key] <= high
                     for key,low,high in (('compressedBytes',1,8*1024*1024),('channelCount',1,10000),
                         ('programmeCount',1,200000),('coverageStartUtc',0,4102444800),('coverageEndUtc',0,4102444800)))
+                or not _valid_channel_list(manifest)
                 or manifest['coverageEndUtc'] <= manifest['coverageStartUtc']
                 or not isinstance(manifest.get('generatedAt'),str) or not manifest['generatedAt'].endswith('Z')):
             raise ValueError('invalid receipt')
@@ -575,20 +626,24 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_chan
         import fcntl
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         approval_state = approval_fingerprint(conn)
-        payload = build_payload(conn, now, runway)
-        if len(payload['channels']) < minimum_channels:
+        full = build_payload(conn, now, runway)
+        if len(full['channels']) < minimum_channels:
             raise EpgError('coverage_drop_held')
-        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()
-        if len(raw) > 32 * 1024 * 1024:
-            raise EpgError('publication_decoded_limit')
-        compressed = gzip.compress(raw, mtime=0)
-        if len(compressed) > 8 * 1024 * 1024:
-            raise EpgError('publication_compressed_limit')
+        payload, compressed = complete_snapshot(full, now, runway)
         digest = hashlib.sha256(compressed).hexdigest()
+        listed = channel_list(full)
+        channels = {'sha256': hashlib.sha256(listed).hexdigest(), 'compressedBytes': len(listed)}
         previous = active_manifest(conn)
-        if previous is not None and previous['sha256'] == digest:
+        if (previous is not None and previous['sha256'] == digest and previous.get('channelList') == channels
+                and pack_path(directory, digest).is_file()):
             return {**previous, 'changed': False}
         mark_activated(directory, digest)
+        mark_activated(directory, channels['sha256'])
+        # Served by the same address and rules as the snapshot, which is proven below.
+        list_file = directory / 'snapshots' / (channels['sha256'] + '.json.gz')
+        if not list_file.exists() or list_file.read_bytes() != listed:
+            _atomic_write(list_file, listed)
+        write_pack(directory, digest, full)
         snapshot = directory / 'snapshots' / (digest + '.json.gz')
         if not snapshot.exists() or hashlib.sha256(snapshot.read_bytes()).hexdigest() != digest:
             _atomic_write(snapshot, compressed)
@@ -605,7 +660,7 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_chan
                 raise EpgError('public_snapshot_content_mismatch')
             proofs.append({'node': node, 'sha256': digest, 'programmeCount': len(payload['programmes'])})
         manifest = {'schemaVersion': 1, 'version': payload['version'], 'sha256': digest,
-            'snapshotUrl': snapshot_url, 'compressedBytes': len(compressed),
+            'snapshotUrl': snapshot_url, 'compressedBytes': len(compressed), 'channelList': channels,
             'channelCount': len(payload['channels']), 'programmeCount': len(payload['programmes']),
             'generatedAt': datetime.fromtimestamp(now, timezone.utc).isoformat().replace('+00:00', 'Z'),
             'coverageStartUtc': min(p['startUtc'] for p in payload['programmes']),
@@ -618,7 +673,7 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_chan
             raise EpgError('approval_changed_during_publication')
         # The same window as above: with many channels some row leaves it every minute.
         # Channels that run out meanwhile are caught by the coverage deadline below.
-        if build_payload(conn, now, runway)['version'] != payload['version']:
+        if build_payload(conn, now, runway)['version'] != full['version']:
             raise EpgError('data_changed_during_publication')
         coverage_deadline = _coverage_deadline(payload, preflight_now)
         with conn:
@@ -635,6 +690,7 @@ def publish(conn, directory, *, now=None, node_fetcher=_node_fetch, minimum_chan
                 (audit.lastrowid, json.dumps(manifest, separators=(',', ':'))))
             conn.execute('INSERT INTO epg_publication_state VALUES(1,?) ON CONFLICT(id) DO UPDATE SET audit_id=excluded.audit_id',
                 (audit.lastrowid,))
+        prune_packs(directory, digest)
         last = {}
         for p in payload['programmes']:
             last[p['channelId']] = max(last.get(p['channelId'], 0), p['startUtc'])

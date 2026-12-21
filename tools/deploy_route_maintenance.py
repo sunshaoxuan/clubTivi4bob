@@ -19,13 +19,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = 'root@ccnode.briconbric.com'
-PREVIOUS = '218f8776'  # what the server runs now; raise it after each deployment
+PREVIOUS = '0dcee2f0'  # what the server runs now; raise it after each deployment
 # Files the server took from another commit. Empty this after a deployment has replaced them.
 LIVE = {}
 CATALOG = ('route_liveness.py', 'process_channel_inventory.py', 'public_source_catalog.py', 'add_route_leads.py')
 WEBSITE = ('admin_console.py', 'admin_console.html', 'admin_console.js', 'admin_console.css',
            'route_lead_review.py', 'route_lead_review.js', 'route_lead_review.css')
-EPG = ('epg_coverage.py', 'epg_coverage_gaps.py', 'epg_discovery.py', 'epg_guide_index.py', 'epg_guide_search.py', 'epg_pluto.py', 'epg_provider_auto.py',
+EPG = ('epg_catalog.py', 'epg_programme_pack.py', 'prune.py', 'snapshot_retention.py', 'epg_coverage.py', 'epg_coverage_gaps.py', 'epg_discovery.py', 'epg_guide_index.py', 'epg_guide_search.py', 'epg_pluto.py', 'epg_provider_auto.py',
        'epg_public_guides.py', 'epg_publish_worker.py', 'epg_rakuten.py', 'epg_rotation_observation.py', 'epg_route_binding.py',
        'epg_runtime_health.py', 'epg_schedule_worker.py', 'epg_site_guides.py', 'epg_store.py')
 GATED = ('source-discovery', 'discovery', 'provider-discovery', 'publisher', 'schedules', 'runtime-health')
@@ -68,7 +68,7 @@ def undo(backup):
   if n.startswith('/opt/'):call('systemctl','daemon-reload')
   Path(n).unlink(missing_ok=True)
   if n.endswith('.conf') and not any(Path(n).parent.iterdir()):Path(n).parent.rmdir()
- call('systemctl','daemon-reload');call('systemctl','restart','bobtv.service')
+ call('systemctl','daemon-reload');call('systemctl','restart','bobtv.service','bobtv-epg-api.service')
 '''
 
 INSTALL = COMMON + r'''
@@ -103,8 +103,8 @@ try:
  # A temporary limit set by hand would override the unit's own.
  Path('/run/systemd/system.control/bobtv-epg-publisher.service.d/50-CPUQuota.conf').unlink(missing_ok=True)
  call('systemctl','daemon-reload');call('systemctl','enable','--now','bobtv-route-supply.timer','bobtv-route-sample.path','bobtv-epg-public-guides.timer','bobtv-epg-guide-index.timer','bobtv-epg-guide-search.timer','bobtv-epg-site-guides.timer')
- call('systemctl','restart','bobtv.service');time.sleep(5)
- now=state('bobtv.service','bobtv-route-supply.timer','bobtv-route-sample.path','bobtv-epg-public-guides.timer','bobtv-epg-guide-index.timer','bobtv-epg-guide-search.timer','bobtv-epg-site-guides.timer')
+ call('systemctl','restart','bobtv.service','bobtv-epg-api.service');time.sleep(5)
+ now=state('bobtv.service','bobtv-epg-api.service','bobtv-route-supply.timer','bobtv-route-sample.path','bobtv-epg-public-guides.timer','bobtv-epg-guide-index.timer','bobtv-epg-guide-search.timer','bobtv-epg-site-guides.timer')
  assert set(now.values())=={'active'},now
 except BaseException:
  undo(backup);print(json.dumps({'rolledBack':str(backup)}));raise

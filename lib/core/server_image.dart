@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'logo_image.dart';
 import 'server_egress.dart';
 
 /// Render-only relay. Original logo URLs remain in the shared inventory.
+/// Loaded logos are kept on the device, see [LogoStore].
 class ServerImage {
   static Image network(
     String url, {
@@ -19,14 +21,16 @@ class ServerImage {
     ImageFrameBuilder? frameBuilder,
     FilterQuality filterQuality = FilterQuality.medium,
     bool gaplessPlayback = false,
-  }) => Image.network(
-    ServerEgress.imageUrl(url),
+  }) => Image(
+    image: ResizeImage.resizeIfNeeded(
+      cacheWidth,
+      cacheHeight,
+      LogoImage(ServerEgress.imageUrl(url)),
+    ),
     key: key,
     width: width,
     height: height,
     fit: fit,
-    cacheWidth: cacheWidth,
-    cacheHeight: cacheHeight,
     color: color,
     colorBlendMode: colorBlendMode,
     alignment: alignment,

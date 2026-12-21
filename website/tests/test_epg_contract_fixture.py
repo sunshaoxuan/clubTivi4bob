@@ -19,8 +19,12 @@ def normalized(version):
     # gzip's platform header/compressor can vary; compare actual JSON and the
     # non-transport manifest fields rather than assuming identical gzip bytes.
     stable={key:value for key,value in manifest.items() if key not in
-        ('compressedBytes','sha256','snapshotUrl')}
+        ('compressedBytes','sha256','snapshotUrl','channelList')}
+    listed=base64.b64decode(version['channelListBase64'],validate=True)
+    assert manifest['channelList']=={'sha256':hashlib.sha256(listed).hexdigest(),'compressedBytes':len(listed)}
     return {'manifest':stable,'payload':json.loads(gzip.decompress(raw)),
+            'channelList':json.loads(gzip.decompress(listed)),'channelKey':version['channelKey'],
+            'programmes':json.loads(gzip.decompress(base64.b64decode(version['programmesBase64'],validate=True))),
             'checkedAtUtc':version['checkedAtUtc'],'expectedTitles':version['expectedTitles']}
 
 

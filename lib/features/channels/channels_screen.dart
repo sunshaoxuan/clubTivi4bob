@@ -122,7 +122,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
   String _loadStatus = '';
   List<Object?> _loadStatusArgs = const [];
   bool _epgLoading = false;
-  EpgUiRefresh? _epgUiRefresh;
+  EpgUiRefresh? _epgUiRefresh, _programmeArrivals;
   int _epgDataLoadGeneration = 0;
   int _nowPlayingLoadGeneration = 0;
   List<db.Channel> _allChannels = [];
@@ -402,6 +402,23 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
         stack,
       ),
     );
+    _programmeArrivals = EpgUiRefresh(
+      database.programmeArrivals.map((_) {}),
+      () async {
+        if (!mounted) return;
+        final ends = await database.getServerGuideEnds();
+        if (!mounted) return;
+        _epgProgrammeEnds = {..._epgProgrammeEnds, ...ends};
+        await _refreshNowPlaying();
+        // Without a mapped channel in view the call above changes nothing.
+        if (mounted) setState(() {});
+      },
+      onError: (error, stack) => AppDiagnostics.instance.recordError(
+        'channel_programme_arrival',
+        error,
+        stack,
+      ),
+    );
     void debouncedReload() {
       _categoryCache.invalidate();
       _countryCache.invalidate();
@@ -638,6 +655,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     unawaited(_epgRouteSubscription?.cancel());
     _routeRecovery.dispose();
     _epgUiRefresh?.dispose();
+    _programmeArrivals?.dispose();
     _inlineProgrammePreview.removeListener(_onInlineProgrammeChanged);
     _inlineProgrammePreview.dispose();
     _searchController.dispose();
@@ -1304,7 +1322,10 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       nowPlaying = await database.getNowPlaying(epgChannelIds.toList());
     }
 
-    final programmeEnds = await database.getEpgProgrammeCoverageEnds();
+    final programmeEnds = {
+      ...await database.getEpgProgrammeCoverageEnds(),
+      ...await database.getServerGuideEnds(),
+    };
     if (!mounted || generation != _epgDataLoadGeneration) return;
     setState(() {
       _nowPlaying = nowPlaying;
@@ -3504,6 +3525,17 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     return match.isNotEmpty ? match.first.title : null;
   }
 
+  /// What is on now for a channel on screen, fetched if it is not stored.
+  String? _shownNowPlaying(db.Channel channel) {
+    _needProgrammes(channel);
+    return _getChannelNowPlaying(channel);
+  }
+
+  void _needProgrammes(db.Channel channel) {
+    final epgId = _getEpgId(channel);
+    if (epgId != null) ref.read(databaseProvider).programmeLoader?.need(epgId);
+  }
+
   bool _hasProgrammeGuide(db.Channel channel) {
     final end = _epgProgrammeEnds[_getEpgId(channel)];
     if (end == null) return false;
@@ -4022,6 +4054,14 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
             const EpgSyncNotice(),
             Expanded(
               child: MobileChannelHome(
+                onShown: (id) {
+                  final index = ChannelListIdentity.indexOf(
+                    _filteredChannels,
+                    id,
+                    (channel) => channel.id,
+                  );
+                  if (index >= 0) _needProgrammes(_filteredChannels[index]);
+                },
                 video: _previewChannel == null
                     ? const Center(
                         child: Icon(Icons.tv, size: 64, color: Colors.white24),
@@ -4052,7 +4092,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
                     : _channelDisplayName(_previewChannel!),
                 programme: _previewChannel == null
                     ? null
-                    : _getChannelNowPlaying(_previewChannel!),
+                    : _shownNowPlaying(_previewChannel!),
                 loading: _categoryLoading,
                 muted: _volume == 0,
                 playing: service.player.state.playing,
@@ -4375,6 +4415,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
       fallbackId: _getEpgId(channel),
     );
     if (epgId == null) return [];
+    await database.programmeLoader?.ensure(epgId);
     return database.getUpcomingProgrammes(
       epgChannelId: epgId,
       at: DateTime.now().subtract(
@@ -4636,7 +4677,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
 
   Widget _buildSimplePreview() {
     final channel = _previewChannel;
-    final nowPlaying = channel == null ? null : _getChannelNowPlaying(channel);
+    final nowPlaying = channel == null ? null : _shownNowPlaying(channel);
     return Container(
       decoration: _simpleSurfaceDecoration(),
       padding: const EdgeInsets.all(8),
@@ -7702,7 +7743,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
                                     ),
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                if (_getChannelNowPlaying(channel) != null)
+                                if (_shownNowPlaying(channel) != null)
                                   Text(
                                     _getChannelNowPlaying(channel)!,
                                     style: const TextStyle(
@@ -8471,7 +8512,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     final primary = members.isNotEmpty ? members.first : null;
     String? epgText;
     for (final m in members) {
-      epgText = _getChannelNowPlaying(m);
+      epgText = _shownNowPlaying(m);
       if (epgText != null) break;
     }
     // Check if any member of this group is currently playing

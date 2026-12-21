@@ -24,6 +24,10 @@
         "sha256": "293fc474a6cbaef36746f49377d901b504ae69e41a1b36675fa628c6ab00c54b",
         "snapshotUrl": "/api/v1/epg/snapshots/293fc474a6cbaef36746f49377d901b504ae69e41a1b36675fa628c6ab00c54b.json.gz",
         "compressedBytes": 573,
+        "channelList": {
+          "sha256": "31427efe34e9a0d2b402cb209b721f4f21e1dea59fc8b05ae6afc1828967e160",
+          "compressedBytes": 375
+        },
         "channelCount": 1,
         "programmeCount": 2,
         "generatedAt": "2026-10-16T00:00:00Z",
@@ -31,6 +35,9 @@
         "coverageEndUtc": 1792116000
       },
       "compressedBase64": "H4sIAAAAAAACA+VUy27bMBD8FYFnP0S95Z5So0ULBDk0SIGi6GFJrmyiFKlSlBEnyL93FSmJnb4+oDftcGd3OLviPZN7sBZNzzZf75mEAMbtPiq0QYfjB+j3bMMSKSQqHkPBIatEU1Vlw2PB6wyqLBYpQJ2UKpUNlJCXeZPWuZI1NgmWPBEyZwsmnW00VZXINnwVj8Bggz9unSKEba8oBztqTEGjb8PgkRB9Ei5noQRbaEfS9dGGPQYto/fPDOf1Tlsw2yn5VT2PO+3s1NMOxixY7wYv8Szt4duCKfLhIgSvxRCIMZkDL8CNN8TYh9D1m/V6Zq7wFtrO4Mr53Zq6GS3R9nieKz1C0AeUrm2p8GPunNivxXHZwzpbxSO9dUo3miZC/a4cXfP8ztb5Foy+ezyPZgmRs+b4JiL52EdgFeFoVB/1gQLwSt+hWlHtfg8eL4z+jp/wx6A9kgHBD/hbQ57ASxBozjTMwlV06l3n3c5D2+K8Ur9O4mSUf58XlTqghcetIf+7MYZRQpJWuapU0SQqTeqMs2lkl5OecaG20dsvy+uLiMw8P3x3mPbw3yN8vshypC879K3ue3KbPfzJpwA+3ARJO17WCY/zJI5H1HUvIE+yEaTfy4xC59WNDujH0jRAcnHxX9s2O/TKtiI+te0Kb8PZ1vVyjy18nlwkzoIdnr7Hh2WJlai5gCJXRZqgKLAuVC5TIbiMyyrNOM9ASN6UsUjKAhW9ZUmV5kmDShVYpezhJ+0uUeMrBQAA",
+      "channelListBase64": "H4sIAAAAAAACA21Ry07DMBD8lcjnNo8+SFtOVSUEEuoBBBfEYWNvmhWOXWwHNa3672xpgAZx3PHM7Oz4IGQFxqD2YvFyEBICaLu5U2gChfYWfCUWYiQLiSpL4SqDyawoZ7O8zNIim09gNkmLMcB8lKuxLCGHaT4tx/OpknMsR5hno0JOxUBIa0piV4likcXpCWhMcO3KKkbEas0c3PJiHkrahcYhI3QxDrugDBuoT6LH1oQKA8no5kdhHW3IgF6dyX/8HG7ImvNO02g9EN42TmKPdnwdCMU9LENwVDSBFedy4Bd4cpoVVQhbv0iSThnjDuqtxti6TcLbNEk0Hvtc6RACfaC0dc3GX9yO6JOiHXpIJnF6ktdWUUn8I7xvbfnM/s3Guho07b/eoy5CZI1uryOOjz4CoxhHrXzkAw/gFO1RxeztK3C41PSGD/jekEMuILgG/y3kG7yHAnUvQxdcRZfdeVlhDc/oPAfj3z5+Aro29JpkAgAA",
+      "channelKey": "6b79abe9f50da755cb333dcbf193ad91",
+      "programmesBase64": "H4sIAAAAAAAAA+WQy2rDMBBFf8XMOk4s2ZYfuza0UCjdlBRK6UKWxo7AloysmEDIv1ciSR/JJ3Q3ujP3zOgeYLSms3wYcIL6AK3au53FWGy51thD/XGAc/0kob7pL8BY1SnN+/XtlO96+oyaa4GBzsfw5h4LNC1zWUrWUpnSKiN+VnLHn5VAPflhWK+j+/f49S7Klsnf5sOsJHrixgbQ1rlxqler884l7vkw9rg0tlt9/y0O9nhEO6hpUkbDcQGT2VmBV/dOjlu3cQJqUlSUJDlNkqCa8UckNAuiU64Phz6ezNGMNqAjo9Hj/3Vs54SuYmPJ79hecO+iC+H4GchiiwN/O8XoTQuYLzXg2MVYNhVpOMslSyk2DCsmc5E2DRFJUaYZIRlvBGmLpKEFQ9nygpZpTluUkmGZwvELBo5bIu4CAAA=",
       "expectedTitles": [
         "Fixture version one",
         "Next fixture"
@@ -44,6 +51,10 @@
         "sha256": "5f768cbd3e164f7276a93019e6462b58cd4d55ccc0d3357e765dc0dd8ef2897d",
         "snapshotUrl": "/api/v1/epg/snapshots/5f768cbd3e164f7276a93019e6462b58cd4d55ccc0d3357e765dc0dd8ef2897d.json.gz",
         "compressedBytes": 573,
+        "channelList": {
+          "sha256": "31427efe34e9a0d2b402cb209b721f4f21e1dea59fc8b05ae6afc1828967e160",
+          "compressedBytes": 375
+        },
         "channelCount": 1,
         "programmeCount": 2,
         "generatedAt": "2026-10-16T00:15:00Z",
@@ -51,6 +62,9 @@
         "coverageEndUtc": 1792116000
       },
       "compressedBase64": "H4sIAAAAAAACA+VUy27bMBD8FYFnP/S0JPeUGi1aIMihQQoERQ8rcmkTpUiVpNw4Qf69K0tJ7PT1Ab1phzu7w9kVHxjfgTGoPVt/eWAcAmi7/SjQBBUOH8Dv2JqlvOEokhhWCeRVI6uqlEncJHUOVR43GUCdliLjEkooykJmdSF4jTLFMkkbXrAZ49ZIRVU5snWyiAegN8EdNlYQwjZXlIMdNaZAqrvQOyREnYTzSSjBBtqBdH0wYYdB8ej9M8M6tVUG9GZMflXP4VZZM/Y0vdYz5m3vOJ6lPX6dMUE+XITgVNMHYozmwAtw4zQxdiF0fr1cTswF3kHbaVxYt11SN604Go/nudwhBLVHbtuWCh9zp0S/bA5zD8t8EQ/01golFU2E+l1Zuub5nY11LWh1fzyPJgmRNfrwJiL56CMwgnDUwkc+UABOqHsUC6rtd+DwQqtv+Am/98ohGRBcj7815Am8hAb1mYZJuIhOveuc3TpoW5xW6tdJnIzy7/OiUns0cNwa8r8bYhgkpFlViEqsZCqytM4TNo7sctQzLNQmens7v76IyMzzw3f7cQ//PcLni8wH+rxD1yrvyW32+CefArhwEzjteFmnSVykcTygtnsBkzQfQPq99CB0Wt1oj24oHYUflsr/17ZNDr2ybRWf2naFd+Fs6zzfYQufRxeJM2P7p+/hYZnnMl2VdSybsolR5MkKk7qhtykr6izPqrKAHLGosqKSeZ7IDIZciYiNAMhEzh5/AhPVlGIrBQAA",
+      "channelListBase64": "H4sIAAAAAAACA21Ry07DMBD8lcjnNo8+SFtOVSUEEuoBBBfEYWNvmhWOXWwHNa3672xpgAZx3PHM7Oz4IGQFxqD2YvFyEBICaLu5U2gChfYWfCUWYiQLiSpL4SqDyawoZ7O8zNIim09gNkmLMcB8lKuxLCGHaT4tx/OpknMsR5hno0JOxUBIa0piV4likcXpCWhMcO3KKkbEas0c3PJiHkrahcYhI3QxDrugDBuoT6LH1oQKA8no5kdhHW3IgF6dyX/8HG7ImvNO02g9EN42TmKPdnwdCMU9LENwVDSBFedy4Bd4cpoVVQhbv0iSThnjDuqtxti6TcLbNEk0Hvtc6RACfaC0dc3GX9yO6JOiHXpIJnF6ktdWUUn8I7xvbfnM/s3Guho07b/eoy5CZI1uryOOjz4CoxhHrXzkAw/gFO1RxeztK3C41PSGD/jekEMuILgG/y3kG7yHAnUvQxdcRZfdeVlhDc/oPAfj3z5+Aro29JpkAgAA",
+      "channelKey": "6b79abe9f50da755cb333dcbf193ad91",
+      "programmesBase64": "H4sIAAAAAAAAA+WQy2rDMBBFf8XMOk5sPfzataGFQummpFBKF2Nr7Aj8QlbcQMi/VyLpK/mE7kZz75wZ3QOMZmgMdh1NUByg1nu7MxRWW+x7aqF4O8C5flBQXOkLGIxudI/t+trlVEefqce+Ik/H0b/RYYHxTKpMJTVTnOUidl6FFh91Rf3kzLBeB7ev4fNNIJbRX/Fu1ooccWM8aGvtOBWr1XnnkvbYjS0tB9Osvv8W+vFwJNPpadJDD8cFTMPOVHRx72TR2I2toIjTnMWRZFHku8P404yZ8E2rbesPvT8NBzMZjw7sx+Dw/zq2c0IXsSXR79ieaG+DL8Lx3ZOrLXX4corRDS1g/qqBxiYUNUvSPKrLtIxIiTihOC/LSnKZc8GzVKIgkhmXWS1EXHP03pqISoXIlYDjJ58NAGXuAgAA",
       "expectedTitles": [
         "Fixture version two",
         "Next fixture"

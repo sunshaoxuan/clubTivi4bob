@@ -22,7 +22,12 @@ class _PublishedFixtureApi extends BobTvApiClient {
   @override
   Future<ServerEpgManifest?> fetchEpgManifest() async {
     checks++;
-    return ServerEpgManifest.parse(versions[index]['manifest']);
+    // As from a server that offers only the complete guide; channel lists are
+    // covered by server_epg_on_demand_test.dart.
+    return ServerEpgManifest.parse(
+      Map<String, dynamic>.from(versions[index]['manifest'] as Map)
+        ..remove('channelList'),
+    );
   }
 
   @override

@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from catalog_inventory import DATA
 from epg_store import active_manifest
 from epg_ingest import EpgError
+from epg_programme_pack import KEY, MAX_CHANNELS, read_programmes
 
 from snapshot_retention import SnapshotResponse
 
@@ -109,6 +110,27 @@ def snapshot(digest: str):
             headers={'Cache-Control': 'public, max-age=31536000, immutable'})
     except (EpgError, OSError):
         raise HTTPException(404)
+
+
+@router.get('/programmes')
+def programmes(channels: str = ''):
+    """Programmes of the named channels in the publication that is active now."""
+    keys = sorted(set(channels.split(',')))
+    if len(keys) > MAX_CHANNELS or not all(KEY.fullmatch(key) for key in keys):
+        raise HTTPException(422, 'invalid_channels')
+    headers = {'Cache-Control': 'no-store, max-age=0', 'Pragma': 'no-cache'}
+    try:
+        if not DATABASE.is_file():
+            raise EpgError('publication_snapshot_unavailable')
+        with closing(sqlite3.connect(DATABASE.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)) as conn:
+            value = active_manifest(conn)
+        if value is None:
+            raise EpgError('publication_snapshot_unavailable')
+        body = read_programmes(DIRECTORY, value['sha256'], keys)
+    except (EpgError, sqlite3.Error, OSError, ValueError) as error:
+        _record_manifest_failure(error)
+        return JSONResponse({'error': 'epg_publication_unavailable'}, status_code=503, headers=headers)
+    return Response(body, media_type='application/gzip', headers=headers)
 
 
 @router.get('/observation')

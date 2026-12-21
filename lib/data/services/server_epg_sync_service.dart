@@ -12,6 +12,7 @@ import '../resource_package/resource_package.dart';
 import 'bobtv_api_client.dart';
 import 'epg_refresh_service.dart';
 import 'server_epg_binding.dart';
+import 'server_epg_programme_loader.dart';
 
 class ServerEpgSyncStatus {
   const ServerEpgSyncStatus({
@@ -46,12 +47,24 @@ class ServerEpgSyncService {
     DateTime Function()? now,
     this.pollInterval = const Duration(minutes: 5),
     Future<ServerEpgSnapshot> Function(Map<String, Object>)? decode,
+    Future<ServerEpgSnapshot> Function(Map<String, Object>)? decodeChannels,
+    Future<ServerEpgProgrammes> Function(Map<String, Object>)? decodeProgrammes,
     this.loadRouteCatalog,
     this.requirePlayableChannels = true,
   }) : api = api ?? BobTvApiClient(),
        _ownsApi = api == null,
        _now = now ?? DateTime.now,
-       _decode = decode ?? ((message) => compute(decodeServerEpg, message));
+       _decode = decode ?? ((message) => compute(decodeServerEpg, message)),
+       _decodeChannels =
+           decodeChannels ??
+           ((message) => compute(decodeServerEpgChannels, message)) {
+    loader = ServerEpgProgrammeLoader(
+      database,
+      this.api,
+      now: _now,
+      decode: decodeProgrammes,
+    );
+  }
 
   final db.AppDatabase database;
   final BobTvApiClient api;
@@ -59,6 +72,8 @@ class ServerEpgSyncService {
   final DateTime Function() _now;
   final Duration pollInterval;
   final Future<ServerEpgSnapshot> Function(Map<String, Object>) _decode;
+  final Future<ServerEpgSnapshot> Function(Map<String, Object>) _decodeChannels;
+  late final ServerEpgProgrammeLoader loader;
   final Future<ResourcePackage> Function()? loadRouteCatalog;
   final bool requirePlayableChannels;
   ResourcePackage? _routeCatalog;
@@ -116,6 +131,7 @@ class ServerEpgSyncService {
   void onAppResumed() => unawaited(check(forceVersionCheck: true));
   void onNetworkRestored() {
     if (_disposed) return;
+    loader.retryNow();
     if (_running != null) {
       _recheckAfterReconnect = true;
       return;
@@ -161,6 +177,134 @@ class ServerEpgSyncService {
         : ServerEpgManifest.parse(jsonDecode(row.read<String>('manifest')));
   }
 
+  /// Channels only. Programmes follow for the ones that are shown, and those
+  /// already stored stay valid as long as their channel comes from one source.
+  Future<ServerEpgSnapshot?> _installChannels(
+    ServerEpgManifest manifest,
+    ServerEpgManifest? installed,
+  ) async {
+    final bytes = await api.downloadEpgChannelList(manifest);
+    if (_disposed) return null;
+    final snapshot = await _decodeChannels({
+      'bytes': bytes,
+      'manifest': manifest.json,
+    });
+    if (_disposed) return null;
+    await database.transaction(() async {
+      await _reserveSource();
+      final moved = <String>[];
+      for (final row
+          in await database
+              .customSelect(
+                'SELECT channel_id,metadata FROM server_epg_identities',
+              )
+              .get()) {
+        final id = row.read<String>('channel_id');
+        final old = jsonDecode(row.read<String>('metadata')) as Map;
+        final now = snapshot.identities[id];
+        if (now == null ||
+            now['sourceId'] != old['sourceId'] ||
+            now['originalChannelId'] != old['originalChannelId']) {
+          moved.add(id);
+        }
+      }
+      for (final id in moved) {
+        final epgId = '${serverEpgSourceId}_$id';
+        await database.customStatement(
+          'DELETE FROM epg_programmes WHERE epg_channel_id=?',
+          [epgId],
+        );
+        await database.customStatement(
+          'DELETE FROM server_epg_programme_identities WHERE channel_id=?',
+          [epgId],
+        );
+        await database.customStatement(
+          'DELETE FROM server_epg_programme_cache WHERE channel_id=?',
+          [id],
+        );
+      }
+      if (installed != null) {
+        // What an earlier complete guide left here need not be fetched again.
+        await database.customStatement(
+          '''
+          INSERT OR IGNORE INTO server_epg_programme_cache
+          SELECT substr(epg_channel_id,length(source_id)+2),?,?,MAX(start),MAX(stop)
+          FROM epg_programmes WHERE source_id=? GROUP BY epg_channel_id
+        ''',
+          [
+            installed.version,
+            installed.generatedAt.millisecondsSinceEpoch ~/ 1000,
+            serverEpgSourceId,
+          ],
+        );
+      }
+      await (database.delete(
+        database.epgChannels,
+      )..where((row) => row.sourceId.equals(serverEpgSourceId))).go();
+      await database.upsertEpgChannels([
+        for (final channel in snapshot.guide.channels)
+          db.EpgChannelsCompanion.insert(
+            id: '${serverEpgSourceId}_${channel.id}',
+            sourceId: serverEpgSourceId,
+            channelId: channel.id,
+            displayName: channel.primaryName,
+          ),
+      ]);
+      await _storeIdentities(snapshot);
+      await database.customStatement(
+        'INSERT OR REPLACE INTO server_epg_programme_identity_version VALUES(1,?)',
+        [serverEpgOnDemand],
+      );
+      await _storeReceipt(manifest);
+      await database.updateEpgSourceRefreshTime(serverEpgSourceId);
+      await ServerEpgBinding(database).reconcile();
+    });
+    return snapshot;
+  }
+
+  Future<void> _reserveSource() async {
+    final existing = (await database.getAllEpgSources())
+        .where((source) => source.id == serverEpgSourceId)
+        .firstOrNull;
+    if (existing != null && existing.url != serverEpgManifestUrl) {
+      throw StateError('Reserved EPG source identity collision');
+    }
+    if (existing == null) {
+      await database.upsertEpgSource(
+        db.EpgSourcesCompanion.insert(
+          id: serverEpgSourceId,
+          name: 'BobTV 服务器节目表',
+          url: serverEpgManifestUrl,
+        ),
+      );
+    }
+  }
+
+  Future<void> _storeReceipt(ServerEpgManifest manifest) =>
+      database.customStatement(
+        'INSERT OR REPLACE INTO server_epg_receipt VALUES(1,?)',
+        [jsonEncode(manifest.json)],
+      );
+
+  Future<void> _storeIdentities(ServerEpgSnapshot snapshot) async {
+    await database.customStatement('DELETE FROM server_epg_identities');
+    await database.customStatement('DELETE FROM server_epg_attributions');
+    await database.batch((batch) {
+      for (final entry in snapshot.identities.entries) {
+        batch.customStatement('INSERT INTO server_epg_identities VALUES(?,?)', [
+          entry.key,
+          jsonEncode(entry.value),
+        ]);
+      }
+      for (final credit in snapshot.attributions) {
+        batch.customStatement(
+          'INSERT INTO server_epg_attributions VALUES(?,?)',
+          [credit.sourceId, jsonEncode(credit.json)],
+        );
+      }
+    });
+  }
+
   Future<bool> _check(bool forced) async {
     if (requirePlayableChannels &&
         UserSourcePolicy.enabled &&
@@ -177,6 +321,7 @@ class ServerEpgSyncService {
     ServerEpgManifest? installed;
     try {
       installed = await _installed();
+      await loader.evict();
       _attributions = List.unmodifiable(
         (await database
                 .customSelect(
@@ -229,7 +374,26 @@ class ServerEpgSyncService {
               'SELECT version FROM server_epg_programme_identity_version WHERE id=1',
             )
             .getSingleOrNull();
-        if (installed?.version != manifest.version ||
+        final onDemand =
+            programmeReceipt?.read<String>('version') == serverEpgOnDemand;
+        if (manifest.offersChannels) {
+          if (!onDemand ||
+              installed?.channelListSha256 != manifest.channelListSha256) {
+            if (!state.value.syncing) {
+              state.value = _status('syncing', installed);
+            }
+            final snapshot = await _installChannels(manifest, installed);
+            if (snapshot == null) return false;
+            installed = manifest;
+            _attributions = snapshot.attributions;
+            changed = true;
+            loader.changed();
+          } else if (installed?.version != manifest.version) {
+            await _storeReceipt(manifest);
+            installed = manifest;
+            loader.changed();
+          }
+        } else if (installed?.version != manifest.version ||
             programmeReceipt?.read<String>('version') != manifest.version) {
           if (!state.value.syncing) {
             state.value = _status('syncing', installed);
@@ -256,34 +420,17 @@ class ServerEpgSyncService {
             }
           }
           await database.transaction(() async {
-            final existing = (await database.getAllEpgSources())
-                .where((source) => source.id == serverEpgSourceId)
-                .firstOrNull;
-            if (existing != null && existing.url != serverEpgManifestUrl) {
-              throw StateError('Reserved EPG source identity collision');
-            }
-            if (existing == null) {
-              await database.upsertEpgSource(
-                db.EpgSourcesCompanion.insert(
-                  id: serverEpgSourceId,
-                  name: 'BobTV 服务器节目表',
-                  url: serverEpgManifestUrl,
-                ),
-              );
-            }
+            await _reserveSource();
             await (database.delete(
               database.epgChannels,
             )..where((row) => row.sourceId.equals(serverEpgSourceId))).go();
             await EpgRefreshService(
               database,
             ).importParsed(serverEpgSourceId, snapshot.guide, at: commitAt);
-            await database.customStatement('DELETE FROM server_epg_identities');
-            for (final entry in snapshot.identities.entries) {
-              await database.customStatement(
-                'INSERT INTO server_epg_identities VALUES(?,?)',
-                [entry.key, jsonEncode(entry.value)],
-              );
-            }
+            await _storeIdentities(snapshot);
+            await database.customStatement(
+              'DELETE FROM server_epg_programme_cache',
+            );
             await database.customStatement(
               'DELETE FROM server_epg_programme_identities',
             );
@@ -304,19 +451,7 @@ class ServerEpgSyncService {
               'INSERT OR REPLACE INTO server_epg_programme_identity_version VALUES(1,?)',
               [manifest.version],
             );
-            await database.customStatement(
-              'INSERT OR REPLACE INTO server_epg_receipt VALUES(1,?)',
-              [jsonEncode(manifest.json)],
-            );
-            await database.customStatement(
-              'DELETE FROM server_epg_attributions',
-            );
-            for (final credit in snapshot.attributions) {
-              await database.customStatement(
-                'INSERT INTO server_epg_attributions VALUES(?,?)',
-                [credit.sourceId, jsonEncode(credit.json)],
-              );
-            }
+            await _storeReceipt(manifest);
             await ServerEpgBinding(database).reconcile();
           });
           installed = manifest;
@@ -381,6 +516,9 @@ class ServerEpgSyncService {
     if (_disposed) return;
     final now = _now().toUtc();
     if (epgChannelId != null) {
+      // Not fetched yet is no reason to report the channel as lacking a guide.
+      await loader.ensure(epgChannelId);
+      if (_disposed) return;
       final at = programmeAt ?? now;
       final programmes = await database.getUpcomingProgrammes(
         epgChannelId: epgChannelId,
@@ -477,7 +615,7 @@ class ServerEpgSyncService {
   /// Stop scheduling work and join every operation that can still use the DB.
   Future<void> shutdown() async {
     dispose();
-    await Future.wait<Object?>([?_running]);
+    await Future.wait<Object?>([?_running, loader.idle()]);
   }
 
   void dispose() {
@@ -485,6 +623,7 @@ class ServerEpgSyncService {
     _disposed = true;
     _timer?.cancel();
     _stopWaitingForChannels();
+    loader.dispose();
     if (_ownsApi) api.close();
     state.dispose();
   }

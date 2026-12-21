@@ -124,7 +124,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   int _epgTimeshiftHours = 0;
   DateTime? _lastEpgLoad;
   Timer? _epgRefreshTimer;
-  EpgUiRefresh? _epgUiRefresh;
+  EpgUiRefresh? _epgUiRefresh, _programmeArrivals;
   String? _nowPlayingTitle;
   String? _nowPlayingTime;
   String? _nowDescription;
@@ -240,6 +240,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       },
       onError: (error, stack) => AppDiagnostics.instance.recordError(
         'fullscreen_epg_hot_refresh',
+        error,
+        stack,
+      ),
+    );
+    _programmeArrivals = EpgUiRefresh(
+      ref.read(databaseProvider).programmeArrivals.map((_) {}),
+      () async {
+        if (mounted) await _loadEpgInfo(clear: false, force: true);
+      },
+      onError: (error, stack) => AppDiagnostics.instance.recordError(
+        'fullscreen_programme_arrival',
         error,
         stack,
       ),
@@ -1198,6 +1209,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void dispose() {
     unawaited(_epgRouteSubscription?.cancel());
     _epgUiRefresh?.dispose();
+    _programmeArrivals?.dispose();
     if (Platform.isAndroid) {
       AndroidPipService.instance.active.removeListener(_onAndroidPipChanged);
     }

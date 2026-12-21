@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../core/server_image.dart';
 import '../../data/services/epg_ui_refresh.dart';
 import '../../app/server_epg_runtime_host.dart';
@@ -409,11 +411,24 @@ class _ChannelGuideRowState extends State<_ChannelGuideRow> {
   int _loadGeneration = 0;
   List<db.EpgProgramme>? _programmes;
   bool _loading = false;
+  StreamSubscription<Set<String>>? _arrivals;
 
   @override
   void initState() {
     super.initState();
+    _arrivals = widget.database.programmeArrivals.listen((ids) {
+      // An empty set announces a new publication: read, and fetch if expired.
+      if (mounted && (ids.isEmpty || ids.contains(widget.epgChannelId))) {
+        _loadProgrammes();
+      }
+    });
     _loadProgrammes();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_arrivals?.cancel());
+    super.dispose();
   }
 
   @override

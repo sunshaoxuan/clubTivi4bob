@@ -37,6 +37,7 @@ class ServerEpgProgrammeLookup {
     final uri = Uri.tryParse(source);
     if (uri == null || uri.userInfo.isNotEmpty) return null;
     final at = _now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    await _fetchShown(source);
     final rows = await database
         .customSelect(
           '''
@@ -91,6 +92,20 @@ class ServerEpgProgrammeLookup {
       );
     }
     return Map.unmodifiable(programme);
+  }
+
+  /// The programmes of the playing channel may still be on the server.
+  Future<void> _fetchShown(String source) async {
+    final loader = database.programmeLoader;
+    if (loader == null) return;
+    final mapped = await database
+        .customSelect(
+          'SELECT m.epg_channel_id AS id FROM channels c JOIN epg_mappings m '
+          'ON m.channel_id=c.id AND m.epg_source_id=? WHERE c.stream_url=? LIMIT 1',
+          variables: [Variable(serverEpgSourceId), Variable(source)],
+        )
+        .getSingleOrNull();
+    if (mapped != null) await loader.ensure(mapped.read<String>('id'));
   }
 
   // The guide already selects these persisted mappings, including manual

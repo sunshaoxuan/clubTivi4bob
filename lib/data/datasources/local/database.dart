@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:convert';
@@ -26,6 +27,15 @@ const _uuid = Uuid();
 
 Map<String, String> _presentationKeysInWorker(List<ChannelPresentationRoute> routes) =>
     ChannelPresentationIdentity.keys(routes);
+
+/// Supplies programmes that are kept on the server until a channel is shown.
+abstract interface class ProgrammeLoader {
+  /// Fetch in the background if the stored programmes are missing or expired.
+  void need(String epgChannelId);
+
+  /// The same, returning once they are stored or cannot be had right now.
+  Future<void> ensure(String epgChannelId, {Duration timeout});
+}
 
 @DriftDatabase(
   tables: [
@@ -65,11 +75,24 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void>? _closing;
 
+  /// Fetches managed programmes for channels that are read one at a time.
+  ProgrammeLoader? programmeLoader;
+  final _programmeArrivals = StreamController<Set<String>>.broadcast();
+
+  /// EPG channel IDs whose programmes were just stored. An empty set means that
+  /// the managed channel list or publication changed.
+  Stream<Set<String>> get programmeArrivals => _programmeArrivals.stream;
+
+  void announceProgrammes(Set<String> epgChannelIds) {
+    if (!_programmeArrivals.isClosed) _programmeArrivals.add(epgChannelIds);
+  }
+
   // Provider disposal and explicit exit share the native close acknowledgement.
   @override
   Future<void> close() => _closing ??= _close();
 
   Future<void> _close() async {
+    await _programmeArrivals.close();
     await super.close();
     // Drift's terminate request can reply before SQLite function destructors
     // finish. Keep the Flutter VM alive until the owning isolate has exited.
@@ -163,6 +186,11 @@ class AppDatabase extends _$AppDatabase {
     await customStatement(
       'CREATE TABLE IF NOT EXISTS server_epg_programme_identity_version '
       '(id INTEGER PRIMARY KEY CHECK(id=1),version TEXT NOT NULL)',
+    );
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS server_epg_programme_cache '
+      '(channel_id TEXT PRIMARY KEY,version TEXT NOT NULL,fetched_at INTEGER NOT NULL,'
+      'last_start INTEGER NOT NULL,coverage_end INTEGER NOT NULL)',
     );
     await customStatement(
       'CREATE TABLE IF NOT EXISTS server_epg_attributions '
@@ -1827,8 +1855,9 @@ class AppDatabase extends _$AppDatabase {
     required String epgChannelId,
     required DateTime start,
     required DateTime end,
-  }) =>
-      (select(epgProgrammes)
+  }) {
+      programmeLoader?.need(epgChannelId);
+      return (select(epgProgrammes)
             ..where(
               (t) =>
                   t.epgChannelId.equals(epgChannelId) &
@@ -1837,6 +1866,7 @@ class AppDatabase extends _$AppDatabase {
             )
             ..orderBy([(t) => OrderingTerm.asc(t.start)]))
           .get();
+  }
 
   /// Return the current programme and the next few entries for one exact EPG ID.
   /// A current film can have started hours ago. Overlapping guide entries must
@@ -1847,6 +1877,7 @@ class AppDatabase extends _$AppDatabase {
     int limit = 3,
   }) async {
     if (epgChannelId.isEmpty || limit <= 0) return [];
+    programmeLoader?.need(epgChannelId);
     final count = limit.clamp(1, 20);
     final current =
         await (select(epgProgrammes)
@@ -1965,6 +1996,33 @@ class AppDatabase extends _$AppDatabase {
       for (final row in rows)
         if (row.read(end) != null)
           row.read(epgProgrammes.epgChannelId)!: row.read(end)!,
+    };
+  }
+
+  /// Guide ends of the managed channels, including those not fetched yet. The
+  /// server lists a channel only while it has programmes to come and says so
+  /// again with every publication, so a listing is trusted for a few hours.
+  Future<Map<String, DateTime>> getServerGuideEnds() async {
+    final rows = await customSelect('''
+      SELECT e.id,c.coverage_end,json_extract(r.manifest,'\$.generatedAt') AS listed
+      FROM server_epg_programme_identity_version v
+      JOIN server_epg_receipt r ON r.id=1
+      JOIN server_epg_identities i
+      JOIN epg_channels e ON e.source_id='bobtv-server-epg' AND e.channel_id=i.channel_id
+      LEFT JOIN server_epg_programme_cache c ON c.channel_id=i.channel_id
+      WHERE v.id=1 AND v.version='on-demand'
+    ''').get();
+    if (rows.isEmpty) return const {};
+    final listed = DateTime.parse(
+      rows.first.read<String>('listed'),
+    ).add(const Duration(hours: 6));
+    return {
+      for (final row in rows)
+        row.read<String>('id'): switch (row.readNullable<int>('coverage_end')) {
+          final int end when end * 1000 > listed.millisecondsSinceEpoch =>
+            DateTime.fromMillisecondsSinceEpoch(end * 1000),
+          _ => listed,
+        },
     };
   }
 

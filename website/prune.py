@@ -38,7 +38,10 @@ def active_epg_digest():
         return None
     with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as conn:
         manifest = active_manifest(conn)
-    return manifest['sha256'] if manifest else None
+    if not manifest:
+        return None
+    listed = manifest.get('channelList')
+    return (manifest['sha256'], *([listed['sha256']] if listed else []))
 
 
 print(json.dumps({

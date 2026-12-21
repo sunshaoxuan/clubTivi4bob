@@ -15,6 +15,7 @@ from test_epg_store import CHANNEL,NOW,SOURCE,licensed_grant,xml
 import epg_discovery as discovery
 import epg_ingest as ingest
 import epg_store as store
+import epg_programme_pack as pack
 
 
 def build_contract():
@@ -42,6 +43,11 @@ def build_contract():
                 compressed=(base/'public/snapshots'/(manifest['sha256']+'.json.gz')).read_bytes()
                 versions.append({'checkedAtUtc':now,'manifest':manifest,
                     'compressedBase64':base64.b64encode(compressed).decode(),
+                    'channelListBase64':base64.b64encode((base/'public/snapshots'/(
+                        manifest['channelList']['sha256']+'.json.gz')).read_bytes()).decode(),
+                    'channelKey':pack.channel_key(CHANNEL['id']),
+                    'programmesBase64':base64.b64encode(pack.read_programmes(base/'public',manifest['sha256'],
+                        [pack.channel_key(CHANNEL['id'])])).decode(),
                     'expectedTitles':[title,'Next fixture']})
             unchanged=store.publish(conn,base/'public',now=NOW+900,node_fetcher=simulated_node_read)
             assert unchanged['changed'] is False

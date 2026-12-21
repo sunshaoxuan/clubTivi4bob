@@ -72,15 +72,17 @@ def collect(directory, active_digest, *, now=None, limit=64, byte_limit=128 * 10
     try:
         with publication_lock(directory, nonblocking=True):
             active = active_digest()
+            # A publication may consist of several files, each of them still in use.
+            active = {active} if active is None or isinstance(active, str) else set(active)
             with closing(sqlite3.connect(directory / 'snapshot-retention.sqlite3')) as db, db:
                 initialize(db)
-                db.execute('DELETE FROM inactive WHERE digest=?', (active,))
+                db.executemany('DELETE FROM inactive WHERE digest=?', [(digest,) for digest in active])
                 for path in sorted((directory / 'snapshots').iterdir()):
                     match = DIGEST_FILE.fullmatch(path.name)
                     if match is None or path.is_symlink() or not path.is_file():
                         continue
                     digest = match[1]
-                    if digest != active:
+                    if digest not in active:
                         db.execute('INSERT OR IGNORE INTO inactive VALUES (?, ?)', (digest, now))
                 budget = db.execute('SELECT digest FROM inactive WHERE since<=? ORDER BY since,digest LIMIT ?',
                                     (now - CLIENT_GRACE_SECONDS, limit)).fetchall()

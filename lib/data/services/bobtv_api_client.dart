@@ -134,6 +134,7 @@ class BobTvApiClient {
       return 'catalog_snapshot';
     }
     if (path.startsWith('/api/v1/epg/snapshots/')) return 'epg_snapshot';
+    if (path.startsWith('/api/v1/epg/programmes?')) return 'epg_programmes';
     return const {
           '/api/v1/channel-catalog/manifest': 'catalog_manifest',
           '/api/v1/channel-catalog/blocked': 'catalog_blocked',
@@ -645,6 +646,44 @@ class BobTvApiClient {
     if (response.body.length != manifest.compressedBytes ||
         sha256.convert(response.body).toString() != manifest.sha256) {
       throw const FormatException('EPG snapshot checksum mismatch');
+    }
+    return response.body;
+  }
+
+  Future<List<int>> downloadEpgChannelList(ServerEpgManifest manifest) async {
+    final digest = manifest.channelListSha256!;
+    final response = await _request(
+      'GET',
+      '/api/v1/epg/snapshots/$digest.json.gz',
+      maxBytes: 8 * 1024 * 1024,
+    );
+    if (response.status != 200) {
+      throw BobTvApiException(
+        'epg_channel_list_status',
+        statusCode: response.status,
+        retryAfter: response.retryAfter,
+      );
+    }
+    return response.body;
+  }
+
+  /// Compressed programmes of a few channels from the active publication.
+  Future<List<int>> downloadEpgProgrammes(Iterable<String> channelIds) async {
+    final keys = [
+      for (final id in channelIds)
+        sha256.convert(utf8.encode(id)).toString().substring(0, 32),
+    ]..sort();
+    final response = await _request(
+      'GET',
+      '/api/v1/epg/programmes?channels=${keys.join(',')}',
+      maxBytes: 4 * 1024 * 1024,
+    );
+    if (response.status != 200) {
+      throw BobTvApiException(
+        'epg_programmes_status',
+        statusCode: response.status,
+        retryAfter: response.retryAfter,
+      );
     }
     return response.body;
   }

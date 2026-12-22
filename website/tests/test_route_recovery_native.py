@@ -131,3 +131,31 @@ print(json.dumps({'pid':__import__('os').getpid(),'state':json.loads(control.fil
     assert json.loads(r.stdout)['state']['timer']==('active' if active else 'inactive')
     assert live.read_bytes()==b'old = True\n'
     (tmp_path/'new-process-receipt.json').write_text(r.stdout)
+
+def test_recover_native_pause_before_byte_journal_exists(tmp_path):
+    live,archive,plan,roots,paths,control,native=native_fixture(tmp_path)
+    pid=os.fork()
+    if pid==0:
+        real=native.persist
+        def abrupt(state,phase):
+            real(state,phase)
+            if phase=='paused':os._exit(71)
+        native.persist=abrupt
+        a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lambda:True)
+        os._exit(72)
+    _,status=os.waitpid(pid,0);assert os.waitstatus_to_exitcode(status)==71
+    assert live.read_bytes()==b'old = True\n'
+    assert json.loads(control.file.read_text())['timer']=='inactive'
+    assert a.recover_native_route_recovery(plan,roots,native)
+    assert json.loads(control.file.read_text())['timer']=='active'
+    assert json.loads(native.state_path.read_text())['phase']=='resumed'
+    assert not a.recover_native_route_recovery(plan,roots,native)
+
+def test_new_interval_after_resumed_captures_manual_stop(tmp_path):
+    live,archive,plan,roots,paths,control,native=native_fixture(tmp_path)
+    with pytest.raises(RuntimeError):
+        a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lambda:False)
+    s=json.loads(control.file.read_text());s['timer']='inactive';control.file.write_text(json.dumps(s))
+    a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lambda:True)
+    assert json.loads(control.file.read_text())['timer']=='inactive'
+    assert json.loads(native.state_path.read_text())['timerActive'] is False

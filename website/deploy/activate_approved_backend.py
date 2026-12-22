@@ -601,13 +601,32 @@ class NativeRouteMaintenance:
                     or state['events'][-1] != state['phase']
                     or any(x not in ('prepared', 'paused', 'guarded', 'resumed', 'recovery_required') for x in state['events'])):
                 raise ValueError('invalid_native_route_prestate')
-            return state
+            if state['phase'] != 'resumed':
+                return state
         timer = self.show(self.timer, 'ActiveState')
         enabled = self.show(self.timer, 'UnitFileState')
         if timer not in ('active', 'inactive') or enabled not in ('enabled', 'disabled', 'static', 'enabled-runtime'):
             raise ValueError('unknown_native_route_prestate')
         return dict(schema=1, commit=self.commit, policy=self.policy,
                     timerActive=timer == 'active', timerEnabled=enabled, events=[])
+
+    def reconcile_pending(self, expected):
+        # Native prestate can precede creation of any byte transaction.
+        if not self.state_path.exists() and not self.state_path.is_symlink():
+            return False
+        state = json.loads(_route_read(self.state_path, 65536))
+        self.original_state()  # Validate the protected record before any action.
+        if state['phase'] == 'resumed':
+            return False
+        with _route_scope(self.roots) as root:
+            if any(r[1]['state'] not in _ROUTE_FINISHED for r in _route_records(root, self.roots)):
+                raise ValueError('native_route_byte_recovery_required_first')
+            with self():
+                path = target_for('website/channel_route_recovery.py', self.roots)
+                found = digest(path.read_bytes())
+                if found not in expected or not self.verify(found):
+                    raise ValueError('native_route_recovery_bytes_unapproved')
+        return True
 
     def lock_matches(self):
         info = os.fstat(self.fd)
@@ -677,6 +696,20 @@ class NativeRouteMaintenance:
                     self.fd = None
 
 
+def recover_native_route_recovery(plan, roots, native):
+    if set(plan) != ROUTE_RECOVERY_FILES:
+        raise ValueError('route_recovery_exact_group_required')
+    before = plan['website/channel_route_recovery.py']['before']
+    after = plan['website/channel_route_recovery.py']['after']
+    if (not isinstance(before, list) or len(before) != 1
+            or not isinstance(before[0], str) or not DIGEST.fullmatch(before[0])
+            or not isinstance(after, str) or not DIGEST.fullmatch(after)):
+        raise ValueError('exact_route_recovery_direction_required')
+    changed = recover_route_recovery(plan, roots, maintenance=native,
+                                    verify=lambda: native.verify(before[0]))
+    return changed or native.reconcile_pending({before[0], after})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('commit')
@@ -711,11 +744,7 @@ def main():
                 raise ValueError('native_route_approval_required')
             native = NativeRouteMaintenance(args.commit, policy, roots)
             if args.recover:
-                before = plan['website/channel_route_recovery.py']['before']
-                if len(before) != 1 or not isinstance(before[0], str):
-                    raise ValueError('exact_route_recovery_direction_required')
-                recover_route_recovery(plan, roots, maintenance=native,
-                    verify=lambda: native.verify(before[0]))
+                recover_native_route_recovery(plan, roots, native)
             else:
                 activate_route_recovery(args.archive, plan, roots, maintenance=native,
                     verify=lambda: native.verify(plan['website/channel_route_recovery.py']['after']))

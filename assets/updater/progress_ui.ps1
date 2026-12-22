@@ -32,7 +32,11 @@ if($RunId -notmatch '^[A-Za-z0-9-]{1,100}$'){throw 'Invalid updater run ID'}
 $statusPath=Join-Path $root ('status-'+$RunId+'.json')
 # Only show the separate progress window after the player has been closed.
 $player=Get-Process -Id $CurrentPid -ErrorAction SilentlyContinue
-if($player){$player.WaitForExit()}
+while($player -and !$player.WaitForExit(500)){
+  # A failed helper can exit while the original application is still open.
+  # The application already displays the failure in this case.
+  if(!(Get-Process -Id $WorkerPid -ErrorAction SilentlyContinue)){return}
+}
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()

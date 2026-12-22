@@ -61,10 +61,10 @@ function Start-Process {
     throw (New-Object InvalidOperationException('Start-Process cancelled',(New-Object ComponentModel.Win32Exception(1223))))
   }
   if($ArgumentList -notcontains '/NOCLOSEAPPLICATIONS'){throw 'Installer could force-close the player'}
-  $exitCode=if($global:BobTvFixtureFailNext){1}else{0}
+  $exitCode=if($global:BobTvFixtureFailNext){4}else{0}
   $global:BobTvFixtureFailNext=$false
-  $process=[pscustomobject]@{ExitCode=$exitCode}
-  $process|Add-Member ScriptMethod WaitForExit {}
+  $process=[pscustomobject]@{ExitCode=$exitCode;HasExited=$false}
+  $process|Add-Member ScriptMethod WaitForExit {param($timeout) return $true}
   return $process
 }
 function Get-Process {
@@ -86,7 +86,7 @@ try{
   $global:BobTvFixtureScenario=$consent;$global:BobTvFixtureCancel=$true
   $global:BobTvFixtureWatched=[pscustomobject]@{HasExited=$false;CloseCalls=0}
   $global:BobTvFixtureWatched|Add-Member ScriptMethod Refresh {}
-  $global:BobTvFixtureWatched|Add-Member ScriptMethod WaitForExit {$this.CloseCalls++;$this.HasExited=$true}
+  $global:BobTvFixtureWatched|Add-Member ScriptMethod WaitForExit {param($timeout) $this.CloseCalls++;$this.HasExited=$true;return $true}
   [IO.File]::WriteAllText((Join-Path $consent.root 'install-request-consent.txt'),'{"runId":"consent","requestId":"first-request"}')
   $parameters=Arguments $consent 'consent'
   & (Join-Path $source 'installer_worker.ps1') @parameters

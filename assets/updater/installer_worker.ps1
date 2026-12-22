@@ -31,7 +31,7 @@ function Write-Log([string]$text){Log $text}
 $tokens=$null;$parseErrors=$null
 $legacy=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'worker.ps1'),[ref]$tokens,[ref]$parseErrors)
 if($parseErrors.Count){throw 'Invalid application-lock helper source'}
-foreach($name in @('Suspend-AppCrashMonitor','Invoke-UpdateDownload','Remove-ObsoleteBackups')){
+foreach($name in @('Wait-ForUpdateExit','Suspend-AppCrashMonitor','Invoke-UpdateDownload','Remove-ObsoleteBackups')){
   $definition=$legacy.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
   if(!$definition){throw 'Application-lock helper missing'}
   . ([ScriptBlock]::Create($definition.Extent.Text))
@@ -132,6 +132,15 @@ function Test-AuthorizationCancelled([Exception]$exception){
   }
   return $false
 }
+# Inno Setup 1/2/3/7/8 are pre-install failures. They have not replaced
+# application files and must not blacklist the new version or prompt rollback.
+function Wait-ForSetupResult($process){
+  if(!$process.WaitForExit(900000)){throw 'Setup timed out; check its log before retrying'}
+  $code=$process.ExitCode
+  if($null -eq $code){throw 'Setup exit status unavailable'}
+  $script:installationStarted=$code -notin @(1,2,3,7,8)
+  if($code -ne 0){throw ('Installer did not complete successfully: '+$code)}
+}
 function Assert-Installed([string]$version){
   if((Get-Item -LiteralPath (Join-Path $AppDir 'BobTV.exe')).VersionInfo.FileVersion -ne $version -or
      !(Test-Path -LiteralPath (Join-Path $AppDir 'data\app.so'))){throw 'Installed application verification failed'}
@@ -182,17 +191,16 @@ try{
     }
     Suspend-AppCrashMonitor $AppDir
     Status 'awaitingExit' $null 'Windows 已授权，BobTV 即将关闭。请稍候，随后会显示安装进度。'
-    if($watched -and !$watched.HasExited){$watched.WaitForExit()}
+    Wait-ForUpdateExit $watched $AppDir $installer
   }else{
     $setup=$previous
     $installer=Start-AuthorizedSetup $setup $AppDir $CurrentPid
     Suspend-AppCrashMonitor $AppDir
   }
   Status 'installing' $null '正在安装，请等待完成提示。Windows 不会自动重启。'
-  $script:installationStarted=$true
-  $installer.WaitForExit()
+  # Do not launch a competing rollback if Setup might still be writing files.
+  Wait-ForSetupResult $installer
   $expected=if($Mode -eq 'Rollback'){$OldVersion}else{$Version}
-  if($installer.ExitCode -ne 0){throw ('Installer did not complete successfully: '+$installer.ExitCode)}
   Assert-Installed $expected
   if($Mode -eq 'Rollback'){
     Add-Content -LiteralPath (Join-Path $root 'skipped_versions.txt') -Value $Version -Encoding ASCII
@@ -214,7 +222,7 @@ try{
     try{
       $restore=Start-AuthorizedSetup $previous $AppDir 0 '新版安装未完成，请授权恢复已校验的旧版安装包。旧版备份和用户数据均已保留。'
       Status 'installing' $null '正在恢复旧版，请等待完成提示。'
-      $restore.WaitForExit()
+      if(!$restore.WaitForExit(900000)){throw 'Previous Setup timed out'}
       if($restore.ExitCode -ne 0){throw 'Previous Setup failed'}
       Assert-Installed $OldVersion
       $script:restored=$true

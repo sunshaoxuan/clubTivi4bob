@@ -202,6 +202,39 @@ function Assert-AppDir([string]$path) {
   return $full
 }
 
+# Applies only after package verification and, for Setup, successful UAC.
+# Never reacquire by name or kill a replacement process after PID reuse.
+function Wait-ForUpdateExit($player,[string]$directory,$setupProcess,[int]$graceMs=30000) {
+  if(!$player -or $player.HasExited){return}
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  do {
+    if($player.WaitForExit(250)){return}
+    if($setupProcess -and $setupProcess.HasExited -and !$player.HasExited){
+      throw 'Setup exited before BobTV closed'
+    }
+  } while($clock.ElapsedMilliseconds -lt $graceMs)
+  if($player.HasExited){return}
+  try {
+    # Pin the original process handle and check its executable and session.
+    $null=$player.Handle
+    $self=[Diagnostics.Process]::GetCurrentProcess()
+    $exe=[IO.Path]::GetFullPath($player.Path)
+    $allowed=@('BobTV.exe','clubtivi.exe') | ForEach-Object {
+      [IO.Path]::GetFullPath((Join-Path $directory $_))
+    }
+    if($player.Id -ne $CurrentPid -or $player.SessionId -ne $self.SessionId -or
+       $player.StartTime -gt $self.StartTime -or $exe -notin $allowed){
+      throw 'Refusing to stop an unrelated process'
+    }
+    if($setupProcess -and $setupProcess.HasExited){throw 'Setup already exited'}
+    Write-Log ('Update grace period expired; closing old BobTV PID='+$player.Id)
+    $player.Kill()
+  } catch {
+    if(!$player.HasExited){throw}
+  }
+  if(!$player.WaitForExit(10000)){throw 'BobTV did not exit after termination'}
+}
+
 function Wait-ForExit([int]$processId) {
   if ($processId -le 0) { throw 'Missing process ID' }
   if ($script:watchedProcess) {
@@ -211,6 +244,7 @@ function Wait-ForExit([int]$processId) {
 
 function Wait-ForAppIdle([string]$path) {
   $prefix = [IO.Path]::GetFullPath($path).TrimEnd('\') + '\'
+  $idleClock = [Diagnostics.Stopwatch]::StartNew()
   while ($true) {
     $running = @(Get-Process -Name 'clubtivi','BobTV' -ErrorAction SilentlyContinue |
       Where-Object {
@@ -220,6 +254,7 @@ function Wait-ForAppIdle([string]$path) {
         } catch { $false }
       })
     if ($running.Count -eq 0) { return }
+    if ($idleClock.Elapsed.TotalSeconds -ge 30) { throw 'Another BobTV instance is still running' }
     Start-Sleep -Seconds 2
   }
 }
@@ -543,7 +578,13 @@ try {
     if((Get-UpdateMachine $native.FullName) -ne $expectedMachine){throw "更新包含不匹配的 DLL：$($native.Name)"}
   }
   Write-Status 'ready' $Version 100 '更新已下载并校验通过，关闭 BobTV 后自动安装'
-  Wait-ForExit $CurrentPid
+  if($watchedProcess -and !$watchedProcess.HasExited){
+    # The portable package is verified. Ask the existing window to drain first.
+    if($watchedProcess.Path -in @((Join-Path $AppDir 'BobTV.exe'),(Join-Path $AppDir 'clubtivi.exe'))){
+      $null=$watchedProcess.CloseMainWindow()
+    }
+    Wait-ForUpdateExit $watchedProcess $AppDir $null
+  }
   Wait-ForAppIdle $AppDir
   Suspend-AppCrashMonitor $AppDir
   $exe = @('clubtivi.exe', 'BobTV.exe') |

@@ -57,6 +57,7 @@ class WindowsUpdateService {
   bool _preparingToolchain = false;
   bool _managed = false;
   bool _installRequested = false;
+  String? _autoRequestedRun;
   String? _installRequestId;
 
   void start() {
@@ -633,12 +634,38 @@ class WindowsUpdateService {
             }.contains(reported.phase)) {
           return;
         }
+        if (reported.phase == WindowsUpdatePhase.ready &&
+            reported.authorizationCancelled) {
+          _installRequested = false;
+          _installRequestId = null;
+        }
         state.value = reported;
+        // Ask Windows once per freshly verified package. Never replay a
+        // cancelled consent receipt or trigger another UAC prompt on polling.
+        if (reported.phase == WindowsUpdatePhase.ready &&
+            !_installRequested &&
+            reportedRequestId == null &&
+            !reported.authorizationCancelled &&
+            _runId != null &&
+            _autoRequestedRun != _runId) {
+          _autoRequestedRun = _runId;
+          await installReady();
+          return;
+        }
         if (_installRequested &&
             reported.phase == WindowsUpdatePhase.awaitingExit) {
           _installRequested = false;
           _installRequestId = null;
-          await DesktopAppExit.request('windows_update_authorized');
+          try {
+            await DesktopAppExit.request('windows_update_authorized');
+          } catch (error, stack) {
+            // The independent worker still owns the 30-second exit deadline.
+            AppDiagnostics.instance.recordError(
+              'update_exit_cleanup',
+              error,
+              stack,
+            );
+          }
         }
       }
       if (reported?.phase == WindowsUpdatePhase.failed ||
@@ -664,6 +691,7 @@ class WindowsUpdateService {
 
   /// Request consent without closing playback before Windows authorization.
   Future<void> installReady() async {
+    if (_installRequested) return;
     final current = state.value;
     if (current.phase == WindowsUpdatePhase.awaitingExit) {
       await DesktopAppExit.request('windows_update_awaiting_exit');
@@ -687,12 +715,16 @@ class WindowsUpdateService {
     _installRequested = true;
     _installRequestId = '${DateTime.now().microsecondsSinceEpoch}-$pid';
     try {
-      await File(
-        p.join(_updateDirectory!.path, 'install-request-$_runId.txt'),
-      ).writeAsString(
+      final path = p.join(
+        _updateDirectory!.path,
+        'install-request-$_runId.txt',
+      );
+      final pending = File('$path.tmp');
+      await pending.writeAsString(
         jsonEncode({'runId': _runId, 'requestId': _installRequestId}),
         flush: true,
       );
+      await pending.rename(path);
     } catch (error, stack) {
       _installRequested = false;
       _installRequestId = null;

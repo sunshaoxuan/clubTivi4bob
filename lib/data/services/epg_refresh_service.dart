@@ -32,6 +32,7 @@ class EpgRefreshService {
   final db.AppDatabase _db;
   final _work = <Future<void>>{};
   final _downloads = <Dio>{};
+  final _cancelDownloads = CancelToken();
   final _sourceRefreshes = <String, Future<void>>{};
   bool _stopping = false;
   Timer? _refreshTimer;
@@ -166,6 +167,9 @@ class EpgRefreshService {
     _retryTimer = null;
     _sourceWatch?.dispose();
     _sourceWatch = null;
+    // Interrupt outstanding requests even while waiting for the first byte.
+    // An import that already owns a database transaction is still joined.
+    if (!_cancelDownloads.isCancelled) _cancelDownloads.cancel();
     for (final dio in _downloads.toList()) {
       dio.close(force: true);
     }
@@ -236,6 +240,7 @@ class EpgRefreshService {
         final response = await dio
             .get<ResponseBody>(
               source.url,
+              cancelToken: _cancelDownloads,
               queryParameters: credentials,
               options: Options(
                 responseType: ResponseType.stream,
@@ -251,10 +256,12 @@ class EpgRefreshService {
       } else {
         final response = await dio.get<List<int>>(
           source.url,
+          cancelToken: _cancelDownloads,
           options: Options(responseType: ResponseType.bytes),
         );
         bytes = response.data!;
       }
+      if (_stopping) return;
       debugPrint('[EPG] Downloaded ${bytes.length} bytes');
 
       // Decompress + parse in background isolate to avoid ANR
@@ -369,6 +376,7 @@ class EpgRefreshService {
     final sources = await _db.getAllEpgSources();
     final now = DateTime.now();
     for (final source in sources.where((s) => s.enabled)) {
+      if (_stopping) return;
       // This source is version-driven; it must never enter the XMLTV/4h path.
       if (source.id == serverEpgSourceId) continue;
       if (UserSourcePolicy.enabled &&

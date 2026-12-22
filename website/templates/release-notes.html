@@ -2,6 +2,8 @@
 {% block title %}{{ t.home.history_label }} | BobTV{% endblock %}
 {% block description %}{{ t.home.history_title }} | BobTV{% endblock %}
 {% block content %}
+{% from "release-history-data.html" import entries %}
+{% set history = ((entries.get(locale, []) + t.home.history) | unique(attribute=1) | list) %}
 <main class="history-band" aria-labelledby="history-title">
   <div class="container history-layout">
     <div class="history-heading">
@@ -10,7 +12,7 @@
       <a class="button secondary" href="{{ site_root }}/downloads">{{ t.download }} <span aria-hidden="true">→</span></a>
     </div>
     <div class="history-list">
-      {% for item in t.home.history %}
+      {% for item in history | sort(attribute=0, reverse=true) %}
       <div><time datetime="{{ item[0] }}">{{ item[0] }}</time><strong>{{ item[1] }}</strong><p>{{ item[2] }}</p></div>
       {% endfor %}
     </div>

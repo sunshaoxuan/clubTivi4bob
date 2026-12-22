@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2026-12-23",
+        "v1.4.17 · Mantenimiento de recuperación de emisiones",
+        "El servidor puede volver a procesar las rutas que siguen fallando cuando un canal recupera su identidad anterior en el catálogo. Los candidatos siguen requiriendo comprobaciones de identidad, permiso de redistribución y reproducción. Se renuevan las siete compilaciones manteniendo el comportamiento de reproducción y subtítulos."
+      ],
+      [
         "2026-12-22",
         "v1.4.16 · Cierre y actualizaciones en Windows",
         "La guía deja de actualizarse al salir. Cuando autorizas una actualización en Windows, BobTV se cierra automáticamente. Si la versión anterior sigue abierta después de 30 segundos, se fuerza el cierre. Puedes perder el progreso sin guardar."

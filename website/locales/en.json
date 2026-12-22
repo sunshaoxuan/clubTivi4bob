@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-23",
+        "v1.4.17 · Route recovery maintenance",
+        "The server can reconsider still-failed routes when a channel returns to its prior catalogue identity. Candidates still require feed identity, redistribution permission and playback checks. All seven platform builds are refreshed with existing playback and subtitle behaviour preserved."
+      ],
+      [
         "2026-12-22",
         "v1.4.16 · App exit and Windows updates",
         "The programme guide now stops refreshing when you exit. After you approve a Windows update, BobTV closes automatically. If the old version is still running after 30 seconds, the updater forces it to close. Unsaved progress may be lost."

@@ -202,6 +202,11 @@
     "history_title": "Modifications récentes",
     "history": [
       [
+        "2026-12-23",
+        "v1.4.17 · Maintenance de la récupération des flux",
+        "Le serveur peut réexaminer les flux toujours défaillants lorsqu’une chaîne retrouve son identité précédente dans le catalogue. Les candidats restent soumis aux contrôles de version du flux, d’autorisation de redistribution et de lecture. Les sept versions sont reconstruites sans changer le fonctionnement de la lecture et des sous-titres."
+      ],
+      [
         "2026-12-22",
         "v1.4.16 · Fermeture et mises à jour Windows",
         "Le guide des programmes cesse désormais de s’actualiser à la fermeture. Après votre autorisation, la mise à jour Windows ferme automatiquement BobTV. Si l’ancienne version reste ouverte après 30 secondes, sa fermeture est forcée. Vous risquez de perdre les données non enregistrées."

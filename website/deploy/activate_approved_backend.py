@@ -267,8 +267,23 @@ def _route_records(root, roots):
             # This namespace precedes all live-file mutation and is never promoted
             # during recovery. Keep it for audit; native prestate can be resumed.
             continue
-        if {p.name for p in islice(directory.iterdir(), 4)} != {'record.json', '0.before', '0.after'}:
+        members = list(islice(directory.iterdir(), 12))
+        names = {p.name for p in members}
+        authoritative = {'record.json', '0.before', '0.after'}
+        if len(members) > 11 or not authoritative.issubset(names):
             raise ValueError('unknown_route_recovery_record_files')
+        for file in members:
+            if file.name in authoritative:
+                continue
+            if not re.fullmatch(r'\.record-[A-Za-z0-9_]+', file.name):
+                raise ValueError('unknown_route_recovery_record_files')
+            meta = file.lstat()
+            if (file.is_symlink() or not stat.S_ISREG(meta.st_mode)
+                    or meta.st_uid != os.geteuid() or stat.S_IMODE(meta.st_mode) != 0o600
+                    or meta.st_nlink != 1 or not 0 <= meta.st_size <= 65536):
+                raise ValueError('unsafe_route_recovery_record_temporary')
+            # A prior authoritative record remains valid across atomic updates.
+            # Never parse or promote an interrupted update temporary.
         record = json.loads(_route_read(directory / 'record.json', 65536))
         if (not isinstance(record, dict) or set(record) != {'schema', 'entries', 'events', 'state'}
                 or record['schema'] != 1 or not isinstance(record['state'], str)
@@ -384,8 +399,9 @@ def _route_journal(roots, changes):
     entries = []
     for i, change in enumerate(changes):
         for suffix, data in [('before', change.previous), ('after', change.replacement)]:
-            with (directory / f'{i}.{suffix}').open('xb') as out:
-                os.fchmod(out.fileno(), 0o600)
+            fd = os.open(directory / f'{i}.{suffix}',
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, 'wb') as out:
                 out.write(data)
                 out.flush()
                 os.fsync(out.fileno())

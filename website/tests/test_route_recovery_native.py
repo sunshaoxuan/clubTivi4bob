@@ -191,3 +191,44 @@ def test_lost_native_exclusion_cannot_write_rollback_bytes(tmp_path):
     assert live.read_bytes()==b'new = True\n'
     from test_route_recovery_package import journal_record
     assert journal_record(tmp_path)[0]['state']=='recovery_required'
+
+@pytest.mark.parametrize('point',['snapshot_create','record_update'])
+def test_interrupted_snapshot_and_record_update_recover(tmp_path,point):
+    live,archive,plan,roots,paths,control,native=native_fixture(tmp_path)
+    pid=os.fork()
+    if pid==0:
+        os.umask(0o022)
+        phase=[None]
+        original_record=a._route_record
+        def record(directory,data,state):
+            phase[0]=state
+            original_record(directory,data,state)
+        a._route_record=record
+        original_temp=a.tempfile.mkstemp
+        def temp(*args,**kwargs):
+            result=original_temp(*args,**kwargs)
+            if point=='record_update' and phase[0]=='installed':os._exit(71)
+            return result
+        a.tempfile.mkstemp=temp
+        original_open=Path.open
+        def opened(path,*args,**kwargs):
+            result=original_open(path,*args,**kwargs)
+            if point=='snapshot_create' and path.name=='0.before' and path.parent.name.startswith('.initializing-'):
+                os._exit(71)
+            return result
+        Path.open=opened
+        original_os_open=os.open
+        def low_open(path,*args,**kwargs):
+            fd=original_os_open(path,*args,**kwargs)
+            p=Path(path)
+            if point=='snapshot_create' and p.name=='0.before' and p.parent.name.startswith('.initializing-'):
+                os._exit(71)
+            return fd
+        os.open=low_open
+        a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lambda:True)
+        os._exit(72)
+    _,status=os.waitpid(pid,0);assert os.waitstatus_to_exitcode(status)==71
+    assert json.loads(control.file.read_text())['timer']=='inactive'
+    assert a.recover_native_route_recovery(plan,roots,native)
+    assert live.read_bytes()==b'old = True\n'
+    assert json.loads(control.file.read_text())['timer']=='active'

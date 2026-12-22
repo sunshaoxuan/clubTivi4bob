@@ -216,6 +216,8 @@ def prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, fragmen
                     contradiction = True
                     break
             if contradiction:
+                if fragments is not None:
+                    fragments.append(dict(cue=cue['index'],asrStart=onset,rejected=True))
                 continue
             possible.append(dict(cue=cue['index'], subtitleStart=cue['start'],
                 asrStart=onset, offset=cue['start']-rate*onset, words=4,

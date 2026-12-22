@@ -89,10 +89,21 @@ def accumulate_prefixes(session, candidate, cues, fragments, end, rates):
     stored=histories.get(key,{})
     if 'overflowUntil' in stored:return None
     history={k:a for k,a in stored.items() if a['asrStart']>=cutoff}
+    rejected=[a for a in fragments if a.get('rejected')]
+    invalid=[k for k,a in history.items() if any(
+        a['cue']==r['cue'] and abs(a['asrStart']-r['asrStart'])<=.55 for r in rejected)]
+    for k in invalid:history.pop(k)
+    for r in rejected:
+        if r['asrStart']>=cutoff:history[(r['cue'],round(r['asrStart'],3))]=r
+    if invalid:
+        session.pop('sparseClockProposal',None)
     fresh=set()
     for a in fragments:
+        if a.get('rejected'):continue
         placement=(a['cue'],round(a['asrStart'],3))
-        if a['asrStart']>=cutoff and placement not in history:
+        contradicted=any(r.get('rejected') and r['cue']==a['cue'] and
+                         abs(r['asrStart']-a['asrStart'])<=.55 for r in history.values())
+        if a['asrStart']>=cutoff and placement not in history and not contradicted:
             history[placement]=a;fresh.add(placement)
     if len(history)>256:
         histories[key]={'overflowUntil':latest+120}
@@ -101,14 +112,26 @@ def accumulate_prefixes(session, candidate, cues, fragments, end, rates):
     if not fresh:return None
     proposals=[]
     for rate in rates:
-        group=consistent_sparse_group([dict(a,offset=a['subtitleStart']-rate*a['asrStart']) for a in history.values()])
+        group=consistent_sparse_group([dict(a,offset=a['subtitleStart']-rate*a['asrStart']) for a in history.values() if not a.get('rejected')])
         if len({a['prefixGroup'] for a in group})<3:continue
         if not any((a['cue'],round(a['asrStart'],3)) in fresh for a in group):continue
         center=statistics.median(a['offset'] for a in group)
         error=statistics.median(abs(a['offset']-center) for a in group)
         proposals.append((len(group),-error,group,rate))
     if not proposals:return None
-    _,_,group,rate=max(proposals,key=lambda p:(p[0],p[1]))
+    count,_,group,rate=max(proposals,key=lambda p:(p[0],p[1]))
+    center=statistics.median(a['offset'] for a in group)
+    # Compare clocks at both ends of observed speech. Similar rates describing
+    # the same scene may agree; different scenes must never win by tie order.
+    edges=[min(a['asrStart'] for a in group),max(a['asrStart'] for a in group)]
+    for other_count,_,other,other_rate in proposals:
+        other_center=statistics.median(a['offset'] for a in other)
+        overlap=[max(edges[0],min(a['asrStart'] for a in other)),
+                 min(edges[1],max(a['asrStart'] for a in other))]
+        if overlap[0]<=overlap[1] and other_count>=count-1 and any(abs(
+                (rate-other_rate)*at+center-other_center)>=.9 for at in overlap):
+            session.pop('sparseClockProposal',None)
+            return None
     return candidate,group,rate
 
 

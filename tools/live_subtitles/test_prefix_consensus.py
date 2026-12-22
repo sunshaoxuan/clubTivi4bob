@@ -198,3 +198,44 @@ class PrefixConsensusTests(unittest.TestCase):
         values={c['index']:acoustic_norm(c['text']) for c in cues};asr=[w['word'] for w in words]
         with patch('live_engine.consistent_sparse_group',side_effect=AssertionError('budget must reject before clustering')):
             self.assertEqual(prefix_clock_consensus(cues,values,asr,words,0,1),[])
+
+    def test_competing_clocks_at_different_frame_rates_are_refused(self):
+        from test_client_clock import ClientClockTests
+        with tempfile.TemporaryDirectory() as d:
+            f=ClientClockTests();h=f.hub(d);cues=[]
+            for i,(a,b) in enumerate(LINES):
+                at=1+20*i
+                cues.extend([dict(index=i,start=100+at,end=104+at,text=a),
+                             dict(index=10+i,start=400+.96*at,end=404+.96*at,text=b)])
+            h.candidates[0]['tracks']['en']=sorted(cues,key=lambda c:c['start'])
+            t=h.create(h.source,None,'en',['clientClockV1'])
+            for i,(a,_) in enumerate(LINES):
+                words=[dict(word=w,start=1+j*.25,end=1+j*.25+.2,probability=.95) for j,w in enumerate(a.split()[:4])]
+                h.ingest(t,f.observation(h,serial=i+1,start=20*i,end=20*i+5,words=words))
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertNotIn('sparseClockProposal',h.sessions[t])
+
+    def test_later_contradictions_invalidate_retained_prefixes_and_proposal(self):
+        from test_client_clock import ClientClockTests
+        with tempfile.TemporaryDirectory() as d:
+            f=ClientClockTests();h=f.hub(d);cues,words=sample()
+            h.candidates[0]['tracks']['en']=cues;t=h.create(h.source,None,'en',['clientClockV1'])
+            h.ingest(t,f.observation(h,words=words[:12],end=15))
+            self.assertIn('sparseClockProposal',h.sessions[t])
+            expanded=[]
+            for i in range(3):
+                expanded.extend(words[i*4:i*4+4]);at=words[i*4+3]['end']+.1
+                expanded.append(dict(word='unrelated',start=at,end=at+.2,probability=.99))
+            expanded.extend(words[12:])
+            h.ingest(t,f.observation(h,serial=2,words=expanded,end=22))
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertNotIn('sparseClockProposal',h.sessions[t])
+
+    def test_rejected_onsets_cannot_return_as_shorter_observations(self):
+        from client_clock import accumulate_prefixes
+        cues,_=sample();candidate={'page':'only'};session={'lastWindow':{'end':30}}
+        old=[dict(cue=i,asrStart=1+i*6,subtitleStart=101+i*6,offset=100,words=4,sparseWords=True,prefixConsensus=True,prefixGroup=i) for i in range(3)]
+        self.assertIsNotNone(accumulate_prefixes(session,candidate,cues,old,30,[1.]))
+        rejected=[dict(cue=a['cue'],asrStart=a['asrStart'],rejected=True) for a in old]
+        self.assertIsNone(accumulate_prefixes(session,candidate,cues,rejected,31,[1.]))
+        self.assertIsNone(accumulate_prefixes(session,candidate,cues,old,32,[1.]))

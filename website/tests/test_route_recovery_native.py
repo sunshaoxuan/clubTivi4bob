@@ -159,3 +159,22 @@ def test_new_interval_after_resumed_captures_manual_stop(tmp_path):
     a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lambda:True)
     assert json.loads(control.file.read_text())['timer']=='inactive'
     assert json.loads(native.state_path.read_text())['timerActive'] is False
+
+def test_partial_byte_journal_initialization_does_not_block_native_recovery(tmp_path):
+    live,archive,plan,roots,paths,control,native=native_fixture(tmp_path)
+    pid=os.fork()
+    if pid==0:
+        real=a._route_record
+        def abrupt(directory,data,state):
+            if state=='prepared':os._exit(71)
+            real(directory,data,state)
+        a._route_record=abrupt
+        a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lambda:True)
+        os._exit(72)
+    _,status=os.waitpid(pid,0);assert os.waitstatus_to_exitcode(status)==71
+    assert live.read_bytes()==b'old = True\n'
+    assert json.loads(control.file.read_text())['timer']=='inactive'
+    assert a.recover_native_route_recovery(plan,roots,native)
+    assert json.loads(control.file.read_text())['timer']=='active'
+    a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lambda:native.verify(plan[NAME]['after']))
+    assert live.read_bytes()==b'new = True\n'

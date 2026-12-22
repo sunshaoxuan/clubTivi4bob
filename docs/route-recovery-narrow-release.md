@@ -15,3 +15,5 @@ This is a code-only compatible single-module change with no schema migration. A 
 Local tests include the existing archive/hash/approval guards, native timer active/inactive cases, in-flight drain and timeout, lock and unit drift, independent new-interpreter recovery, and the earlier process-exit cut points. These are controlled systemctl simulations plus actual temporary file locks and processes. They do not establish physical power-loss behavior. Production deployment must additionally match the approved production metadata and retain an independently verifiable source rollback artifact.
 
 No installed validator, permission, unit, account or production file is changed by tests.
+
+Transaction initialization uses a separate private .initializing namespace. Both byte images and the initial record are synced before an atomic rename publishes a transaction directory. Strictly bounded, owner-checked abandoned initialization directories are retained without being promoted or used as recovery authority. Native maintenance can still be reconciled when no published byte transaction exists.

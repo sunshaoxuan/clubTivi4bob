@@ -241,10 +241,26 @@ def _route_records(root, roots):
     result = []
     for directory in directories:
         info = directory.lstat()
-        if (not re.fullmatch(r'transaction-[A-Za-z0-9_]+', directory.name)
+        if (not re.fullmatch(r'(transaction-|\.initializing-)[A-Za-z0-9_]+', directory.name)
                 or not stat.S_ISDIR(info.st_mode) or directory.is_symlink()
                 or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700):
             raise ValueError('unsafe_route_recovery_transaction')
+        if directory.name.startswith('.initializing-'):
+            files = list(islice(directory.iterdir(), 5))
+            if len(files) > 4:
+                raise ValueError('route_recovery_initialization_limit')
+            for file in files:
+                if file.name not in {'record.json', '0.before', '0.after'} and not re.fullmatch(r'\.record-[A-Za-z0-9_]+', file.name):
+                    raise ValueError('unknown_route_recovery_initialization_file')
+                meta = file.lstat()
+                limit = MAX_FILE if file.name in {'0.before', '0.after'} else 65536
+                if (file.is_symlink() or not stat.S_ISREG(meta.st_mode)
+                        or meta.st_uid != os.geteuid() or stat.S_IMODE(meta.st_mode) != 0o600
+                        or meta.st_nlink != 1 or not 0 <= meta.st_size <= limit):
+                    raise ValueError('unsafe_route_recovery_initialization')
+            # This namespace precedes all live-file mutation and is never promoted
+            # during recovery. Keep it for audit; native prestate can be resumed.
+            continue
         if {p.name for p in islice(directory.iterdir(), 4)} != {'record.json', '0.before', '0.after'}:
             raise ValueError('unknown_route_recovery_record_files')
         record = json.loads(_route_read(directory / 'record.json', 65536))
@@ -357,7 +373,7 @@ def _route_journal(roots, changes):
     if (not stat.S_ISDIR(info.st_mode) or root.is_symlink()
             or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700):
         raise ValueError('unsafe_route_recovery_journal')
-    directory = Path(tempfile.mkdtemp(prefix='transaction-', dir=root))
+    directory = Path(tempfile.mkdtemp(prefix='.initializing-', dir=root))
     entries = []
     for i, change in enumerate(changes):
         for suffix, data in [('before', change.previous), ('after', change.replacement)]:
@@ -371,6 +387,11 @@ def _route_journal(roots, changes):
                         'owner': list(change.owner)})
     record = {'schema': 1, 'entries': entries}
     _route_record(directory, record, 'prepared')
+    published = root / ('transaction-' + directory.name.removeprefix('.initializing-'))
+    if published.exists() or published.is_symlink():
+        raise ValueError('route_recovery_transaction_exists')
+    os.rename(directory, published)
+    directory = published
     parent_fd = os.open(root.parent, os.O_RDONLY)
     try:
         os.fsync(parent_fd)

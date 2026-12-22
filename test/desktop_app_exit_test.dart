@@ -14,6 +14,72 @@ import 'package:drift/native.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test(
+    'a throwing service cannot prevent other cleanup or rerun successes',
+    () async {
+      final cleanup = DesktopCleanup();
+      var calls = 0;
+      var fail = true;
+      Future<void> run() => cleanup.run({
+        'problem': () {
+          if (fail) throw StateError('fixture');
+          return Future.value();
+        },
+        'healthy': () async {
+          calls++;
+        },
+      }, onLateSuccess: () => throw StateError('unexpected resume'));
+      await expectLater(run(), throwsStateError);
+      expect(calls, 1);
+      fail = false;
+      await run();
+      expect(calls, 1);
+    },
+  );
+
+  for (final manual in [true, false]) {
+    testWidgets('slow cleanup resumes once, manual retry = $manual', (
+      tester,
+    ) async {
+      final cleanup = DesktopCleanup(timeout: const Duration(seconds: 1));
+      final delayed = Completer<void>();
+      var starts = 0;
+      var resumes = 0;
+      Future<void> run() => cleanup.run(
+        {
+          'slow': () {
+            starts++;
+            return delayed.future;
+          },
+          'fast': () async {},
+        },
+        onLateSuccess: () {
+          resumes++;
+        },
+      );
+      final timed = expectLater(
+        run(),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.message,
+            'pending',
+            'Waiting for slow',
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await timed;
+      expect(resumes, 0);
+      final retry = manual ? run() : null;
+      delayed.complete();
+      await tester.pump();
+      await retry;
+      expect(resumes, manual ? 0 : 1);
+      await run();
+      expect(starts, 1);
+    });
+  }
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('background SQLite isolate exits before close completes', () async {
@@ -79,6 +145,9 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
+    // Windows flushes preferences on a zero-delay event before SQLite.
+    await tester.pump(Duration.zero);
+    expect(database.closeCalls, 1);
     database.closed.completeError(StateError('fixture SQLite close failed'));
     await tester.pump();
     await exit;
@@ -138,6 +207,7 @@ void main() {
       final exit = DesktopAppExit.request('mac_update_install');
       await tester.pump();
       await tester.pump();
+      await tester.pump(Duration.zero);
       expect(database.closeCalls, 1);
       expect(closeVetoes, [true]);
       database.closed.complete();
@@ -353,6 +423,7 @@ void main() {
     final Future<AppExitResponse> exit = host.didRequestAppExit();
     await tester.pump();
     await tester.pump();
+    await tester.pump(Duration.zero);
     expect(await exit, AppExitResponse.exit);
     expect(closeVetoes, [true, false]);
     await tester.pumpWidget(const SizedBox());

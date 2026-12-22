@@ -203,6 +203,11 @@
     "history": [
       [
         "2026-12-22",
+        "v1.4.16 · App exit and Windows updates",
+        "The programme guide now stops refreshing when you exit. After you approve a Windows update, BobTV closes automatically. If the old version is still running after 30 seconds, the updater forces it to close. Unsaved progress may be lost."
+      ],
+      [
+        "2026-12-22",
         "v1.4.15 · English subtitle sync",
         "English dialogue detected while subtitles are loading now helps align them. BobTV can combine timestamps from several short exchanges across pauses."
       ],

@@ -38,6 +38,7 @@ void main() {
         'phase': phase,
         'authorizationRequestId': request,
         'requiresAuthorization': true,
+        'authorizationCancelled': phase == 'ready' && request == 'current',
       }),
     );
     final service = WindowsUpdateService.forTesting(
@@ -52,6 +53,39 @@ void main() {
     );
     return service;
   }
+
+  test(
+    'verified ready package requests Windows consent once per run',
+    () async {
+      workerRunning = true;
+      final status = File('${directory.path}/status-run.json');
+      await status.writeAsString(
+        jsonEncode({
+          'version': '1.1.7+100',
+          'runId': 'run',
+          'workerPid': 42,
+          'phase': 'ready',
+          'requiresAuthorization': true,
+        }),
+      );
+      final service = WindowsUpdateService.forTesting(
+        directory: directory,
+        version: '1.1.7+100',
+        runId: 'run',
+        workerPid: 42,
+      );
+      await service.pollWorkerStatusForTesting();
+      final request = File('${directory.path}/install-request-run.txt');
+      final data = jsonDecode(await request.readAsString());
+      expect(data['runId'], 'run');
+      expect(data['requestId'], isNotEmpty);
+      await request.delete();
+      await service.pollWorkerStatusForTesting();
+      expect(await request.exists(), isFalse);
+      expect(service.state.value.phase, WindowsUpdatePhase.authorizing);
+      service.state.dispose();
+    },
+  );
 
   for (final phase in ['ready', 'authorizing', 'awaitingExit']) {
     test(
@@ -84,6 +118,11 @@ void main() {
       final service = await fixture('ready', request: 'current');
       await service.pollWorkerStatusForTesting();
       expect(service.state.value.phase, WindowsUpdatePhase.ready);
+      await service.pollWorkerStatusForTesting();
+      final request = File('${directory.path}/install-request-run.txt');
+      expect(await request.exists(), isFalse);
+      await service.installReady();
+      expect(await request.exists(), isTrue);
       service.state.dispose();
     },
   );

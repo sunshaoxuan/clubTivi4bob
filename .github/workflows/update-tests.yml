@@ -22,6 +22,7 @@ jobs:
       - name: Verify previous-version backup retention
         shell: pwsh
         run: |
+          & tools/windows/test_update_exit.ps1
           & tools/windows/test_update_backup_retention.ps1
           & tools/windows/test_update_rollback.ps1
       - uses: subosito/flutter-action@v2

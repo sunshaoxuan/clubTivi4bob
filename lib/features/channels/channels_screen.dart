@@ -198,6 +198,7 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
   bool _showOverlay = false;
   // _showDebugOverlay removed — debug info is now a dialog
   Timer? _overlayTimer;
+  Listenable? _catalogListenable;
   Timer? _nowPlayingTimer;
   final _focusNode = FocusNode();
 
@@ -317,10 +318,8 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
           _refreshInlineProgrammeStrip(forceRefresh: true);
         });
     _guideScrollController = ScrollController();
-    ref
-        .read(providerManagerProvider)
-        .regionalCatalog
-        .addListener(_regionalCatalogChanged);
+    _catalogListenable = ref.read(providerManagerProvider).regionalCatalog;
+    _catalogListenable!.addListener(_regionalCatalogChanged);
     _loadChannels();
     unawaited(ref.read(bobTvCommunityProvider).start());
     _ensureEpgSources();
@@ -616,7 +615,9 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     // The bundled demo registers its guide during catalog initialization.
     // Include it in the first refresh rather than waiting for the timer.
     await ref.read(providerManagerProvider).regionalCatalog.initialize();
+    if (!mounted || epgService.stopping) return;
     await epgService.addDefaultSources();
+    if (!mounted || epgService.stopping) return;
     // Refresh in background — don't block the UI
     epgService
         .refreshAllSources()
@@ -648,10 +649,10 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
 
   @override
   void dispose() {
-    ref
-        .read(providerManagerProvider)
-        .regionalCatalog
-        .removeListener(_regionalCatalogChanged);
+    // Riverpod invalidates ref before State.dispose. Detach the exact
+    // instance subscribed in initState, even if the provider changed.
+    _nowPlayingTimer?.cancel();
+    _catalogListenable?.removeListener(_regionalCatalogChanged);
     unawaited(_epgRouteSubscription?.cancel());
     _routeRecovery.dispose();
     _epgUiRefresh?.dispose();
@@ -670,7 +671,6 @@ class _ChannelsScreenState extends ConsumerState<ChannelsScreen> {
     _guideIdleTimer?.cancel();
     _searchDebounce?.cancel();
     _overlayTimer?.cancel();
-    _nowPlayingTimer?.cancel();
     _volumeOverlayTimer?.cancel();
     _volumeSubscription?.cancel();
     _playingSubscription?.cancel();

@@ -68,6 +68,21 @@ class _DesktopAppLifecycleState extends State<DesktopAppLifecycle>
     }
   }
 
+  final _cleanup = DesktopCleanup();
+
+  Future<void> _drain(Map<String, Future<void> Function()> tasks) =>
+      _cleanup.run(
+        tasks,
+        onLateSuccess: () {
+          if (!mounted) return;
+          unawaited(
+            _controller!
+                .requestExit('cleanup_resumed')
+                .catchError((Object _, StackTrace _) {}),
+          );
+        },
+      );
+
   Future<void> _prepare() async {
     final resources = PlayerResourceRegistry.instance;
     resources.beginShutdown();
@@ -83,43 +98,45 @@ class _DesktopAppLifecycleState extends State<DesktopAppLifecycle>
     );
     AppDiagnostics.instance.log('desktop_renderers_detached');
     final container = _container!;
-    final work = <Future<void>>[
+    final work = <String, Future<void> Function()>{
       if (container.exists(epgRefreshServiceProvider))
-        container.read(epgRefreshServiceProvider).shutdown(),
+        'epg_refresh': () =>
+            container.read(epgRefreshServiceProvider).shutdown(),
       if (container.exists(serverEpgRuntimeProvider))
-        container.read(serverEpgRuntimeProvider).shutdown(),
+        'server_epg': () => container.read(serverEpgRuntimeProvider).shutdown(),
       if (container.exists(sourceMaintenanceCoordinatorProvider))
-        container.read(sourceMaintenanceCoordinatorProvider).shutdown(),
+        'source_maintenance': () =>
+            container.read(sourceMaintenanceCoordinatorProvider).shutdown(),
       if (container.exists(playerServiceProvider))
-        container.read(playerServiceProvider).dispose(),
+        'player': () => container.read(playerServiceProvider).dispose(),
       if (container.exists(castServiceProvider))
-        container.read(castServiceProvider).stopCasting(),
+        'casting': () => container.read(castServiceProvider).stopCasting(),
       if (container.exists(recordingServiceProvider))
-        container.read(recordingServiceProvider).stopAll(),
+        'recording': () => container.read(recordingServiceProvider).stopAll(),
       if (container.exists(webRemoteServerProvider))
-        container.read(webRemoteServerProvider).stop(),
-      AndroidExitDrain.wait(),
-    ];
+        'web_remote': () => container.read(webRemoteServerProvider).stop(),
+      'route_players': AndroidExitDrain.wait,
+    };
     AppDiagnostics.instance.log('desktop_service_cleanup_begin', {
       'operations': work.length,
       'players': resources.resourceCount,
     });
     // A timeout leaves the engine alive and offers retry. It never grants
     // permission to close over an unfinished native callback.
-    await Future.wait(work).timeout(const Duration(seconds: 20));
-    await resources.disposeAll().timeout(const Duration(seconds: 20));
+    await _drain(work);
+    await _drain({'decoders': resources.disposeAll});
     if (Platform.isWindows) {
       AppDiagnostics.instance.log('desktop_preferences_flush_begin');
-      await SharedPreferencesWindows.flushPendingWrites()
-          .timeout(const Duration(seconds: 20));
+      await _drain({
+        'preferences': SharedPreferencesWindows.flushPendingWrites,
+      });
       AppDiagnostics.instance.log('desktop_preferences_flush_completed');
     }
     if (container.exists(databaseProvider)) {
       AppDiagnostics.instance.log('desktop_database_close_begin');
-      await container
-          .read(databaseProvider)
-          .close()
-          .timeout(const Duration(seconds: 20));
+      await _drain({
+        'database': () => container.read(databaseProvider).close(),
+      });
       AppDiagnostics.instance.log('desktop_database_close_completed');
     }
     AppDiagnostics.instance.log('desktop_resources_drained', {
@@ -133,7 +150,7 @@ class _DesktopAppLifecycleState extends State<DesktopAppLifecycle>
     unawaited(
       _controller!
           .requestExit('native_window_close')
-          .catchError((Object _, StackTrace __) {}),
+          .catchError((Object _, StackTrace _) {}),
     );
   }
 
@@ -157,10 +174,12 @@ class _DesktopAppLifecycleState extends State<DesktopAppLifecycle>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (widget.controller == null && _enabled)
+    if (widget.controller == null && _enabled) {
       windowManager.removeListener(this);
-    if (identical(DesktopAppExit.controller, _controller))
+    }
+    if (identical(DesktopAppExit.controller, _controller)) {
       DesktopAppExit.controller = null;
+    }
     if (widget.controller == null) _controller?.dispose();
     super.dispose();
   }
@@ -170,7 +189,7 @@ class _DesktopAppLifecycleState extends State<DesktopAppLifecycle>
     if (!_enabled || _controller == null) return widget.child;
     return ValueListenableBuilder<bool>(
       valueListenable: _controller!.closing,
-      builder: (_, closing, __) {
+      builder: (_, closing, _) {
         if (!closing) return widget.child;
         return Directionality(
           textDirection: TextDirection.ltr,
@@ -179,7 +198,7 @@ class _DesktopAppLifecycleState extends State<DesktopAppLifecycle>
             child: Center(
               child: ValueListenableBuilder<String?>(
                 valueListenable: _controller!.error,
-                builder: (_, error, __) => Column(
+                builder: (_, error, _) => Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (error == null) const CircularProgressIndicator(),
@@ -193,7 +212,7 @@ class _DesktopAppLifecycleState extends State<DesktopAppLifecycle>
                         onPressed: () => unawaited(
                           _controller!
                               .requestExit('cleanup_retry')
-                              .catchError((Object _, StackTrace __) {}),
+                              .catchError((Object _, StackTrace _) {}),
                         ),
                         child: Text(AppMessages.text(context, "重试退出")),
                       ),

@@ -23,6 +23,68 @@ Future<void> detachDesktopRenderers({
   }
 }
 
+/// Keep the original futures across retries. A timeout only stops the
+/// caller waiting. It must never release a decoder or database prematurely.
+class DesktopCleanup {
+  DesktopCleanup({this.timeout = const Duration(seconds: 20)});
+  final Duration timeout;
+  final _jobs = <String, Future<void>>{};
+  int _attempt = 0;
+
+  Future<void> _start(String name, Future<void> Function() action) async {
+    final clock = Stopwatch()..start();
+    try {
+      await Future<void>.sync(action);
+      AppDiagnostics.instance.log('desktop_cleanup_completed', {
+        'service': name,
+        'elapsedMs': clock.elapsedMilliseconds,
+      });
+    } catch (error, stack) {
+      _jobs.remove(name);
+      AppDiagnostics.instance.recordError(
+        'desktop_cleanup_$name',
+        error,
+        stack,
+      );
+      rethrow;
+    }
+  }
+
+  Future<void> run(
+    Map<String, Future<void> Function()> tasks, {
+    required void Function() onLateSuccess,
+  }) async {
+    final attempt = ++_attempt;
+    final pending = tasks.keys.toSet();
+    final all = Future.wait<void>(
+      tasks.entries.map((entry) {
+        final name = entry.key;
+        final job = _jobs.putIfAbsent(name, () => _start(name, entry.value));
+        return job.whenComplete(() {
+          pending.remove(name);
+        });
+      }),
+    );
+    await all.timeout(
+      timeout,
+      onTimeout: () {
+        for (final name in pending) {
+          AppDiagnostics.instance.log('desktop_cleanup_timeout', {
+            'service': name,
+          });
+        }
+        // Resume after a slow drain, unless a manual retry already took over.
+        unawaited(
+          all.then<void>((_) {
+            if (_attempt == attempt) onLateSuccess();
+          }, onError: (Object _, StackTrace _) {}),
+        );
+        throw TimeoutException('Waiting for ${pending.join(", ")}', timeout);
+      },
+    );
+  }
+}
+
 /// Separate preparation from native close so platform exit requests cannot
 /// recursively await their own close acknowledgement.
 class DesktopAppExitController {

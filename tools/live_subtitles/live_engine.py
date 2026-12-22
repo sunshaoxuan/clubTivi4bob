@@ -163,7 +163,7 @@ def short_cue_clock_cluster(anchors, fresh_ids=None):
     return best
 
 
-def prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate):
+def prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, fragments=None):
     """Resolve repeated exact onsets collectively, with bounded ambiguity.
 
     Never estimate an internal subtitle word's time. The returned evidence
@@ -222,13 +222,17 @@ def prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate):
                 sparseWords=True, prefixConsensus=True, _prefix=key))
             if len(possible) > 512:
                 return []  # Do not truncate away a competing placement.
+    numeric = [{**{k:v for k,v in a.items() if k != '_prefix'},
+                'prefixGroup': min(c['index'] for c in index[a['_prefix']])} for a in possible]
+    if fragments is not None:
+        fragments.extend(numeric)
     group = consistent_sparse_group(possible)
     if len({a['_prefix'] for a in group}) < 3:
         return []
     return [{k:v for k,v in a.items() if k != '_prefix'} for a in group]
 
 
-def align(words, cues, timeline, *, rate=1., language='en', fragments=None):
+def align(words, cues, timeline, *, rate=1., language='en', fragments=None, prefix_fragments=None):
     def tokenize(text):
         if language == 'en':
             return acoustic_norm(text)
@@ -338,7 +342,7 @@ def align(words, cues, timeline, *, rate=1., language='en', fragments=None):
         sparse = sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, anchors, fragments)
         if sparse:
             return statistics.median(a['offset'] for a in sparse), sparse
-        consensus = prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate)
+        consensus = prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, prefix_fragments)
         if consensus:
             return statistics.median(a['offset'] for a in consensus), consensus
     return None, anchors

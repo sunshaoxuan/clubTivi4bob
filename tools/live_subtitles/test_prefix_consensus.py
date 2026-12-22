@@ -92,6 +92,95 @@ class PrefixConsensusTests(unittest.TestCase):
             self.assertIsNone(h.sessions[token]['reference'])
             self.assertNotIn('sparseClockProposal',h.sessions[token])
 
+    def streamed(self,directory):
+        from test_client_clock import ClientClockTests
+        fixture=ClientClockTests();h=fixture.hub(directory);cues,words=sample()
+        h.candidates[0]['tracks']['en']=cues;token=h.create(h.source,None,'en',['clientClockV1'])
+        def hear(i,epoch=1):
+            origin=[0,5,11,17][i]
+            current=[dict(w,start=w['start']-origin,end=w['end']-origin) for w in words[i*4:i*4+4]]
+            h.ingest(token,fixture.observation(h,serial=i+1,epoch=epoch,start=origin,end=origin+5,words=current))
+        return h,token,cues,hear
+
+    def test_one_partial_phrase_per_window_accumulates_and_confirms(self):
+        with tempfile.TemporaryDirectory() as d:
+            h,t,_,hear=self.streamed(d)
+            for i in range(3):hear(i);self.assertIsNone(h.sessions[t]['reference'])
+            self.assertIn('sparseClockProposal',h.sessions[t])
+            hear(3)
+            self.assertAlmostEqual(h.sessions[t]['intercept'],100)
+            self.assertIsNotNone(h.sessions[t]['reference'])
+            for history in h.sessions[t]['prefixClocks'].values():
+                self.assertTrue(all(all(isinstance(v,(int,float,bool)) for v in a.values()) for a in history.values()))
+
+    def test_epoch_change_discards_partial_phrase_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            h,t,_,hear=self.streamed(d)
+            for i in range(3):hear(i)
+            hear(3,epoch=2)
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertNotIn('sparseClockProposal',h.sessions[t])
+
+    def test_same_page_replacement_does_not_inherit_old_prefix_clock(self):
+        with tempfile.TemporaryDirectory() as d:
+            h,t,cues,hear=self.streamed(d)
+            for i in range(3):hear(i)
+            for c in cues:
+                if c['index']<3:c['start']+=300;c['end']+=300
+            hear(3)
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertEqual(len(h.sessions[t]['prefixClocks']),1)
+            stored=next(iter(h.sessions[t]['prefixClocks'].values()))
+            self.assertEqual({a['cue'] for a in stored.values()},{3,13})
+
+    def test_numeric_history_overflow_blocks_until_evidence_expires(self):
+        from client_clock import accumulate_prefixes
+        cues,_=sample();candidate={'page':'only'};session={'lastWindow':{'end':30}}
+        many=[dict(cue=i,asrStart=1.,subtitleStart=101.,offset=100.,words=4,sparseWords=True,prefixConsensus=True,prefixGroup=i) for i in range(257)]
+        self.assertIsNone(accumulate_prefixes(session,candidate,cues,many,30,[1.]))
+        fresh=[dict(many[i],asrStart=1+i*6,subtitleStart=101+i*6) for i in range(3)]
+        self.assertIsNone(accumulate_prefixes(session,candidate,cues,fresh,31,[1.]))
+        self.assertIn('overflowUntil',next(iter(session['prefixClocks'].values())))
+
+    def test_streamed_competing_scene_remains_ambiguous(self):
+        with tempfile.TemporaryDirectory() as d:
+            h,t,_,hear=self.streamed(d)
+            h.candidates[0]['tracks']['en']=sample(duplicate_scene=True)[0]
+            for i in range(4):hear(i)
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertNotIn('sparseClockProposal',h.sessions[t])
+
+    def test_streamed_standard_fps_is_considered_without_relaxing_proof(self):
+        with tempfile.TemporaryDirectory() as d:
+            h,t,cues,hear=self.streamed(d)
+            for c in cues:
+                c['start']=100+(c['start']-100)*.96
+                c['end']=100+(c['end']-100)*.96
+            for i in range(4):hear(i)
+            self.assertIsNotNone(h.sessions[t]['reference'])
+            self.assertAlmostEqual(h.sessions[t]['rate'],.96)
+            self.assertAlmostEqual(h.sessions[t]['intercept'],100)
+
+    def test_expired_numeric_evidence_does_not_complete_new_clock(self):
+        from client_clock import accumulate_prefixes
+        cues,_=sample();candidate={'page':'only'};session={'lastWindow':{'end':30}}
+        old=[dict(cue=i,asrStart=1+i*6,subtitleStart=101+i*6,offset=100,words=4,sparseWords=True,prefixConsensus=True,prefixGroup=i) for i in range(3)]
+        self.assertIsNotNone(accumulate_prefixes(session,candidate,cues,old,30,[1.]))
+        session['lastWindow']['end']=330
+        new=[dict(old[0],cue=3,asrStart=318,subtitleStart=118,prefixGroup=3)]
+        self.assertIsNone(accumulate_prefixes(session,candidate,cues,new,330,[1.]))
+        self.assertEqual(len(next(iter(session['prefixClocks'].values()))),1)
+
+    def test_excess_candidate_editions_do_not_use_partial_history(self):
+        from test_client_clock import ClientClockTests
+        with tempfile.TemporaryDirectory() as d:
+            f=ClientClockTests();h=f.hub(d);cues,words=sample()
+            h.candidates=[dict(page=str(i),tracks={'en':cues}) for i in range(17)]
+            t=h.create(h.source,None,'en',['clientClockV1'])
+            h.ingest(t,f.observation(h,words=words,end=22))
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertNotIn('prefixClocks',h.sessions[t])
+
     def test_unheard_fuzzy_prefixes_do_not_scan_reference_neighbors(self):
         cues=[dict(index=i,start=i*3,end=i*3+2,text=f'unrelated synthetic padding sequence item{i} here') for i in range(200)]
         words=[dict(word=w,start=i*.25,end=i*.25+.2,probability=.95) for i,w in enumerate('entirely different sample speech'.split())]

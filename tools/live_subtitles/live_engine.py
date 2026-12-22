@@ -344,7 +344,8 @@ def align(words, cues, timeline, *, rate=1., language='en', fragments=None, pref
         sparse = sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, anchors, fragments)
         if sparse:
             return statistics.median(a['offset'] for a in sparse), sparse
-        consensus = prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, prefix_fragments)
+        consensus = (prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, prefix_fragments)
+                     if prefix_fragments is not None else [])
         if consensus:
             return statistics.median(a['offset'] for a in consensus), consensus
     return None, anchors

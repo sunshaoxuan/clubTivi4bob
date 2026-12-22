@@ -1,7 +1,11 @@
 import tempfile
 import unittest
 from unittest.mock import patch
-from live_engine import align
+from live_engine import align as _align
+
+def align(*args,**kwargs):
+    kwargs.setdefault("prefix_fragments",[])
+    return _align(*args,**kwargs)
 
 LINES=[
  ('we have to go before sunrise','we have to go toward the mountains'),
@@ -239,3 +243,29 @@ class PrefixConsensusTests(unittest.TestCase):
         rejected=[dict(cue=a['cue'],asrStart=a['asrStart'],rejected=True) for a in old]
         self.assertIsNone(accumulate_prefixes(session,candidate,cues,rejected,31,[1.]))
         self.assertIsNone(accumulate_prefixes(session,candidate,cues,old,32,[1.]))
+
+    def test_retained_competing_edition_counts_without_fresh_words(self):
+        from test_client_clock import ClientClockTests
+        with tempfile.TemporaryDirectory() as d:
+            f=ClientClockTests();h=f.hub(d)
+            texts_a=[a for a,_ in LINES]+['please bring the old map tonight']
+            texts_b=['she left with her friends yesterday','take this letter to the captain','my father told me everything yesterday','there was someone at the station','he will never come back again']
+            times_a=[1,6,12,45,55];times_b=[20,24,28,32,36]
+            def track(texts,times,offset):
+                return sorted([dict(index=i+shift,start=(offset+at if shift==0 else 2000+113*i),end=(offset+at+4 if shift==0 else 2004+113*i),text=text) for i,(text,at) in enumerate(zip(texts,times)) for shift in (0,10)],key=lambda c:c['start'])
+            def speech(text,at):
+                return [dict(word=w,start=at+j*.25,end=at+j*.25+.2,probability=.95) for j,w in enumerate(text.split()[:4])]
+            h.candidates=[dict(page='a',tracks={'en':track(texts_a,times_a,100)}),dict(page='b',tracks={'en':track(texts_b,times_b,400)})]
+            t=h.create(h.source,None,'en',['clientClockV1'])
+            first=sum([speech(text,at) for text,at in zip(texts_a[:3],times_a[:3])]+[speech(text,at) for text,at in zip(texts_b,times_b)],[])
+            first.sort(key=lambda w:w['start'])
+            h.ingest(t,f.observation(h,words=first,end=40))
+            for i in (3,4):
+                h.ingest(t,f.observation(h,serial=i,start=times_a[i]-1,end=times_a[i]+4,words=speech(texts_a[i],1)))
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertNotIn('sparseClockProposal',h.sessions[t])
+
+    def test_legacy_align_does_not_enable_unconfirmed_fallback(self):
+        from live_engine import align as legacy_align
+        cues,words=sample()
+        self.assertIsNone(legacy_align(words,cues,0)[0])

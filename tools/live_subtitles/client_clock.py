@@ -72,7 +72,7 @@ def accumulate_fragments(session, candidate, cues, fragments, end, rate):
     return cluster
 
 
-def accumulate_prefixes(session, candidate, cues, fragments, end, rates):
+def accumulate_prefixes(session, candidate, cues, fragments, end, rates, *, require_fresh=True):
     """Retain all bounded numeric placements, never one guessed placement."""
     key=(candidate['page'],track_fingerprint(cues))
     histories=session.setdefault('prefixClocks',{})
@@ -109,12 +109,12 @@ def accumulate_prefixes(session, candidate, cues, fragments, end, rates):
         histories[key]={'overflowUntil':latest+120}
         return None  # No truncation that could conceal a competing clock.
     histories[key]=history
-    if not fresh:return None
+    if require_fresh and not fresh:return None
     proposals=[]
     for rate in rates:
         group=consistent_sparse_group([dict(a,offset=a['subtitleStart']-rate*a['asrStart']) for a in history.values() if not a.get('rejected')])
         if len({a['prefixGroup'] for a in group})<3:continue
-        if not any((a['cue'],round(a['asrStart'],3)) in fresh for a in group):continue
+        if require_fresh and not any((a['cue'],round(a['asrStart'],3)) in fresh for a in group):continue
         center=statistics.median(a['offset'] for a in group)
         error=statistics.median(abs(a['offset']-center) for a in group)
         proposals.append((len(group),-error,group,rate))
@@ -132,7 +132,7 @@ def accumulate_prefixes(session, candidate, cues, fragments, end, rates):
                 (rate-other_rate)*at+center-other_center)>=.9 for at in overlap):
             session.pop('sparseClockProposal',None)
             return None
-    return candidate,group,rate
+    return candidate,[dict(a,freshEvidence=(a['cue'],round(a['asrStart'],3)) in fresh) for a in group],rate
 
 
 class TextHub:
@@ -743,8 +743,8 @@ class TextHub:
                     hypotheses.append((count,-spread,trial_rate,intercept,cluster))
                 if hypotheses:
                     _,_,candidate_rate,offset,anchors=max(hypotheses,key=lambda h:(h[0],h[1]))
-                prefix_proposal = (accumulate_prefixes(session,candidate,cues,prefix_fragments,end,rates)
-                                   if prefix_fragments else None)
+                prefix_proposal = (accumulate_prefixes(session,candidate,cues,prefix_fragments,end,rates,require_fresh=False)
+                                   if prefix_fragments is not None else None)
                 if prefix_proposal:
                     fallback.append(prefix_proposal)
                 if offset is not None:
@@ -767,7 +767,10 @@ class TextHub:
                         if not agrees:fallback.append((candidate, group, candidate_rate))
             # Stronger ordinary evidence from any edition wins.
             if selected is None and len(fallback) == 1:
-                selected = fallback[0]
+                proposal=fallback[0]
+                if (not any(a.get('prefixConsensus') for a in proposal[1]) or
+                        any(a.get('freshEvidence') for a in proposal[1])):
+                    selected = proposal
             matcher=getattr(self,'semantic_matcher',None)
             if selected is None and clock is not None:
                 ai=getattr(getattr(self,'cache',None),'ai',None)

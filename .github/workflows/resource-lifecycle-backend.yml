@@ -19,7 +19,7 @@ on:
       scope:
         description: Exact runtime group to package
         type: choice
-        options: [all, epg_followup]
+        options: [all, epg_followup, route_recovery]
         default: all
       activate:
         description: Activate through the approved production deployment entry point
@@ -100,6 +100,12 @@ jobs:
           stage="$RUNNER_TEMP/bobtv-backend"
           if [[ "$BOBTV_BACKEND_SCOPE" == epg_followup ]]; then
             python3 website/deploy/package_epg_followup.py "$GITHUB_SHA" "$stage"
+            exit 0
+          fi
+          if [[ "$BOBTV_BACKEND_SCOPE" == route_recovery ]]; then
+            # No verified route baseline is available by default.
+            # This requires a separately reviewed, exact single-file record.
+            python3 website/deploy/package_route_recovery.py "$GITHUB_SHA" "$stage" --baseline docs/route-recovery-production-baseline.json
             exit 0
           fi
           [[ "$BOBTV_BACKEND_SCOPE" == all ]]

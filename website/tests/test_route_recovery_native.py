@@ -74,7 +74,7 @@ def test_native_preflight_and_drain_refuse_without_replacement(tmp_path,bad):
     held=None
     if bad=='unit':paths['timer'].write_bytes(b'drift')
     if bad=='worker':
-        paths['worker'].unlink();paths['worker'].write_bytes(b'');paths['worker'].chmod(0o600)
+        paths['worker'].rename(tmp_path/'retained-original-worker.lock');paths['worker'].write_bytes(b'');paths['worker'].chmod(0o600)
     if bad=='lock':
         held=paths['worker'].open();fcntl.flock(held,fcntl.LOCK_EX|fcntl.LOCK_NB)
     if bad=='enabled':

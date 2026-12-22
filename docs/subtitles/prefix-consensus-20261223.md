@@ -1,0 +1,13 @@
+# Subtitle onset consensus and bounded reference matching
+
+The previous matcher discards an exact cue onset when its four-word prefix repeats anywhere in the reference and a longer unique prefix is unavailable. Several independent phrases can therefore all be rejected even when their relative times uniquely establish one offset. A separate fuzzy-reference loop also visits neighbor lists for first-two-word prefixes absent from the observation.
+
+The new fallback retains exact four-word cue onsets until collective timing can resolve them. It requires three different phrases, at least three independent cue onsets over four seconds, a unique timing cluster, and a later observation containing a new cue before the viewer locks. It does not assign a cue start to an interior word, ignore a contradictory continuation, join words over long silences, choose the first competing edition, or use weak/music observations. Existing exact matching, FPS validation, advertisements, epoch invalidation and transport recovery remain in force. Return values contain numeric evidence and fixed boolean tags, never reference/transcript fragments. Candidate limits reject the entire ambiguous prefix or observation; they do not truncate competing evidence.
+
+Only observed first-two-word groups enter fuzzy neighbor comparison, while all reference neighbors remain available to reject ambiguity. The new fallback indexes only observed four-word prefixes. Reference and placement limits keep added work bounded.
+
+Validation uses synthetic material only. The packaged 1.4.17 offline ASR recognized 16 words from locally synthesized audio with independently recorded generation marks. Baseline matching returned no offset. The candidate estimated 99.88 seconds against a known 100-second offset, an error of 0.12 seconds. This is not a live-film or on-screen caption acceptance.
+
+An adversarial 2,008-cue fixture with shared, unheard prefixes measured baseline median 3,851.64 ms and candidate median 46.91 ms on the original Mac over three alternating runs. These are fixture-specific timings, not production capacity or end-to-end subtitle latency claims. CI runs the new regressions through the existing unittest discovery entry point.
+
+Production source hashes were read without changing runtime state and matched the baseline. The patch changes two Python modules and requires no client wire-format, capture, permission, credential or scheduling change. No deployment is performed by this PR. Current-film acceptance still requires an authorized isolated player session to confirm fresh ASR, first visible caption, synchronization error and recovery without disturbing the active player.

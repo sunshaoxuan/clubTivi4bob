@@ -677,8 +677,15 @@ class TextHub:
                     hypotheses.append((count,-spread,trial_rate,intercept,cluster))
                 if hypotheses:
                     _,_,candidate_rate,offset,anchors=max(hypotheses,key=lambda h:(h[0],h[1]))
-                if offset is not None:selected=(candidate,anchors,candidate_rate);break
-                if fragments:
+                if offset is not None:
+                    if any(a.get('prefixConsensus') for a in anchors):
+                        # This proof can be valid for several edits of a film.
+                        # Examine every edition before proposing a sparse lock.
+                        fallback.append((candidate, anchors, candidate_rate))
+                    else:
+                        selected=(candidate,anchors,candidate_rate)
+                        break
+                elif fragments:
                     group = accumulate_fragments(session, candidate, cues, fragments, end, candidate_rate)
                     if group:
                         fallback.append((candidate, group, candidate_rate))

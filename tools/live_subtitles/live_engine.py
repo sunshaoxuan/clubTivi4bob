@@ -106,7 +106,7 @@ def sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, existing, 
                                     or len(cue_candidates[a['asrStart']]) == 1])
 
 
-def consistent_sparse_group(possible):
+def consistent_sparse_group(possible, *, ambiguity=None):
     """Reject competing placements, even when they cross window boundaries."""
     groups = {}
     ordered = sorted(possible, key=lambda anchor: anchor['offset'])
@@ -132,6 +132,7 @@ def consistent_sparse_group(possible):
     if any(len(other) >= len(best) - 1 and
            abs(statistics.median(a['offset'] for a in other) - offset) >= .9
            for other in ranked[1:]):
+        if ambiguity is not None:ambiguity.extend(ranked)
         return []
     return best
 

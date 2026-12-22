@@ -269,3 +269,15 @@ class PrefixConsensusTests(unittest.TestCase):
         from live_engine import align as legacy_align
         cues,words=sample()
         self.assertIsNone(legacy_align(words,cues,0)[0])
+
+    def test_internally_ambiguous_edition_remains_a_competitor(self):
+        from test_client_clock import ClientClockTests
+        with tempfile.TemporaryDirectory() as d:
+            f=ClientClockTests();h=f.hub(d);cues,words=sample()
+            other=[dict(c,start=c['start']+30,end=c['end']+30) for c in sample(duplicate_scene=True)[0]]
+            h.candidates=[dict(page='a',tracks={'en':cues}),dict(page='b',tracks={'en':other})]
+            t=h.create(h.source,None,'en',['clientClockV1'])
+            h.ingest(t,f.observation(h,words=words[:12],end=15))
+            h.ingest(t,f.observation(h,serial=2,words=words,end=22))
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertNotIn('sparseClockProposal',h.sessions[t])

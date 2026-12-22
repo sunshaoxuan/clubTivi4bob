@@ -110,14 +110,18 @@ def accumulate_prefixes(session, candidate, cues, fragments, end, rates, *, requ
         return None  # No truncation that could conceal a competing clock.
     histories[key]=history
     if require_fresh and not fresh:return None
-    proposals=[]
+    proposals=[];ambiguous=False
     for rate in rates:
-        group=consistent_sparse_group([dict(a,offset=a['subtitleStart']-rate*a['asrStart']) for a in history.values() if not a.get('rejected')])
+        competitors=[]
+        group=consistent_sparse_group([dict(a,offset=a['subtitleStart']-rate*a['asrStart']) for a in history.values() if not a.get('rejected')],ambiguity=competitors)
+        ambiguous=ambiguous or any(len({a['prefixGroup'] for a in g})>=3 for g in competitors)
         if len({a['prefixGroup'] for a in group})<3:continue
         if require_fresh and not any((a['cue'],round(a['asrStart'],3)) in fresh for a in group):continue
         center=statistics.median(a['offset'] for a in group)
         error=statistics.median(abs(a['offset']-center) for a in group)
         proposals.append((len(group),-error,group,rate))
+    if ambiguous and not require_fresh:
+        return candidate,[dict(prefixConsensus=True,ambiguousEvidence=True,freshEvidence=False)],rates[0]
     if not proposals:return None
     count,_,group,rate=max(proposals,key=lambda p:(p[0],p[1]))
     center=statistics.median(a['offset'] for a in group)
@@ -131,6 +135,8 @@ def accumulate_prefixes(session, candidate, cues, fragments, end, rates, *, requ
         if overlap[0]<=overlap[1] and other_count>=count-1 and any(abs(
                 (rate-other_rate)*at+center-other_center)>=.9 for at in overlap):
             session.pop('sparseClockProposal',None)
+            if not require_fresh:
+                return candidate,[dict(prefixConsensus=True,ambiguousEvidence=True,freshEvidence=False)],rates[0]
             return None
     return candidate,[dict(a,freshEvidence=(a['cue'],round(a['asrStart'],3)) in fresh) for a in group],rate
 
@@ -759,7 +765,7 @@ class TextHub:
                     group = accumulate_fragments(session, candidate, cues, fragments, end, candidate_rate)
                     if group:
                         agrees=False
-                        if prefix_proposal:
+                        if prefix_proposal and not any(a.get('ambiguousEvidence') for a in prefix_proposal[1]):
                             _,prefix_group,prefix_rate=prefix_proposal
                             a=prefix_rate*end+statistics.median(x['offset'] for x in prefix_group)
                             b=candidate_rate*end+statistics.median(x['offset'] for x in group)

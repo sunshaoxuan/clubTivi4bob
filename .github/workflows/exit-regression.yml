@@ -1,0 +1,21 @@
+name: Desktop exit regression for 1.4.16
+on:
+  push:
+    branches: [ci/1416-exit-20c4959c]
+permissions:
+  contents: read
+jobs:
+  exit:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 20c4959c3e5a58f327b130478e0f06f1f0166d7c
+          persist-credentials: false
+      - run: '& tools/windows/test_update_exit.ps1'
+        shell: pwsh
+      - run: '& tools/windows/test_update_backup_retention.ps1'
+        shell: pwsh
+      - run: '& tools/windows/test_update_rollback.ps1'
+        shell: pwsh

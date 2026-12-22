@@ -203,6 +203,11 @@
     "history": [
       [
         "2026-12-22",
+        "v1.4.16 · Fermeture et mises à jour Windows",
+        "Le guide des programmes cesse désormais de s’actualiser à la fermeture. Après votre autorisation, la mise à jour Windows ferme automatiquement BobTV. Si l’ancienne version reste ouverte après 30 secondes, sa fermeture est forcée. Vous risquez de perdre les données non enregistrées."
+      ],
+      [
+        "2026-12-22",
         "v1.4.15 · Synchronisation des sous-titres anglais",
         "Les dialogues anglais reconnus pendant la recherche de sous-titres servent aussi à leur synchronisation. BobTV peut combiner les repères temporels de plusieurs répliques séparées par des pauses."
       ],

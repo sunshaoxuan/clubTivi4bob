@@ -188,6 +188,12 @@ _ROUTE_STATES = frozenset({'prepared', 'installed', 'verified', 'committed',
 _ROUTE_FINISHED = frozenset({'committed', 'rolled_back'})
 
 
+def _route_assert_exclusion(maintenance):
+    assertion = getattr(maintenance, 'assert_exclusive', None)
+    if assertion is not None:
+        assertion()
+
+
 def _route_replace(change, data):
     replace(change, data)
     fd = os.open(change.path.parent, os.O_RDONLY)
@@ -335,6 +341,7 @@ def recover_route_recovery(plan, roots, *, maintenance=None, verify=None):
                     raise ValueError('route_recovery_live_state_unknown')
                 _route_record(directory, record, 'recovery_needed')
                 if target.read_bytes() != before:
+                    _route_assert_exclusion(maintenance)
                     _route_replace(Change(target, before, before, tuple(entry['owner']), entry['mode']), before)
                 if target.read_bytes() != before or not verify():
                     raise RuntimeError('route_recovery_recovery_verification_failed')
@@ -416,6 +423,7 @@ def _activate_route_recovery_body(archive, plan, roots, *, maintenance=None, ver
     def restore():
         # Must only be called inside a newly acquired or still-held guard.
         # Inspect every target before writing any byte.
+        _route_assert_exclusion(maintenance)
         for change in changes:
             info = change.path.lstat()
             if (not stat.S_ISREG(info.st_mode) or change.path.is_symlink()
@@ -438,6 +446,7 @@ def _activate_route_recovery_body(archive, plan, roots, *, maintenance=None, ver
             journal, record = _route_journal(roots, changes)
             try:
                 for change in changes:
+                    _route_assert_exclusion(maintenance)
                     _route_replace(change, change.replacement)
                     if change.path.read_bytes() != change.replacement:
                         raise ValueError('installed_file_verification_failed')
@@ -660,13 +669,19 @@ class NativeRouteMaintenance:
                 or stat.S_IMODE(info.st_mode) != self.policy['workerMode']):
             raise ValueError('native_route_worker_lock_drift')
 
-    def verify(self, expected):
+    def assert_exclusive(self):
         self.check_units()
+        if self.fd is None:
+            raise ValueError('native_route_guard_not_held')
         self.lock_matches()
+        if (self.show(self.service, 'ActiveState') != 'inactive'
+                or self.show(self.timer, 'ActiveState') != 'inactive'):
+            raise ValueError('native_route_guard_state_changed')
+
+    def verify(self, expected):
+        self.assert_exclusive()
         path = target_for('website/channel_route_recovery.py', self.roots)
-        return (digest(path.read_bytes()) == expected
-                and self.show(self.service, 'ActiveState') == 'inactive'
-                and self.show(self.timer, 'ActiveState') == 'inactive')
+        return digest(path.read_bytes()) == expected
 
     @contextmanager
     def __call__(self):

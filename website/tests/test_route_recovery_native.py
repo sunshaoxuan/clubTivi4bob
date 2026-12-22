@@ -178,3 +178,16 @@ def test_partial_byte_journal_initialization_does_not_block_native_recovery(tmp_
     assert json.loads(control.file.read_text())['timer']=='active'
     a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lambda:native.verify(plan[NAME]['after']))
     assert live.read_bytes()==b'new = True\n'
+
+def test_lost_native_exclusion_cannot_write_rollback_bytes(tmp_path):
+    live,archive,plan,roots,paths,control,native=native_fixture(tmp_path)
+    def lose():
+        paths['worker'].rename(tmp_path/'retained-old.lock')
+        paths['worker'].write_bytes(b'');paths['worker'].chmod(0o600)
+        return False
+    with pytest.raises((ValueError,RuntimeError)):
+        a.activate_route_recovery(archive,plan,roots,maintenance=native,verify=lose)
+    # Exclusion is unknown. Do not overwrite even with approved old bytes.
+    assert live.read_bytes()==b'new = True\n'
+    from test_route_recovery_package import journal_record
+    assert journal_record(tmp_path)[0]['state']=='recovery_required'

@@ -89,7 +89,37 @@ def record_failure_signal(conn, row, event, now):
                  (row['digest'], now))
 
 
-def enqueue(channel_id, failed_url=None, directory=DATA, now=None, reason='client_exhausted'):
+def identity_change_finished(job):
+    if job['state'] != 'done':
+        return False
+    try:
+        result = json.loads(job['result'])
+        return (isinstance(result, list) and len(result) == 1
+                and result[0].get('state') == 'identity_changed'
+                and result[0].get('added') == 0
+                and result[0].get('nextRetryAt') is None)
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def current_failure_evidence(directory, channel, now):
+    with inventory_db(directory) as conn:
+        active = []
+        signals = conn.execute("SELECT 1 FROM sqlite_master WHERE name='route_recovery_signals'").fetchone()
+        for route in channel['routes']:
+            row = conn.execute('SELECT * FROM routes WHERE url=?',
+                               (canonical_route_url(route['url']),)).fetchone()
+            if row is None or row['blocked'] or row['deleted']:
+                continue
+            failed = row['failures'] > 0 and (row['checked_at'] or 0) >= now - 3 * 86400
+            signaled = signals and conn.execute(
+                'SELECT 1 FROM route_recovery_signals WHERE digest=? AND failed_at>=?',
+                (row['digest'], now - 3 * 86400)).fetchone()
+            active.append(bool(failed or signaled))
+        return bool(active) and all(active)
+
+
+def enqueue(channel_id, failed_url=None, directory=DATA, now=None, reason='client_exhausted', *, _seed_receipt=False):
     now = int(time.time()) if now is None else now
     manifest, payload = catalog(directory)
     channel = next((c for c in payload['channels'] if c['id'] == channel_id), None)
@@ -106,15 +136,26 @@ def enqueue(channel_id, failed_url=None, directory=DATA, now=None, reason='clien
     target = {'channelId': channel_id, 'identityHash': identity(payload, channel)}
     encoded = json.dumps(target, sort_keys=True, separators=(',', ':'))
     key = hashlib.sha256(('recover\0' + encoded).encode()).hexdigest()
+    failure_confirmed = (reason == 'no_healthy_alternative'
+                         and current_failure_evidence(directory, channel, now))
     with task_db(directory) as conn:
         schema(conn)
         conn.execute('BEGIN IMMEDIATE')
         old = conn.execute('SELECT * FROM jobs WHERE id=?', (key,)).fetchone()
-        if old:
+        revive = (old is not None and reason == 'no_healthy_alternative'
+                  and identity_change_finished(old)
+                  and failure_confirmed)
+        if old and not revive:
             # Repeated failures cannot reset an existing lease or retry floor.
-            return dict(old)
+            return None if _seed_receipt else dict(old)
         if conn.execute("SELECT count(*) FROM jobs WHERE kind='recover' AND (state='running' OR (state='queued' AND next_attempt<=?))", (now,)).fetchone()[0] >= MAX_QUEUE:
             raise ValueError('recovery_queue_full')
+        if revive:
+            conn.execute("UPDATE jobs SET state='queued',updated=?,next_attempt=max(next_attempt,?),error_code=NULL WHERE id=? AND state='done'",
+                         (now, now, key))
+            conn.execute('INSERT INTO route_recovery_audit(job_id,checked_at,event,evidence) VALUES(?,?,?,?)',
+                         (key, now, 'identity_returned', json.dumps({'catalogVersion': manifest['version']})))
+            return dict(conn.execute('SELECT * FROM jobs WHERE id=?', (key,)).fetchone())
         conn.execute("INSERT INTO jobs(id,kind,payload,state,created,updated) VALUES(?,'recover',?,'queued',?,?)",
                      (key, encoded, now, now))
         conn.execute('INSERT INTO route_recovery_audit(job_id,checked_at,event,evidence) VALUES(?,?,?,?)',
@@ -137,7 +178,10 @@ def seed(directory=DATA, now=None, limit=10):
         network_failed = {r[0] for r in conn.execute('SELECT digest FROM route_recovery_signals WHERE failed_at>=?',
                            (now - 3 * 86400,))} if exists else set()
     with task_db(directory) as conn:
-        existing = {r['id'] for r in conn.execute("SELECT id FROM jobs WHERE kind='recover'")}
+        # Terminal jobs are checked individually only for currently failed
+        # public targets. Do not load every historical payload/result.
+        existing = {r['id'] for r in conn.execute(
+            "SELECT id FROM jobs WHERE kind='recover' AND state!='done'")}
     added = []
     for channel in payload['channels']:
         live, failed = [], []
@@ -155,7 +199,10 @@ def seed(directory=DATA, now=None, limit=10):
             key = hashlib.sha256(('recover\0' + target).encode()).hexdigest()
             if key not in existing:
                 try:
-                    added.append(enqueue(channel['id'], failed[0], directory, now, 'no_healthy_alternative'))
+                    receipt = enqueue(channel['id'], failed[0], directory, now,
+                                      'no_healthy_alternative', _seed_receipt=True)
+                    if receipt is not None:
+                        added.append(receipt)
                 except ValueError as error:
                     if str(error) == 'recovery_queue_full':
                         break  # A full inbox must still consume its existing jobs.

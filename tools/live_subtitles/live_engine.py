@@ -106,7 +106,7 @@ def sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, existing, 
                                     or len(cue_candidates[a['asrStart']]) == 1])
 
 
-def consistent_sparse_group(possible):
+def consistent_sparse_group(possible, *, ambiguity=None):
     """Reject competing placements, even when they cross window boundaries."""
     groups = {}
     ordered = sorted(possible, key=lambda anchor: anchor['offset'])
@@ -132,6 +132,7 @@ def consistent_sparse_group(possible):
     if any(len(other) >= len(best) - 1 and
            abs(statistics.median(a['offset'] for a in other) - offset) >= .9
            for other in ranked[1:]):
+        if ambiguity is not None:ambiguity.extend(ranked)
         return []
     return best
 
@@ -163,7 +164,82 @@ def short_cue_clock_cluster(anchors, fresh_ids=None):
     return best
 
 
-def align(words, cues, timeline, *, rate=1., language='en', fragments=None):
+def prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, fragments=None):
+    """Resolve repeated exact onsets collectively, with bounded ambiguity.
+
+    Never estimate an internal subtitle word's time. The returned evidence
+    remains sparse, so the viewer must independently confirm a later window.
+    """
+    observations = []
+    for i in range(len(asr)-3):
+        if i and owners[i] is owners[i-1]:
+            continue
+        confidence = statistics.mean(w['probability'] for w in owners[i:i+4])
+        if owners[i]['probability'] >= .55 and confidence >= .65:
+            observations.append((i, tuple(asr[i:i+4])))
+    wanted = {key for _,key in observations}
+    index = {}
+    for cue in cues:
+        values = cue_words[cue['index']]
+        key = tuple(values[:4])
+        if len(values) >= 4 and '♪' not in cue['text'] and key in wanted:
+            references = index.setdefault(key, [])
+            if len(references) <= 64:
+                references.append(cue)  # 65 means the whole prefix is excluded.
+    if not index:
+        return []
+    interior = set()
+    for values in cue_words.values():
+        for i in range(1, len(values)-3):
+            key = tuple(values[i:i+4])
+            if key in index:
+                interior.add(key)
+    possible = []
+    for i,key in observations:
+        references = index.get(key, ())
+        if len(references)>64:
+            if fragments is not None:fragments[:]=[dict(blocked=True)]
+            return []
+        if not references or key in interior:
+            continue
+        # A multi-token ASR item has only one observed onset.
+        onset = timeline + owners[i]['start']
+        for cue in references:
+            if owners[i+3]['end']-owners[i]['start'] > min(4., (cue['end']-cue['start'])/rate+.75):
+                continue
+            values = cue_words[cue['index']]
+            # Do not discard a clearly heard continuation that contradicts
+            # this reference merely because its first four words agree.
+            contradiction = False
+            for j in range(4, min(8, len(values), len(asr)-i)):
+                if owners[i+j]['start']-owners[i+j-1]['end'] > .7:
+                    break
+                if owners[i+j]['probability'] < .65:
+                    break
+                if asr[i+j] != values[j]:
+                    contradiction = True
+                    break
+            if contradiction:
+                if fragments is not None:
+                    fragments.append(dict(cue=cue['index'],asrStart=onset,rejected=True))
+                continue
+            possible.append(dict(cue=cue['index'], subtitleStart=cue['start'],
+                asrStart=onset, offset=cue['start']-rate*onset, words=4,
+                sparseWords=True, prefixConsensus=True, _prefix=key))
+            if len(possible) > 512:
+                if fragments is not None:fragments[:]=[dict(blocked=True)]
+                return []  # Do not truncate away a competing placement.
+    numeric = [{**{k:v for k,v in a.items() if k != '_prefix'},
+                'prefixGroup': min(c['index'] for c in index[a['_prefix']])} for a in possible]
+    if fragments is not None:
+        fragments.extend(numeric)
+    group = consistent_sparse_group(possible)
+    if len({a['_prefix'] for a in group}) < 3:
+        return []
+    return [{k:v for k,v in a.items() if k != '_prefix'} for a in group]
+
+
+def align(words, cues, timeline, *, rate=1., language='en', fragments=None, prefix_fragments=None):
     def tokenize(text):
         if language == 'en':
             return acoustic_norm(text)
@@ -250,7 +326,7 @@ def align(words, cues, timeline, *, rate=1., language='en', fragments=None):
         observed_prefixes.setdefault(tuple(asr[i:i+2]),[]).append(i)
     anchored={a['cue'] for a in anchors}
     for cue,values in references:
-        if cue['index'] in anchored:continue
+        if cue['index'] in anchored or tuple(values[:2]) not in observed_prefixes:continue
         prefix=values[:6]
         neighbors=[other for other,v in reference_prefixes[tuple(prefix[:2])] if sum(a!=b for a,b in zip(prefix,v[:6]))<=1]
         if len(neighbors)!=1:continue
@@ -273,6 +349,10 @@ def align(words, cues, timeline, *, rate=1., language='en', fragments=None):
         sparse = sparse_word_anchors(cues, cue_words, asr, owners, timeline, rate, anchors, fragments)
         if sparse:
             return statistics.median(a['offset'] for a in sparse), sparse
+        consensus = (prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, prefix_fragments)
+                     if prefix_fragments is not None else [])
+        if consensus:
+            return statistics.median(a['offset'] for a in consensus), consensus
     return None, anchors
 
 

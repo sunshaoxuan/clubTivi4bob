@@ -72,6 +72,81 @@ def accumulate_fragments(session, candidate, cues, fragments, end, rate):
     return cluster
 
 
+def accumulate_prefixes(session, candidate, cues, fragments, end, rates, *, require_fresh=True):
+    """Retain all bounded numeric placements, never one guessed placement."""
+    veto=(candidate,[dict(prefixConsensus=True,ambiguousEvidence=True,freshEvidence=False)],rates[0]) if not require_fresh else None
+    key=(candidate['page'],track_fingerprint(cues))
+    histories=session.setdefault('prefixClocks',{})
+    # A replacement edition cannot inherit the previous edition's observations.
+    for old in list(histories):
+        if old[0]==candidate['page'] and old!=key:histories.pop(old)
+    latest=max(end,session['lastWindow']['end'])
+    cutoff=latest-120
+    for old,stored in list(histories.items()):
+        expired=(stored['overflowUntil']<=latest if 'overflowUntil' in stored else
+                 not any(a['asrStart']>=cutoff for a in stored.values()))
+        if expired:histories.pop(old)
+    if key not in histories and len(histories)>=16:return veto
+    stored=histories.get(key,{})
+    if 'overflowUntil' in stored:return veto
+    if any(a.get('blocked') for a in fragments):
+        histories[key]={'overflowUntil':latest+120}
+        session.pop('sparseClockProposal',None)
+        return veto
+    history={k:a for k,a in stored.items() if a['asrStart']>=cutoff}
+    rejected=[a for a in fragments if a.get('rejected')]
+    invalid=[k for k,a in history.items() if any(
+        a['cue']==r['cue'] and abs(a['asrStart']-r['asrStart'])<=.55 for r in rejected)]
+    for k in invalid:history.pop(k)
+    for r in rejected:
+        if r['asrStart']>=cutoff:history[(r['cue'],round(r['asrStart'],3))]=r
+    if invalid:
+        session.pop('sparseClockProposal',None)
+    fresh=set()
+    for a in fragments:
+        if a.get('rejected'):continue
+        placement=(a['cue'],round(a['asrStart'],3))
+        contradicted=any(r.get('rejected') and r['cue']==a['cue'] and
+                         abs(r['asrStart']-a['asrStart'])<=.55 for r in history.values())
+        if a['asrStart']>=cutoff and placement not in history and not contradicted:
+            history[placement]=a;fresh.add(placement)
+    if len(history)>256:
+        histories[key]={'overflowUntil':latest+120}
+        session.pop('sparseClockProposal',None)
+        return veto  # No truncation that could conceal a competing clock.
+    histories[key]=history
+    if require_fresh and not fresh:return None
+    proposals=[];ambiguous=False
+    for rate in rates:
+        competitors=[]
+        group=consistent_sparse_group([dict(a,offset=a['subtitleStart']-rate*a['asrStart']) for a in history.values() if not a.get('rejected')],ambiguity=competitors)
+        ambiguous=ambiguous or any(len({a['prefixGroup'] for a in g})>=3 for g in competitors)
+        if len({a['prefixGroup'] for a in group})<3:continue
+        if require_fresh and not any((a['cue'],round(a['asrStart'],3)) in fresh for a in group):continue
+        center=statistics.median(a['offset'] for a in group)
+        error=statistics.median(abs(a['offset']-center) for a in group)
+        proposals.append((len(group),-error,group,rate))
+    if ambiguous and not require_fresh:
+        return candidate,[dict(prefixConsensus=True,ambiguousEvidence=True,freshEvidence=False)],rates[0]
+    if not proposals:return None
+    count,_,group,rate=max(proposals,key=lambda p:(p[0],p[1]))
+    center=statistics.median(a['offset'] for a in group)
+    # Compare clocks at both ends of observed speech. Similar rates describing
+    # the same scene may agree; different scenes must never win by tie order.
+    edges=[min(a['asrStart'] for a in group),max(a['asrStart'] for a in group)]
+    for other_count,_,other,other_rate in proposals:
+        other_center=statistics.median(a['offset'] for a in other)
+        overlap=[max(edges[0],min(a['asrStart'] for a in other)),
+                 min(edges[1],max(a['asrStart'] for a in other))]
+        if overlap[0]<=overlap[1] and other_count>=count-1 and any(abs(
+                (rate-other_rate)*at+center-other_center)>=.9 for at in overlap):
+            session.pop('sparseClockProposal',None)
+            if not require_fresh:
+                return candidate,[dict(prefixConsensus=True,ambiguousEvidence=True,freshEvidence=False)],rates[0]
+            return None
+    return candidate,[dict(a,freshEvidence=(a['cue'],round(a['asrStart'],3)) in fresh) for a in group],rate
+
+
 class TextHub:
     client_only=True
     prewarm=False
@@ -555,6 +630,7 @@ class TextHub:
                 session.pop('pendingTransport',None)
                 session.pop('speechHistory',None)
                 session.pop('fragmentClocks',None)
+                session.pop('prefixClocks',None)
                 session.pop('clockJump',None);session.pop('acceptedClock',None);session.pop('editionSwitch',None)
                 session.pop('sparseClockProposal',None)
                 if session['programmeKey']!=self.programme['key']:
@@ -574,6 +650,7 @@ class TextHub:
                 session.pop('earlySpeech', None)
             if ad or (words and speech != 'en'):
                 session.pop('fragmentClocks', None)
+                session.pop('prefixClocks', None)
             if ad:
                 session.pop('sparseClockProposal', None)
                 session.pop('semanticState',None)
@@ -633,18 +710,19 @@ class TextHub:
                 spoken,begin=heard if foreign and source_language(candidate)!='en' and session['reference'] is None else (words,start)
                 fragments = [] if (speech == 'en' and source_language(candidate) == 'en'
                                    and session.get('adStart') is None) else None
+                prefix_fragments = [] if fragments is not None and len(trial)<=16 else None
                 offset,anchors=align(spoken,cues,begin,rate=candidate_rate,language=speech,
-                                     fragments=fragments)
+                                     fragments=fragments, prefix_fragments=prefix_fragments)
                 # Accumulate distinct, exact cue-onset matches across overlapping
                 # windows. Epoch/asset changes clear this evidence completely.
                 fresh_ids={a['cue'] for a in anchors}
                 pending_key=speech+':'+candidate['page']
                 pending=session.setdefault('pendingAnchors',{}).setdefault(pending_key,{})
                 for anchor in anchors:
-                    pending[anchor['cue']]=anchor
-                pending={key:a for key,a in pending.items() if end-120 <= a['asrStart'] <= end}
+                    if not anchor.get('prefixConsensus'):pending[anchor['cue']]=anchor
+                pending={key:a for key,a in pending.items() if end-120 <= a['asrStart'] <= end and not a.get('prefixConsensus')}
                 session['pendingAnchors'][pending_key]=pending
-                accumulated=list(pending.values())
+                accumulated=list({**pending,**{a['cue']:a for a in anchors if a.get('prefixConsensus')}}.values())
                 known_rate=(session.get('candidateKey')==candidate['page'] and session.get('rateVerified',False) or candidate is prior and session.get('priorRateVerified',False))
                 rates=[candidate_rate] if known_rate else [1.,24/25,(24000/1001)/25,25/24,25/(24000/1001)]
                 identity=candidate.get('provenance',{}).get(source_language(candidate),{}).get('imdbId')
@@ -677,14 +755,34 @@ class TextHub:
                     hypotheses.append((count,-spread,trial_rate,intercept,cluster))
                 if hypotheses:
                     _,_,candidate_rate,offset,anchors=max(hypotheses,key=lambda h:(h[0],h[1]))
-                if offset is not None:selected=(candidate,anchors,candidate_rate);break
+                prefix_proposal = (accumulate_prefixes(session,candidate,cues,prefix_fragments,end,rates,require_fresh=False)
+                                   if prefix_fragments is not None else None)
+                if prefix_proposal:
+                    fallback.append(prefix_proposal)
+                if offset is not None:
+                    if any(a.get('prefixConsensus') for a in anchors):
+                        # This proof can be valid for several edits of a film.
+                        # Examine every edition before proposing a sparse lock.
+                        pass  # Only fingerprint-scoped numeric history may propose this clock.
+                    else:
+                        selected=(candidate,anchors,candidate_rate)
+                        break
                 if fragments:
                     group = accumulate_fragments(session, candidate, cues, fragments, end, candidate_rate)
                     if group:
-                        fallback.append((candidate, group, candidate_rate))
+                        agrees=False
+                        if prefix_proposal and not any(a.get('ambiguousEvidence') for a in prefix_proposal[1]):
+                            _,prefix_group,prefix_rate=prefix_proposal
+                            a=prefix_rate*end+statistics.median(x['offset'] for x in prefix_group)
+                            b=candidate_rate*end+statistics.median(x['offset'] for x in group)
+                            agrees=abs(a-b)<.55
+                        if not agrees:fallback.append((candidate, group, candidate_rate))
             # Stronger ordinary evidence from any edition wins.
             if selected is None and len(fallback) == 1:
-                selected = fallback[0]
+                proposal=fallback[0]
+                if (not any(a.get('prefixConsensus') for a in proposal[1]) or
+                        any(a.get('freshEvidence') for a in proposal[1])):
+                    selected = proposal
             matcher=getattr(self,'semantic_matcher',None)
             if selected is None and clock is not None:
                 ai=getattr(getattr(self,'cache',None),'ai',None)
@@ -858,7 +956,7 @@ class TextHub:
             for key in ('lastMatchedReference', 'priorReference', 'priorRate',
                         'priorRateVerified', 'priorAsset', 'sourceModel', 'transportAt',
                         'pendingTransport', 'candidateKey', 'acceptedClock',
-                        'editionSwitch', 'clockJump', 'sparseClockProposal', 'fragmentClocks', 'earlySpeech'):
+                        'editionSwitch', 'clockJump', 'sparseClockProposal', 'fragmentClocks', 'prefixClocks', 'earlySpeech'):
                 session.pop(key, None)
             session.update(reference=None, intercept=None, rate=1., rateVerified=False,
                            points={}, pendingAnchors={}, unmatchedWindows=0, exhausted=False,

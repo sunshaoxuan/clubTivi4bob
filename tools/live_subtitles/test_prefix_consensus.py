@@ -281,3 +281,41 @@ class PrefixConsensusTests(unittest.TestCase):
             h.ingest(t,f.observation(h,serial=2,words=words,end=22))
             self.assertIsNone(h.sessions[t]['reference'])
             self.assertNotIn('sparseClockProposal',h.sessions[t])
+
+    def test_overflowed_competing_edition_remains_a_veto(self):
+        from test_client_clock import ClientClockTests
+        with tempfile.TemporaryDirectory() as d:
+            f=ClientClockTests();h=f.hub(d);cues,words=sample()
+            texts=['she left with her friends yesterday','take this letter to the captain','my father told me everything yesterday','there was someone at the station','he will never come back again']
+            other=[dict(index=i*64+j,start=400+20+i*4+j*1000,end=404+20+i*4+j*1000,text=text) for i,text in enumerate(texts) for j in range(64)]
+            h.candidates=[dict(page='a',tracks={'en':cues}),dict(page='b',tracks={'en':sorted(other,key=lambda c:c['start'])})]
+            t=h.create(h.source,None,'en',['clientClockV1'])
+            first=words[:12]+[dict(word=w,start=20+i*4+j*.25,end=20+i*4+j*.25+.2,probability=.95) for i,text in enumerate(texts) for j,w in enumerate(text.split()[:4])]
+            h.ingest(t,f.observation(h,words=first,end=40))
+            self.assertIn('overflowUntil',next(v for k,v in h.sessions[t]['prefixClocks'].items() if k[0]=='b'))
+            h.ingest(t,f.observation(h,serial=2,words=words,end=40))
+            self.assertIsNone(h.sessions[t]['reference'])
+            self.assertNotIn('sparseClockProposal',h.sessions[t])
+
+    def test_all_bounded_out_histories_veto_instead_of_disappearing(self):
+        from client_clock import accumulate_prefixes,track_fingerprint
+        cues,_=sample();candidate={'page':'new'}
+        a=dict(cue=1,asrStart=1.,subtitleStart=101.,offset=100.,words=4,sparseWords=True,prefixConsensus=True,prefixGroup=1)
+        session={'lastWindow':{'end':30},'prefixClocks':{('old'+str(i),'fingerprint'):{(1,1.):a} for i in range(16)}}
+        veto=accumulate_prefixes(session,candidate,cues,[a],30,[1.],require_fresh=False)
+        self.assertTrue(veto[1][0]['ambiguousEvidence'])
+        session={'lastWindow':{'end':30},'prefixClocks':{('new',track_fingerprint(cues)):{'overflowUntil':150}}}
+        for fragments in ([],[a]):
+            veto=accumulate_prefixes(session,candidate,cues,fragments,31,[1.],require_fresh=False)
+            self.assertTrue(veto[1][0]['ambiguousEvidence'])
+            self.assertFalse(veto[1][0]['freshEvidence'])
+
+    def test_reference_and_observation_budgets_report_ambiguity(self):
+        from live_engine import prefix_clock_consensus,acoustic_norm
+        for references,observations in ((65,3),(64,12)):
+            with self.subTest(references=references):
+                cues=[dict(index=i*references+j,start=100+j*100+i*5,end=104+j*100+i*5,text=LINES[i][0]) for i in range(3) for j in range(references)]
+                words=[dict(word=w,start=i*5+j*.25,end=i*5+j*.25+.2,probability=.95) for i in range(observations) for j,w in enumerate(LINES[i%3][0].split()[:4])]
+                fragments=[]
+                self.assertEqual(prefix_clock_consensus(cues,{c['index']:acoustic_norm(c['text']) for c in cues},[w['word'] for w in words],words,0,1,fragments),[])
+                self.assertEqual(fragments,[{'blocked':True}])

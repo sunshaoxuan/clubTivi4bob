@@ -197,7 +197,10 @@ def prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, fragmen
     possible = []
     for i,key in observations:
         references = index.get(key, ())
-        if not references or len(references) > 64 or key in interior:
+        if len(references)>64:
+            if fragments is not None:fragments[:]=[dict(blocked=True)]
+            return []
+        if not references or key in interior:
             continue
         # A multi-token ASR item has only one observed onset.
         onset = timeline + owners[i]['start']
@@ -224,6 +227,7 @@ def prefix_clock_consensus(cues, cue_words, asr, owners, timeline, rate, fragmen
                 asrStart=onset, offset=cue['start']-rate*onset, words=4,
                 sparseWords=True, prefixConsensus=True, _prefix=key))
             if len(possible) > 512:
+                if fragments is not None:fragments[:]=[dict(blocked=True)]
                 return []  # Do not truncate away a competing placement.
     numeric = [{**{k:v for k,v in a.items() if k != '_prefix'},
                 'prefixGroup': min(c['index'] for c in index[a['_prefix']])} for a in possible]

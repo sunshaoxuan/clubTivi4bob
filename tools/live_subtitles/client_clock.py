@@ -74,6 +74,7 @@ def accumulate_fragments(session, candidate, cues, fragments, end, rate):
 
 def accumulate_prefixes(session, candidate, cues, fragments, end, rates, *, require_fresh=True):
     """Retain all bounded numeric placements, never one guessed placement."""
+    veto=(candidate,[dict(prefixConsensus=True,ambiguousEvidence=True,freshEvidence=False)],rates[0]) if not require_fresh else None
     key=(candidate['page'],track_fingerprint(cues))
     histories=session.setdefault('prefixClocks',{})
     # A replacement edition cannot inherit the previous edition's observations.
@@ -85,9 +86,13 @@ def accumulate_prefixes(session, candidate, cues, fragments, end, rates, *, requ
         expired=(stored['overflowUntil']<=latest if 'overflowUntil' in stored else
                  not any(a['asrStart']>=cutoff for a in stored.values()))
         if expired:histories.pop(old)
-    if key not in histories and len(histories)>=16:return None
+    if key not in histories and len(histories)>=16:return veto
     stored=histories.get(key,{})
-    if 'overflowUntil' in stored:return None
+    if 'overflowUntil' in stored:return veto
+    if any(a.get('blocked') for a in fragments):
+        histories[key]={'overflowUntil':latest+120}
+        session.pop('sparseClockProposal',None)
+        return veto
     history={k:a for k,a in stored.items() if a['asrStart']>=cutoff}
     rejected=[a for a in fragments if a.get('rejected')]
     invalid=[k for k,a in history.items() if any(
@@ -107,7 +112,8 @@ def accumulate_prefixes(session, candidate, cues, fragments, end, rates, *, requ
             history[placement]=a;fresh.add(placement)
     if len(history)>256:
         histories[key]={'overflowUntil':latest+120}
-        return None  # No truncation that could conceal a competing clock.
+        session.pop('sparseClockProposal',None)
+        return veto  # No truncation that could conceal a competing clock.
     histories[key]=history
     if require_fresh and not fresh:return None
     proposals=[];ambiguous=False

@@ -44,4 +44,7 @@ jobs:
           test/live_subtitle_session_test.dart
           test/client_audio_window_test.dart
           test/client_audio_language_hint_test.dart
+          test/client_subtitle_runtime_capability_test.dart
           test/client_audio_hls_clock_test.dart
+      - name: Verify portable and optimized Mac speech packaging offline
+        run: python3 -m unittest discover -s tools/macos -p test_prepare_client_asr.py

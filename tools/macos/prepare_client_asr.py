@@ -23,6 +23,35 @@ def run(*args):
     subprocess.run([str(x) for x in args], check=True)
 
 
+INTEL_FEATURES = ('SSE42', 'AVX', 'AVX2', 'F16C', 'FMA', 'BMI2')
+UNGUARDED_FEATURES = ('AVX_VNNI', 'AVX512', 'AVX512_VBMI', 'AVX512_VNNI', 'AVX512_BF16')
+
+
+def build_worker(source, cache, cmake, cpu, accelerated=False):
+    if cpu not in ('x86_64', 'arm64') or accelerated and cpu != 'x86_64':
+        raise ValueError('unsupported_worker_variant')
+    tag = cpu + ('-avx2' if accelerated else '')
+    deployment = '11.0' if cpu == 'arm64' else '10.15'
+    build = cache / ('whisper-build-' + tag)
+    flags = [f'-DGGML_{name}={"ON" if accelerated else "OFF"}' for name in INTEL_FEATURES]
+    flags += [f'-DGGML_{name}=OFF' for name in UNGUARDED_FEATURES]
+    run(cmake, '-S', source, '-B', build, '-DCMAKE_BUILD_TYPE=Release',
+        '-DCMAKE_SYSTEM_NAME=Darwin', '-DCMAKE_SYSTEM_PROCESSOR=' + cpu,
+        '-DCMAKE_OSX_ARCHITECTURES=' + cpu, '-DCMAKE_OSX_DEPLOYMENT_TARGET=' + deployment,
+        '-DBUILD_SHARED_LIBS=OFF', '-DWHISPER_BUILD_EXAMPLES=OFF', '-DWHISPER_BUILD_TESTS=OFF',
+        '-DGGML_METAL=OFF', '-DGGML_NATIVE=OFF', '-DGGML_OPENMP=OFF',
+        '-DGGML_BLAS=ON', '-DGGML_BLAS_VENDOR=Apple',
+        '-DCMAKE_CXX_FLAGS=-UACCELERATE_NEW_LAPACK -UACCELERATE_LAPACK_ILP64', *flags)
+    run(cmake, '--build', build, '-j4')
+    binary = cache / ('bobtv-client-asr-' + tag)
+    libraries = [build / path for path in ['src/libwhisper.a', 'ggml/src/libggml.a',
+                 'ggml/src/libggml-base.a', 'ggml/src/libggml-cpu.a', 'ggml/src/ggml-blas/libggml-blas.a']]
+    run('clang++', '-std=c++17', '-O2', '-arch', cpu, '-mmacosx-version-min=' + deployment,
+        ROOT / 'tools/native/client_asr.cpp', '-I', source / 'include', '-I', source / 'ggml/include',
+        '-I', source / 'examples', *libraries, '-framework', 'Accelerate', '-framework', 'Foundation', '-o', binary)
+    return binary
+
+
 def prepare(app, cmake):
     cache = ROOT / 'build/client-asr'
     cache.mkdir(parents=True, exist_ok=True)
@@ -41,24 +70,17 @@ def prepare(app, cmake):
     architectures = subprocess.check_output(['lipo', '-archs', str(app / 'Contents/MacOS/BobTV')], text=True).split()
     assert architectures and set(architectures) <= {'x86_64', 'arm64'}
     outputs = []
+    optimized = []
+    has_optimized_intel = False
     for cpu in architectures:
-        deployment = '11.0' if cpu == 'arm64' else '10.15'
-        build = cache / ('whisper-build-' + cpu)
-        run(cmake, '-S', source, '-B', build, '-DCMAKE_BUILD_TYPE=Release',
-            '-DCMAKE_SYSTEM_NAME=Darwin', '-DCMAKE_SYSTEM_PROCESSOR=' + cpu,
-            '-DCMAKE_OSX_ARCHITECTURES=' + cpu, '-DCMAKE_OSX_DEPLOYMENT_TARGET=' + deployment,
-            '-DBUILD_SHARED_LIBS=OFF', '-DWHISPER_BUILD_EXAMPLES=OFF', '-DWHISPER_BUILD_TESTS=OFF',
-            '-DGGML_METAL=OFF', '-DGGML_NATIVE=OFF', '-DGGML_OPENMP=OFF',
-            '-DGGML_BLAS=ON', '-DGGML_BLAS_VENDOR=Apple',
-            '-DCMAKE_CXX_FLAGS=-UACCELERATE_NEW_LAPACK -UACCELERATE_LAPACK_ILP64')
-        run(cmake, '--build', build, '-j4')
-        binary = cache / ('bobtv-client-asr-' + cpu)
-        libraries = [build / p for p in ['src/libwhisper.a', 'ggml/src/libggml.a',
-                     'ggml/src/libggml-base.a', 'ggml/src/libggml-cpu.a', 'ggml/src/ggml-blas/libggml-blas.a']]
-        run('clang++', '-std=c++17', '-O2', '-arch', cpu, '-mmacosx-version-min=' + deployment,
-            ROOT / 'tools/native/client_asr.cpp', '-I', source / 'include', '-I', source / 'ggml/include',
-            '-I', source / 'examples', *libraries, '-framework', 'Accelerate', '-framework', 'Foundation', '-o', binary)
-        outputs.append(binary)
+        outputs.append(build_worker(source, cache, cmake, cpu))
+        if cpu == 'x86_64':
+            optimized.append(build_worker(source, cache, cmake, cpu, accelerated=True))
+            has_optimized_intel = True
+        else:
+            # Keep a universal helper for the existing architecture-thinning
+            # contract. ARM uses its normal worker and never selects this path.
+            optimized.append(outputs[-1])
     target = app / 'Contents/Resources/ClientASR'
     target.mkdir(parents=True, exist_ok=True)
     # A reused build directory must not select the previous QA model.
@@ -66,10 +88,17 @@ def prepare(app, cmake):
         if stale != MODEL:
             (target / stale).unlink(missing_ok=True)
     run('lipo', '-create', *outputs, '-output', target / 'bobtv-client-asr')
+    accelerated_worker = target / 'bobtv-client-asr-avx2'
+    if has_optimized_intel:
+        run('lipo', '-create', *optimized, '-output', accelerated_worker)
+        run('codesign', '--force', '--sign', '-', accelerated_worker)
+    else:
+        accelerated_worker.unlink(missing_ok=True)
     for file in (model, source / 'LICENSE', ROOT / 'tools/native/client_asr.cpp'):
         shutil.copy2(file, target / file.name)
     (target / 'receipt.json').write_text(json.dumps(dict(sourceCommit=COMMIT, modelSha256=MODEL_SHA,
         alignment='dtw', architectures=architectures,
+        optimizedArchitectures=['x86_64'] if has_optimized_intel else [],
         sourceSha256=hashlib.sha256((ROOT / 'tools/native/client_asr.cpp').read_bytes()).hexdigest()), indent=2))
     run('codesign', '--force', '--sign', '-', target / 'bobtv-client-asr')
     sdk_major = int(subprocess.check_output(['xcrun', '--show-sdk-version'], text=True).split('.')[0])

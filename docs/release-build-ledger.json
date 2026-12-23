@@ -361,6 +361,22 @@
         "android-x64"
       ],
       "scope": "Timestamped dialogue retention, adaptive recognition backlog and verified subtitle clock confirmation"
+    },
+    {
+      "version": "1.4.19+24",
+      "displayVersion": "1.4.19",
+      "status": "allocated",
+      "date": "2026-12-24",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Subtitle continuity recovery during bounded guide outages and continued dialogue recognition"
     }
   ]
 }

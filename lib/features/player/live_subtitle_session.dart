@@ -90,6 +90,8 @@ class LiveSubtitleSession {
   Uri? _base;
   String? _session, _source;
   DateTime? _lastProgrammeCheck;
+  DateTime? _lastProgrammeSuccess;
+  static const _programmeReadGrace = Duration(seconds: 15);
   Timer? _poll;
   Timer? _expiry;
   LiveSubtitleTimeline? _timeline;
@@ -503,9 +505,21 @@ class LiveSubtitleSession {
       source,
     ).timeout(const Duration(milliseconds: 500));
     if (_disposed || generation != _generation) return;
+    if (next == null &&
+        _programme != null &&
+        _programmeAcknowledged &&
+        _lastProgrammeSuccess != null &&
+        DateTime.now().difference(_lastProgrammeSuccess!) <
+            _programmeReadGrace) {
+      // Keep the last verified programme during a short guide outage. Once
+      // the grace expires, null means the programme is genuinely unmapped and
+      // the normal stale-session path below must clear the old captions.
+      return;
+    }
     if (next?['key'] == _programme?['key'] && _programmeAcknowledged) return;
     _programmeAcknowledged = false;
     _programme = next;
+    if (next != null) _lastProgrammeSuccess = DateTime.now();
     _requiresProgramme = _requiresProgramme || next != null;
     _timeline = null;
     _phase = SubtitlePhase.programmeUnavailable;
@@ -559,6 +573,7 @@ class LiveSubtitleSession {
           : SubtitlePhase.unavailable;
     }
     _programmeAcknowledged = true;
+    if (_programme != null) _lastProgrammeSuccess = DateTime.now();
     if (_mediaAttached && !selection.external) {
       selection.external = true;
       selection.refresh();

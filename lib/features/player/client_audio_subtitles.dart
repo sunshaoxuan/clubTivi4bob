@@ -110,6 +110,8 @@ class ClientAudioSubtitles {
   final _englishAudioEvidence = EnglishAudioEvidence();
   List<String> _languages = [];
   DateTime _lastResponse = DateTime(1970);
+  DateTime? _lastProgrammeSuccess;
+  static const _programmeReadGrace = Duration(seconds: 15);
   int uploadedBytes = 0, downloadedBytes = 0;
   NativePlayer? get _native =>
       player.platform is NativePlayer ? player.platform as NativePlayer : null;
@@ -434,16 +436,25 @@ class ClientAudioSubtitles {
       if (_usesPlayerGuide && _source != null) {
         final next = await _currentPlayerProgramme(_source!);
         if (_disposed || session != _session) return;
-        if (next?['key'] != _programme?['key']) {
+        if (next == null &&
+            _programme != null &&
+            _lastProgrammeSuccess != null &&
+            DateTime.now().difference(_lastProgrammeSuccess!) <
+                _programmeReadGrace) {
+          // A short guide read failure must not erase a usable caption clock.
+          // After the grace expires, null is treated as a real unmapped guide.
+          _playerProgrammeStale = false;
+        } else if (next == null || next['key'] != _programme?['key']) {
           _playerProgrammeStale = true;
           _timeline = null;
           _transportLocked = false;
           phase = SubtitlePhase.programmeUnavailable;
           render();
-          if (next != null) await _renewProgramme(session, next);
+          await _renewProgramme(session, next);
           return;
+        } else {
+          _playerProgrammeStale = false;
         }
-        _playerProgrammeStale = false;
       }
       final response = await _client
           .get(
@@ -528,7 +539,10 @@ class ClientAudioSubtitles {
         programme['key'] != _programme!['key']) {
       _verifiedProgrammeClock = false;
     }
-    if (programme is Map) _programme = Map<String, dynamic>.from(programme);
+    if (programme is Map) {
+      _programme = Map<String, dynamic>.from(programme);
+      _lastProgrammeSuccess = DateTime.now();
+    }
     final status = body['subtitleStatus'] as Map?;
     final awaitingSelection = _variants.awaitingRefresh;
     final variants = _variants.accept(

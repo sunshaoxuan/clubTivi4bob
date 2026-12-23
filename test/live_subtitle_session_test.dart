@@ -262,7 +262,7 @@ void main() {
       expect(player.state.position, const Duration(seconds: 1));
       programme = null;
       await session.refreshProgramme();
-      expect(session.text.value, isEmpty);
+      expect(session.text.value, 'event-b');
       await session.dispose();
       await selection.dispose();
     },

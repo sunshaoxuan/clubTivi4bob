@@ -1,0 +1,99 @@
+name: Compile 1.4.19 inputs for local signing
+on:
+  push:
+    branches: [ci/1419-inputs-32ec263f]
+permissions:
+  contents: read
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
+    env:
+      SOURCE: a451f456574414af72c9b6ebbbb0796114fd8c8e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a451f456574414af72c9b6ebbbb0796114fd8c8e
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.6'
+          channel: stable
+      - name: Verify source and dependencies
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          grep -Fx 'version: 1.4.19+24' pubspec.yaml
+          flutter pub get
+          git diff --exit-code -- lib
+      - name: Compile Android splits for offline final signing
+        if: runner.os == 'Linux'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/build.gradle.kts')
+          s=p.read_text()
+          old='signingConfig = signingConfigs.getByName("bobtvRelease")'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'signingConfig = null'))
+          PY
+          flutter build apk --release --no-pub --split-per-abi --target-platform android-arm,android-arm64,android-x64
+          mkdir inputs
+          cp build/app/outputs/flutter-apk/*.apk inputs/
+          test "$(find inputs -name '*.apk' | wc -l)" -eq 3
+      - name: Compile universal macOS application
+        if: runner.os == 'macOS'
+        run: |
+          export BOBTV_CMAKE="$(command -v cmake)"
+          flutter build macos --release --no-pub
+          app=build/macos/Build/Products/Release/BobTV.app
+          lipo "$app/Contents/MacOS/BobTV" -verify_arch x86_64 arm64
+          lipo "$app/Contents/Frameworks/App.framework/App" -verify_arch x86_64 arm64
+          mkdir inputs
+          ditto -c -k --norsrc --keepParent "$app" inputs/universal.zip
+      - name: Seal compilation inputs for local assembly
+        run: |
+          git diff --exit-code -- lib
+          echo "$SOURCE" > inputs/source.txt
+          cat > "$RUNNER_TEMP/transport.crt" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDwjCCAioCCQDokeUgkHnLajANBgkqhkiG9w0BAQsFADAjMSEwHwYDVQQDDBhC
+          b2JUViBidWlsZCB0cmFuc3BvcnQgMTkwHhcNMjYxMjIwMjI0OTIyWhcNMjYxMjI3
+          MjI0OTIyWjAjMSEwHwYDVQQDDBhCb2JUViBidWlsZCB0cmFuc3BvcnQgMTkwggGi
+          MA0GCSqGSIb3DQEBAQUAA4IBjwAwggGKAoIBgQC6sD+GQJvZI2c/ubEwZ0+8RERv
+          55S1v7VJuGQsmFlXMMq2FRuQQ9LCdbGg5vYPdBTBsWR9Kv4EbU4j8UM4uEjtrwIm
+          kAJJ9HL2Zt0IWMe5KGYw6nXRcrAkXfMzQB0prBpaiE5qYZlnWJGz3e83JjWPOMj0
+          gICpap1v9aBvohw4IHRZtqBegpWEk6uhfm1uWeacGFWgOv8tySvGgzVJ2JT1+6XQ
+          9rveDnC+nDMHLBsLmG3S0Qy2O9BaYkx1BWAs/0mmkaOY4TX7Olyz/S8HQd9ykOF9
+          sAF5MPj6OzTH9WYRWIDe6JajWajFJeATwb2k5NTVs4SPDYpcq7rLzx3UePmCx3Wx
+          BuhMGyimxKXxwCdtXhAQZRGJqLHRNyvg88in4F5pVzjS1wmzWAiOYz7GN6NSCyJe
+          hrUXfctD5jzNh5RG39OX6RTY9rnKNu7FO5R1M6V3tgnLOHxpWuwcUQ2ImqdzL9Ug
+          SToiMM/DOxW6GkBXgaXONsRnb2iLplq0MxsRDWsCAwEAATANBgkqhkiG9w0BAQsF
+          AAOCAYEAivST31pe8XnWlkL8h24Yn5aGBXfJk70N4LlGn4buiQsUeAoADgpU0gQy
+          oW8WIx22VvJOJ0Canx64ZpqKqAEGhFe/z7zTWvII/5HLGBhzchRCl2zPk9jcKCrP
+          DfVOc9azYuCmOBbQOQn4PwikWozHc43dvlyQEXg/ZJhbGAG6eDLbdJOiZdlph0wn
+          czXhQzgJ16slFP2mtInfLq4hzbxmHDtJJvaOT8LrHmf3wjK+LfQRHkPRdUZXKUxT
+          nJg03km/DacIAyEHeQfPaaiPKp3ZmMX5Q9WL1gaJePoW8ew8tfFq2x4LgDOJY/jC
+          EMDZOxHDud0cr/an+xmnpNTjr/JOotuJWuylUKnnYjPW8tdtqwJ2X6HIWigfvJE7
+          cQPT5GDx0D3FoM3opDGlr3ZLIsfRHHLAbJisRUfYmxOouOE7/qMGm7cr6e2OSu2k
+          u1nPT7lI43k5cDrAi9JsCgMF2VyDF0/voPUmWQf7KXL9hqkdlHDXnEWMzyix2ai9
+          doC9TPuh
+          -----END CERTIFICATE-----
+          CERT
+          tar cf "$RUNNER_TEMP/input.tar" inputs
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$RUNNER_TEMP/input.tar" -out inputs.cms "$RUNNER_TEMP/transport.crt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-assembly-${{ runner.os }}
+          path: inputs.cms
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error

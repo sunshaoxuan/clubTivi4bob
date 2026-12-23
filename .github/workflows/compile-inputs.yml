@@ -1,5 +1,6 @@
 name: Compile 1.4.19 inputs for local signing
 on:
+  workflow_dispatch:
   push:
     branches: [ci/1419-inputs-32ec263f]
 permissions:

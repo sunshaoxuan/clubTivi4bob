@@ -573,6 +573,7 @@ class LiveSubtitleSession {
           : SubtitlePhase.unavailable;
     }
     _programmeAcknowledged = true;
+    if (_programme != null) _lastProgrammeSuccess = DateTime.now();
     if (_mediaAttached && !selection.external) {
       selection.external = true;
       selection.refresh();

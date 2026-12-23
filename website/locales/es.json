@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2026-12-24",
+        "v1.4.18 · Reconocimiento y ajuste de subtítulos",
+        "Los diálogos anteriores con marcas de tiempo siguen disponibles para la sincronización. El solapamiento de audio se adapta al tiempo de reconocimiento. El reconocimiento nativo usa una sola pasada y los cambios de un reloj verificado requieren nuevas pruebas en varias ventanas."
+      ],
+      [
         "2026-12-23",
         "v1.4.17 · Mantenimiento de recuperación de emisiones",
         "El servidor puede volver a procesar las rutas que siguen fallando cuando un canal recupera su identidad anterior en el catálogo. Los candidatos siguen requiriendo comprobaciones de identidad, permiso de redistribución y reproducción. Se renuevan las siete compilaciones manteniendo el comportamiento de reproducción y subtítulos."

@@ -134,4 +134,31 @@ void main() {
     clear(p, 4, 20, span: 100);
     expect(p.takeHint(owner, 12, 28), isNull);
   });
+  test('raw explicit metadata excludes unsupported subtitle-language tags', () {
+    for (final tag in [
+      'zh',
+      'zho',
+      'de',
+      'deu',
+      'en',
+      'eng',
+      'mul',
+      'zxx',
+      'und-Latn',
+    ]) {
+      final p = seeded();
+      expect(EnglishAudioEvidence.metadataUnspecified(tag), isFalse);
+      expect(p.takeHint(owner, 12, 28, streamLanguage: tag), isNull);
+      expect(p.takeHint(owner, 20, 36), isNull);
+    }
+  });
+  test(
+    'only absent and explicit unknown tags allow automatic evidence reuse',
+    () {
+      for (final tag in [null, '', ' ', 'und', 'UNKNOWN', 'auto']) {
+        expect(EnglishAudioEvidence.metadataUnspecified(tag), isTrue);
+        expect(seeded().takeHint(owner, 12, 28, streamLanguage: tag), 'en');
+      }
+    },
+  );
 }

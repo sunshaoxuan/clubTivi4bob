@@ -1020,7 +1020,7 @@ class ClientAudioSubtitles {
       final timeout = reacquiring
           ? _playbackBudget.recoveryTimeoutSeconds(window.duration)
           : 40.0;
-      final languageOwner = (epoch, trackId, _modelPath);
+      final languageOwner = (epoch, trackId, _modelPath, rawLanguage);
       var workerLanguageMode = 'system';
       var languageEvidenceEligible = false;
       final response = Platform.isIOS
@@ -1047,12 +1047,16 @@ class ClientAudioSubtitles {
                     ? null
                     : request.audioLocale?.split('-').first;
                 languageEvidenceEligible =
-                    !legacy && !useCjkQa && workerLanguage == null;
+                    !legacy &&
+                    !useCjkQa &&
+                    workerLanguage == null &&
+                    EnglishAudioEvidence.metadataUnspecified(rawLanguage);
                 if (languageEvidenceEligible) {
                   workerLanguage = _englishAudioEvidence.takeHint(
                     languageOwner,
                     window.start,
                     window.end,
+                    streamLanguage: rawLanguage,
                   );
                   workerLanguageMode = workerLanguage == null
                       ? 'automatic'
@@ -1085,7 +1089,9 @@ class ClientAudioSubtitles {
       }
       final words = response['words'] as List? ?? [];
       final dialogue = reliableDialogueWords(words);
-      if (languageEvidenceEligible && response['id'] == epoch) {
+      if (languageEvidenceEligible &&
+          response['id'] == epoch &&
+          player.state.track.audio.language == rawLanguage) {
         final languageWords = dialogue
             .where((w) => (w['end'] as num) <= window.duration)
             .toList();
@@ -1108,7 +1114,7 @@ class ClientAudioSubtitles {
           start: window.start,
           end: window.end,
         );
-      } else if (languageEvidenceEligible) {
+      } else {
         _englishAudioEvidence.reset();
       }
       final seconds = response['processSeconds'];

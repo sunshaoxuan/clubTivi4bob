@@ -5,6 +5,13 @@ class EnglishAudioEvidence {
   double? _automaticStart, _automaticEnd;
   int _confirmations = 0, _uses = 0;
 
+  static bool metadataUnspecified(String? value) {
+    final tag = value?.trim().toLowerCase();
+    return tag == null ||
+        tag.isEmpty ||
+        const {'und', 'unknown', 'auto'}.contains(tag);
+  }
+
   void reset() {
     _owner = null;
     _automaticStart = _automaticEnd = null;
@@ -17,7 +24,16 @@ class EnglishAudioEvidence {
     _owner = owner;
   }
 
-  String? takeHint(Object owner, double start, double end) {
+  String? takeHint(
+    Object owner,
+    double start,
+    double end, {
+    String? streamLanguage,
+  }) {
+    if (!metadataUnspecified(streamLanguage)) {
+      reset();
+      return null;
+    }
     _bind(owner);
     if (!start.isFinite || !end.isFinite || start < 0 || end <= start) {
       reset();

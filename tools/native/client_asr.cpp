@@ -126,17 +126,13 @@ int main(int argc,char **argv) {
    if(energy/pcm.size()>1e-7) {
     auto p=whisper_full_default_params(WHISPER_SAMPLING_GREEDY);p.n_threads=tiny?2:3;p.language=language.c_str();
     p.translate=false;p.no_context=true;p.print_progress=false;p.print_realtime=false;p.print_timestamps=false;
+    // Every live client uses one greedy pass. Repeated temperature fallback
+    // on effects can block timestamped dialogue and must not depend on OS.
+    p.temperature_inc=0.f;p.greedy.best_of=1;
     if(turbo){
-     // QA receives short decoder windows, not full recordings. Avoid repeated
-     // temperature passes and bound the attention window with quiet padding.
-     p.temperature_inc=0.f;p.greedy.best_of=1;
+     // Bound the short-window attention context with quiet padding.
      p.audio_ctx=std::min(whisper_model_n_audio_ctx(ctx),std::max(128,int((pcm.size()+319)/320)+100));
     }
-#if defined(__ANDROID__)
-    // Live playback cannot wait for repeated temperature fallback on music.
-    // A single greedy pass leaves weak speech unmatched instead of resampling.
-    p.temperature_inc=0.f;p.greedy.best_of=1;
-#endif
     p.token_timestamps=true;p.split_on_word=true;p.max_len=1;p.suppress_blank=true;p.suppress_nst=true;
     if(whisper_full(ctx,p,pcm.data(),int(pcm.size()))!=0)throw std::runtime_error("recognition_failed");
     if(const auto* code=whisper_lang_str(whisper_full_lang_id(ctx)))detected_language=code;

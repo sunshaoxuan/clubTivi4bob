@@ -1,0 +1,9 @@
+# Confirming changes to a proven subtitle clock
+
+The isolated muted Mac movie sample reached real English subtitle rendering after a natural advertisement. It also exposed repeated 1.3-second clock changes: the server accepted two short shifted windows as a replacement for an already rate-verified clock, then returned to matching later. The completed sample lasted 581 seconds, had no video errors, no post-startup buffering, and no PCM window overruns. First caption was at 297.928 seconds from launch, about 97 seconds after the advertisement ended. This sample does not pass alignment acceptance.
+
+The fix requires a replacement for an already proven clock to satisfy the existing eight-anchor, 45-second, three-time-bin and residual gates. Pending hypotheses are limited to eight windows, 128 distinct cue points and 120 seconds. Unknown initial clocks retain their existing confirmation rules. Until confirmation, contradictory evidence suppresses future captions; it never authorizes extrapolation from the proposed clock. A confirmed replacement retains the proof used to establish it. Advertisement and epoch boundaries clear pending evidence as before.
+
+The original code failed a regression with a proven offset of 100 followed by two short windows at 101.3. The patch preserves the original clock. A real synthetic edit with sufficient fresh time span still replaces it, returning consistent words restores the original, repeated/expired or out-of-window historical evidence cannot complete proof, and advertisements clear the hypothesis.
+
+Validation: 296 subtitle Python tests pass with three existing skips using the project's existing isolated dependencies. A host Python attempt without the test dependencies failed imports; this was an environment failure. Production movie replay after deployment remains required. Raw movie audio, dialogue and private QA output are not part of this commit.

@@ -204,7 +204,7 @@
       [
         "2026-12-24",
         "v1.4.18 · Reconnaissance et calage des sous-titres",
-        "Les dialogues précédents horodatés restent utilisables pour le calage. Le chevauchement audio dépend du temps de reconnaissance. La reconnaissance native utilise un seul passage, et le changement d’une horloge validée exige de nouvelles preuves sur plusieurs fenêtres."
+        "Les dialogues précédents horodatés restent utilisables pour le calage. Le chevauchement audio dépend du temps de reconnaissance. La reconnaissance native utilise un seul passage, et le changement d’une horloge validée exige de nouvelles preuves sur plusieurs fenêtres. Sur les Mac Intel, la reconnaissance accélérée est sélectionnée après vérification du matériel et du système, avec repli portable. Des observations anglaises fiables et répétées peuvent fournir une indication temporaire, sans remplacer la langue explicite de la piste audio."
       ],
       [
         "2026-12-23",

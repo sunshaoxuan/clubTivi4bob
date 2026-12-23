@@ -204,7 +204,7 @@
       [
         "2026-12-24",
         "v1.4.18 · Subtitle recognition and calibration",
-        "Timestamped earlier dialogue remains available for subtitle alignment, with audio-window overlap adjusted to recognition cost. Native recognition uses a single pass. Changes to a verified subtitle clock require fresh evidence across windows."
+        "Timestamped earlier dialogue remains available for subtitle alignment, with audio-window overlap adjusted to recognition cost. Native recognition uses a single pass. Changes to a verified subtitle clock require fresh evidence across windows. Intel Macs select accelerated recognition after hardware and OS checks, retaining a portable fallback. Repeated reliable English observations can provide a short-lived language hint; explicit audio-track language takes priority."
       ],
       [
         "2026-12-23",

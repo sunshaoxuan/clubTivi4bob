@@ -365,7 +365,8 @@ class ClientAudioSubtitles {
       });
       if (path == 'sessions' && response.statusCode == 404) {
         final error = jsonDecode(response.body);
-        if (error is Map && error['error'] == 'unsupported_or_stale_programme') {
+        if (error is Map &&
+            error['error'] == 'unsupported_or_stale_programme') {
           throw const _ProgrammeRejected();
         }
       }
@@ -854,33 +855,25 @@ class ClientAudioSubtitles {
           _waitingForPlaybackBuffer = !ready;
           if (!ready) return;
         }
-        final lastWindow = _timeline?.windows.lastOrNull;
-        final playbackPosition = player.state.position.inMicroseconds / 1e6;
-        // A proven match can arrive after its window has already passed. Keep
-        // the accrued anchors, but use recent dialogue to verify the live edge.
-        final expiredMatch =
-            lastWindow?['state'] == 'LOCKED' &&
-            lastWindow?['asset'] == segment.asset &&
-            (lastWindow!['end'] as num) <= playbackPosition;
+        // Expired display windows do not invalidate timestamped speech.
+        // Until transport is verified, consume pending audio in capture order.
+        final overlap = _playbackBudget.overlapSeconds(16);
         final next = _speechWindows.take(
           _chunks,
-          minimumSeconds: expiredMatch ? 8 : (reacquiring ? 6 : 12),
+          minimumSeconds: reacquiring ? 6 : 12,
           minimumNewSeconds: reacquiring ? 2 : 4,
-          followLive:
-              expiredMatch ||
-              _transportLocked ||
-              phase == SubtitlePhase.unavailable,
-          maximumSeconds: expiredMatch ? 12 : 16,
+          followLive: _transportLocked,
+          maximumSeconds: 16,
+          overlapSeconds: overlap,
         );
         if (next == null) return;
-        if (expiredMatch) {
-          AppDiagnostics.instance.log('client_asr_catch_up', {
-            'position': playbackPosition,
-            'expiredWindowEnd': lastWindow['end'],
-            'nextWindowStart': next.window.start,
-            'nextWindowEnd': next.window.end,
-          });
-        }
+        AppDiagnostics.instance.log('client_asr_capture_plan', {
+          'start': next.window.start,
+          'end': next.window.end,
+          'overlapSeconds': overlap,
+          'verifiedTransport': _transportLocked,
+          'droppedSeconds': next.droppedSeconds,
+        });
         if (next.droppedSeconds > 0) {
           AppDiagnostics.instance.log('client_asr_window_overrun', {
             'epoch': _epoch,
@@ -948,7 +941,9 @@ class ClientAudioSubtitles {
       }
     } catch (error) {
       if (error is _ObservationRejected &&
-          !_disposed && epoch == _epoch && !_polling) {
+          !_disposed &&
+          epoch == _epoch &&
+          !_polling) {
         // Revalidate the session via GET. Never replay a rejected observation.
         unawaited(_refresh());
       }

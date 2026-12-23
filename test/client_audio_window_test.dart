@@ -6,6 +6,49 @@ Uint8List samples(int count, int value) =>
     Int16List.fromList(List.filled(count, value)).buffer.asUint8List();
 
 void main() {
+  test('slow recognition reduces repeated work without skipping new PCM', () {
+    final budget = SpeechPlaybackBudget();
+    budget.record(16, 8);
+    expect(budget.overlapSeconds(16), 8);
+    budget.record(16, 24.6);
+    expect(budget.overlapSeconds(16), 2);
+    final queue = ContinuousPcmWindows();
+    final chunks = [(start: 0.0, bytes: samples(64 * 16000, 1))];
+    final first = queue.take(
+      chunks,
+      minimumSeconds: 12,
+      minimumNewSeconds: 4,
+      overlapSeconds: 8,
+    )!;
+    // Initial latest window choice is unchanged. Real capture starts at zero.
+    expect(first.window.end, 64);
+    queue.reset();
+    var previous = queue
+        .take(
+          [(start: 0.0, bytes: samples(16 * 16000, 1))],
+          minimumSeconds: 12,
+          minimumNewSeconds: 4,
+        )!
+        .window;
+    for (var i = 0; i < 3; i++) {
+      final next = queue.take(
+        chunks,
+        minimumSeconds: 12,
+        minimumNewSeconds: 4,
+        overlapSeconds: budget.overlapSeconds(16),
+      )!;
+      expect(next.window.start, previous.end - 2);
+      expect(next.droppedSeconds, 0);
+      expect(next.window.end, greaterThan(previous.end));
+      previous = next.window;
+    }
+    expect(previous.end, 58);
+    budget.record(16, 4);
+    budget.record(16, 4);
+    budget.record(16, 4);
+    expect(budget.overlapSeconds(16), 8);
+  });
+
   test(
     'short English clues keep audio times and skip low confidence or noise',
     () {

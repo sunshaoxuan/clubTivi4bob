@@ -1,4 +1,4 @@
-name: BobTV 1.1.15 final main regression
+name: BobTV frozen 1.4.18 final regression
 on:
   push:
     branches: [release/1.1.15-final-regression]
@@ -13,11 +13,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: 32ec263f308f73a9b04ace4a3e8d43a3b24cd18b
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r website/requirements.txt httpx pytest
-      - run: git rev-parse HEAD
+      - name: Fetch fixed historical test fixtures, matching website-tests
+        run: git fetch --no-tags --depth=1 origin 19f358a2eed4222f03264efd60ea30ec85181b7e ccf92380c82edb083fe820eb6b614b15755c5e63
+      - run: python -m pip install -r website/test-requirements.txt httpx pytest
+      - run: test "$(git rev-parse HEAD)" = 32ec263f308f73a9b04ace4a3e8d43a3b24cd18b
       - run: python -m pytest website/tests -q
   flutter:
     runs-on: ubuntu-latest
@@ -26,12 +29,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: 32ec263f308f73a9b04ace4a3e8d43a3b24cd18b
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.44.6'
           channel: stable
           cache: true
-      - run: git rev-parse HEAD
+      - run: test "$(git rev-parse HEAD)" = 32ec263f308f73a9b04ace4a3e8d43a3b24cd18b
       - run: flutter pub get
       - name: Resolve retained standalone media investigation package
         working-directory: third_party/media_kit

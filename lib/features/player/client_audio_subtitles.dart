@@ -434,16 +434,22 @@ class ClientAudioSubtitles {
       if (_usesPlayerGuide && _source != null) {
         final next = await _currentPlayerProgramme(_source!);
         if (_disposed || session != _session) return;
-        if (next?['key'] != _programme?['key']) {
+        if (next == null) {
+          // A short guide read failure must not erase a usable caption clock.
+          // The session response remains authoritative and the next poll retries
+          // guide discovery without interrupting visible subtitles.
+          _playerProgrammeStale = false;
+        } else if (next['key'] != _programme?['key']) {
           _playerProgrammeStale = true;
           _timeline = null;
           _transportLocked = false;
           phase = SubtitlePhase.programmeUnavailable;
           render();
-          if (next != null) await _renewProgramme(session, next);
+          await _renewProgramme(session, next);
           return;
+        } else {
+          _playerProgrammeStale = false;
         }
-        _playerProgrammeStale = false;
       }
       final response = await _client
           .get(

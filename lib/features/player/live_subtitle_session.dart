@@ -503,6 +503,12 @@ class LiveSubtitleSession {
       source,
     ).timeout(const Duration(milliseconds: 500));
     if (_disposed || generation != _generation) return;
+    if (next == null && _programme != null && _programmeAcknowledged) {
+      // Keep the last verified programme while the guide endpoint is briefly
+      // unavailable. A missing read is not evidence that the current captions
+      // are invalid; the next refresh remains responsible for revalidation.
+      return;
+    }
     if (next?['key'] == _programme?['key'] && _programmeAcknowledged) return;
     _programmeAcknowledged = false;
     _programme = next;

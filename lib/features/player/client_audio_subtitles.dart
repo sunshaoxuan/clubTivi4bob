@@ -12,6 +12,7 @@ import 'hls_buffer_proxy.dart';
 import 'source_clock.dart';
 import 'client_subtitle_runtime.dart';
 import 'client_audio_window.dart';
+import 'client_audio_language_hint.dart';
 import 'live_subtitle_timeline.dart';
 import 'subtitle_policy.dart';
 import 'subtitle_preferences.dart';
@@ -106,6 +107,7 @@ class ClientAudioSubtitles {
   _lastSpeech;
   final _chunks = <PcmChunk>[];
   final _playbackBudget = SpeechPlaybackBudget();
+  final _englishAudioEvidence = EnglishAudioEvidence();
   List<String> _languages = [];
   DateTime _lastResponse = DateTime(1970);
   int uploadedBytes = 0, downloadedBytes = 0;
@@ -1018,6 +1020,9 @@ class ClientAudioSubtitles {
       final timeout = reacquiring
           ? _playbackBudget.recoveryTimeoutSeconds(window.duration)
           : 40.0;
+      final languageOwner = (epoch, trackId, _modelPath);
+      var workerLanguageMode = 'system';
+      var languageEvidenceEligible = false;
       final response = Platform.isIOS
           ? <String, dynamic>{
               ...await IosNativeMedia.recognize(
@@ -1038,9 +1043,28 @@ class ClientAudioSubtitles {
               whisper: (request) {
                 final future = _recognition = Completer<Map<String, dynamic>>();
                 final legacy = _modelPath?.endsWith('.en-q5_1.bin') == true;
-                final workerLanguage = legacy
+                var workerLanguage = legacy
                     ? null
                     : request.audioLocale?.split('-').first;
+                languageEvidenceEligible =
+                    !legacy && !useCjkQa && workerLanguage == null;
+                if (languageEvidenceEligible) {
+                  workerLanguage = _englishAudioEvidence.takeHint(
+                    languageOwner,
+                    window.start,
+                    window.end,
+                  );
+                  workerLanguageMode = workerLanguage == null
+                      ? 'automatic'
+                      : 'evidenceHint';
+                } else {
+                  _englishAudioEvidence.reset();
+                  workerLanguageMode = legacy
+                      ? 'legacyEnglish'
+                      : workerLanguage == null
+                      ? 'automatic'
+                      : 'streamMetadata';
+                }
                 _worker!.stdin.writeln(
                   jsonEncode({
                     'path': request.pcmPath,
@@ -1061,6 +1085,32 @@ class ClientAudioSubtitles {
       }
       final words = response['words'] as List? ?? [];
       final dialogue = reliableDialogueWords(words);
+      if (languageEvidenceEligible && response['id'] == epoch) {
+        final languageWords = dialogue
+            .where((w) => (w['end'] as num) <= window.duration)
+            .toList();
+        final span = languageWords.isEmpty
+            ? 0.0
+            : languageWords
+                      .map((w) => (w['end'] as num).toDouble())
+                      .reduce(math.max) -
+                  languageWords
+                      .map((w) => (w['start'] as num).toDouble())
+                      .reduce(math.min);
+        _englishAudioEvidence.record(
+          languageOwner,
+          automatic: workerLanguageMode == 'automatic',
+          detectedLanguage: response['audioLanguage'] is String
+              ? response['audioLanguage'] as String
+              : null,
+          reliableWords: languageWords.length,
+          reliableSpan: span,
+          start: window.start,
+          end: window.end,
+        );
+      } else if (languageEvidenceEligible) {
+        _englishAudioEvidence.reset();
+      }
       final seconds = response['processSeconds'];
       if (seconds is num) {
         _playbackBudget.record(window.duration, seconds.toDouble());
@@ -1073,6 +1123,7 @@ class ClientAudioSubtitles {
         'end': start + bytes.length / 32000,
         'words': words.length,
         'reliableWords': dialogue.length,
+        'languageMode': workerLanguageMode,
         'processSeconds': response['processSeconds'],
         'captureGapSeconds': window.gapSeconds,
         'pendingAudioSeconds': math.max(0, _lastEnd - window.end),
@@ -1128,6 +1179,7 @@ class ClientAudioSubtitles {
         );
       }
     } catch (error) {
+      _englishAudioEvidence.reset();
       _workerFailed = true;
       _recoveryTimedOut = reacquiring && error is TimeoutException;
       if (!_transportLocked) _timeline = null;
@@ -1149,6 +1201,7 @@ class ClientAudioSubtitles {
 
   Future<void> dispose() async {
     _disposed = true;
+    _englishAudioEvidence.reset();
     final iosId = _iosRecognitionId;
     if (Platform.isIOS && iosId != null) {
       await IosNativeMedia.channel.invokeMethod<void>('cancelRecognition', {

@@ -43,4 +43,5 @@ jobs:
           test/subtitle_session_recovery_test.dart
           test/live_subtitle_session_test.dart
           test/client_audio_window_test.dart
+          test/client_audio_language_hint_test.dart
           test/client_audio_hls_clock_test.dart

@@ -680,16 +680,24 @@ class TextHub:
                 if words and speech == 'en' and self.candidates is None and session.get('adStart') is None:
                     early[:] = [item for item in early if item[0] != start]
                     if start >= cutoff:
-                        early.append((start, end, words))
+                        early.append((start, end, words, clock))
                     session['earlySpeech'] = sorted(early, key=lambda item: item[0])[-8:]
                 return
+            buffered_clock_matches=True
             if not words:
                 if not early or projected or session.get('audioLanguage') not in (None, 'en'):
                     return
                 # Drain at most one validated window per normal heartbeat.
-                # A current heartbeat's transport clock cannot date old speech.
-                start, end, words = early.pop(0)
-                speech, prior_speech, clock = 'en', session.get('audioLanguage'), None
+                # Preserve the speech window's original source clock. Never
+                # substitute the current heartbeat's clock for old words.
+                heartbeat_clock=clock
+                start, end, words, clock = early.pop(0)
+                buffered_clock_matches=(clock is None and heartbeat_clock is None or
+                    clock is not None and heartbeat_clock is not None and
+                    clock['epoch']==heartbeat_clock['epoch'] and
+                    abs(clock['audioRemoved']-heartbeat_clock['audioRemoved'])<=.001 and
+                    abs(clock['videoRemoved']-heartbeat_clock['videoRemoved'])<=.001)
+                speech, prior_speech = 'en', session.get('audioLanguage')
             if speech=='en':self.ensure_clock_draft()
             prior=session.get('priorReference')
             known=session['reference'] or session.get('lastMatchedReference') or prior
@@ -913,7 +921,7 @@ class TextHub:
                     session['sourceModel'].update(semanticDialogue=True,maxAgeSeconds=session.pop('semanticClockLimit',1800))
             # Refresh only observed movie windows; ad intervals remain excluded.
             trusted_rate=session.get('rateVerified',False) or candidate is session.get('priorReference') and session.get('priorRateVerified',False) and abs(rate-session.get('priorRate',rate))<1e-8
-            movie_end=max(end+12,position+12) if trusted_rate else end+12
+            movie_end=max(end+12,position+12) if trusted_rate and buffered_clock_matches else end+12
             self.clock_window(session,candidate,start,movie_end,rate,intercept)
             self.event('client_acoustic_lock',referenceId=hashlib.sha256(candidate['page'].encode()).hexdigest(),session=token,epoch=epoch,start=start,end=end,rate=rate,intercept=intercept,anchors=anchors,residualSeconds=residuals,clockRateVerified=session['rateVerified'],clockRateReused=warm_rate,alignmentMethod='semantic_dialogue' if semantic_verified else 'sparse_dialogue' if any(a.get('sparseWords') for a in anchors) else 'exact_dialogue')
             if resuming:

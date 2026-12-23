@@ -203,6 +203,11 @@
     "history": [
       [
         "2026-12-24",
+        "v1.4.19 · Continuidad de subtítulos",
+        "Conserva el reloj de subtítulos durante una breve interrupción acotada de la guía y lo limpia de forma segura después. El muestreo de audio continúa reconociendo y alineando los diálogos cuando hay voz."
+      ],
+      [
+        "2026-12-24",
         "v1.4.18 · Reconocimiento y ajuste de subtítulos",
         "Los diálogos anteriores con marcas de tiempo siguen disponibles para la sincronización. El solapamiento de audio se adapta al tiempo de reconocimiento. El reconocimiento nativo usa una sola pasada y los cambios de un reloj verificado requieren nuevas pruebas en varias ventanas. Los Mac Intel seleccionan el reconocimiento acelerado tras comprobar el hardware y el sistema, conservando una alternativa compatible. Las detecciones fiables y repetidas de inglés pueden aportar una indicación temporal, con prioridad para el idioma explícito de la pista de audio."
       ],

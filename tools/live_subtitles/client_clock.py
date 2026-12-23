@@ -671,7 +671,10 @@ class TextHub:
             early = session.get('earlySpeech', [])
             cutoff = max(position, window['end']) - 120
             early[:] = [item for item in early if item[0] >= cutoff]
-            if session['reference'] is not None or session.get('adStart') is not None:
+            # A reference match alone does not establish its playback rate.
+            # Keep queued timestamped speech until consumed, even after an
+            # initial lock; it can establish the current clock without new ASR.
+            if session.get('adStart') is not None:
                 early.clear()
             if not self.candidates and session['reference'] is None:
                 if words and speech == 'en' and self.candidates is None and session.get('adStart') is None:

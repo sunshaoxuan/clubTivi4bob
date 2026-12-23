@@ -69,10 +69,10 @@ void retainPcmContext(
 /// The caller retains a bounded history; an overrun is explicit, never hidden
 /// by moving the timestamps of surviving samples.
 class ContinuousPcmWindows {
-  double? _nextStart, _lastEnd;
+  double? _lastStart, _lastEnd;
 
   void reset() {
-    _nextStart = _lastEnd = null;
+    _lastStart = _lastEnd = null;
   }
 
   ({PcmWindow window, double droppedSeconds})? take(
@@ -81,13 +81,20 @@ class ContinuousPcmWindows {
     required double minimumNewSeconds,
     bool followLive = false,
     double maximumSeconds = 16,
+    double overlapSeconds = 8,
   }) {
     if (chunks.isEmpty) return null;
     final oldest = chunks.first.start;
     final latest = chunks.last.start + chunks.last.bytes.length / 32000;
-    final wanted = followLive || _nextStart == null
+    if (!overlapSeconds.isFinite ||
+        overlapSeconds < 0 ||
+        !maximumSeconds.isFinite ||
+        maximumSeconds <= 0) {
+      throw const FormatException('Invalid recognition overlap');
+    }
+    final wanted = followLive || _lastEnd == null
         ? math.max(oldest, latest - maximumSeconds)
-        : _nextStart!;
+        : math.max(_lastStart!, _lastEnd! - overlapSeconds);
     var start = math.max(oldest, wanted);
     for (final chunk in chunks) {
       if (chunk.start + chunk.bytes.length / 32000 > start) {
@@ -129,7 +136,7 @@ class ContinuousPcmWindows {
       return null;
     }
     _lastEnd = window.end;
-    _nextStart = math.max(window.start, window.end - 8);
+    _lastStart = window.start;
     return (window: window, droppedSeconds: math.max(0, start - wanted));
   }
 }
@@ -207,6 +214,15 @@ class SpeechPlaybackBudget {
     }
     _recentCosts.add(processSeconds / audioSeconds);
     if (_recentCosts.length > 3) _recentCosts.removeAt(0);
+  }
+
+  /// Reduce duplicate work when measured ASR cost exceeds the old stride.
+  /// Keep two seconds of context and consume all new PCM in capture order.
+  double overlapSeconds(double windowSeconds) {
+    if (_recentCosts.length < 2) return 8;
+    final cost = _recentCosts.reduce(math.max);
+    final stride = math.max(8.0, windowSeconds * cost * 1.25 + 1);
+    return (windowSeconds - stride).clamp(2.0, 8.0);
   }
 
   double minimumSeconds(double audioSeconds, {required bool cold}) {

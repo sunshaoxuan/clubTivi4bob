@@ -12,7 +12,7 @@
 #ifdef __ANDROID__
 #include <unistd.h>
 #endif
-#if (defined(_WIN32) || defined(__ANDROID__)) && defined(__x86_64__)
+#if (defined(_WIN32) || defined(__ANDROID__) || defined(__APPLE__)) && defined(__x86_64__)
 #include <cpuid.h>
 static bool fast_cpu(){
  unsigned a,b,c,d;if(!__get_cpuid(1,&a,&b,&c,&d))return false;
@@ -68,7 +68,7 @@ static bool cjk_tokens(whisper_context* ctx, int segment, double shift,
 int main(int argc,char **argv) {
  if(argc!=2)return 2;
  if(std::string(argv[1])=="--capabilities"){
-#if (defined(_WIN32) || defined(__ANDROID__)) && defined(__x86_64__)
+#if (defined(_WIN32) || defined(__ANDROID__) || defined(__APPLE__)) && defined(__x86_64__)
   std::cout<<json({{"avx2",fast_cpu()}}).dump()<<std::endl;
 #else
   std::cout<<"{\"avx2\":false}"<<std::endl;

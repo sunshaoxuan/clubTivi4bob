@@ -79,3 +79,12 @@ class VerifiedClockJumpTests(unittest.TestCase):
             ad=True,start=100,end=106))
         self.assertNotIn('clockJump',h.sessions[t])
         self.assertIsNone(h.sessions[t]['reference'])
+
+    def test_historical_prefix_points_cannot_confirm_a_new_clock_jump(self):
+        f,h,t,w=self.seeded_clock()
+        old_anchors=[dict(cue=500+i,asrStart=1+i*7,
+            subtitleStart=102.3+i*7,offset=101.3,words=9) for i in range(8)]
+        for serial,start in ((5,80),(6,90)):
+            with patch('client_clock.align',return_value=(101.3,old_anchors)):
+                h.ingest(t,f.observation(h,serial=serial,start=start,end=start+20,words=w))
+        self.assertAlmostEqual(h.sessions[t]['intercept'],100.)

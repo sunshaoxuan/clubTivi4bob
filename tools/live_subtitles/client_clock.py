@@ -896,7 +896,7 @@ class TextHub:
                 horizon=120 if proven_clock else 30
                 jumps[:]=[j for j in jumps if end-j['end']<=horizon and abs(j['offset']-(rate*end+intercept-end))<.5][-7:]
                 jumps.append(dict(end=end,offset=rate*end+intercept-end,cues=[a['cue'] for a in anchors],
-                    points=[dict(cue=a['cue'],sourcePts=a['asrStart'],subtitleStart=a['subtitleStart']) for a in anchors[:128]]))
+                    points=[dict(cue=a['cue'],sourcePts=a['asrStart'],subtitleStart=a['subtitleStart']) for a in anchors[:128] if start<=a['asrStart']<end]))
                 confirmed=(len({j['end'] for j in jumps})>=2 and
                     max(j['end'] for j in jumps)-min(j['end'] for j in jumps)>=6 and
                     len({cue for j in jumps for cue in j['cues']})>=4)
@@ -905,7 +905,7 @@ class TextHub:
                 if confirmed and proven_clock:
                     # A short, internally consistent ASR timing wobble must
                     # not replace a clock already proved across 45 seconds.
-                    jump_intercept=statistics.median(p['subtitleStart']-rate*p['sourcePts'] for p in jump_points.values())
+                    jump_intercept=statistics.median(p['subtitleStart']-rate*p['sourcePts'] for p in jump_points.values()) if jump_points else intercept
                     confirmed=clock_rate_confident(list(jump_points.values()),rate,jump_intercept)
                     if confirmed:intercept=jump_intercept
                 if not confirmed:

@@ -891,19 +891,31 @@ class TextHub:
             residuals=[(a['subtitleStart']-(old_rate*a['asrStart']+prior))/old_rate for a in anchors] if prior is not None else []
             innovation=abs((rate*end+intercept)-(old_rate*end+prior))/rate if prior is not None else 0
             if innovation>.9:
+                proven_clock=bool(baseline and session.get('rateVerified',False))
                 jumps=session.setdefault('clockJump',[])
-                jumps[:]=[j for j in jumps if end-j['end']<=30 and abs(j['offset']-(rate*end+intercept-end))<.5]
-                jumps.append(dict(end=end,offset=rate*end+intercept-end,cues=[a['cue'] for a in anchors]))
+                horizon=120 if proven_clock else 30
+                jumps[:]=[j for j in jumps if end-j['end']<=horizon and abs(j['offset']-(rate*end+intercept-end))<.5][-7:]
+                jumps.append(dict(end=end,offset=rate*end+intercept-end,cues=[a['cue'] for a in anchors],
+                    points=[dict(cue=a['cue'],sourcePts=a['asrStart'],subtitleStart=a['subtitleStart']) for a in anchors[:128]]))
                 confirmed=(len({j['end'] for j in jumps})>=2 and
                     max(j['end'] for j in jumps)-min(j['end'] for j in jumps)>=6 and
                     len({cue for j in jumps for cue in j['cues']})>=4)
+                jump_points={p['cue']:p for j in jumps for p in j.get('points',[])}
+                jump_points=dict(list(jump_points.items())[-128:])
+                if confirmed and proven_clock:
+                    # A short, internally consistent ASR timing wobble must
+                    # not replace a clock already proved across 45 seconds.
+                    jump_intercept=statistics.median(p['subtitleStart']-rate*p['sourcePts'] for p in jump_points.values())
+                    confirmed=clock_rate_confident(list(jump_points.values()),rate,jump_intercept)
+                    if confirmed:intercept=jump_intercept
                 if not confirmed:
                     session.pop('sourceModel',None);session.pop('transportAt',None)
                     session['reference']=None;session['windows']=[w for w in session['windows'] if w['end']<=start]
                     session['points']=old_points
                     self.event('acoustic_clock_rejected',session=token,epoch=epoch,start=start,end=end,innovationSeconds=innovation)
                     return
-                session['points']={a['cue']:dict(cue=a['cue'],sourcePts=a['asrStart'],subtitleStart=a['subtitleStart']) for a in anchors}
+                session['points']=jump_points if proven_clock else {a['cue']:dict(cue=a['cue'],sourcePts=a['asrStart'],subtitleStart=a['subtitleStart']) for a in anchors}
+                points=list(session['points'].values())
                 self.event('acoustic_clock_jump_confirmed',session=token,epoch=epoch,start=start,end=end,innovationSeconds=innovation)
             session.pop('clockJump',None)
             session['acceptedTrack'] = track_fingerprint(self.clock_cues(candidate, speech) or [])

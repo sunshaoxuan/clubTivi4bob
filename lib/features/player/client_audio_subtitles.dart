@@ -1195,9 +1195,14 @@ class ClientAudioSubtitles {
           final requested = subtitleLanguage(
             SubtitlePreferences.instance.language.tag,
           );
-          final alignmentLanguage = _languages.contains(requested)
-              ? requested
-              : 'en';
+          final alignmentLanguage =
+              _timeline!.renderedLanguageAt(
+                start,
+                requested ?? 'en',
+                variantId: _variants.pinnedId,
+              ) ??
+              requested ??
+              'en';
           final offset = _timeline!.estimateLocalOffset(
             observation,
             start,

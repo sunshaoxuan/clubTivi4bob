@@ -274,7 +274,7 @@ def test_file_and_parent_directory_fsyncs_are_executed(tmp_path):
 
 
 @pytest.mark.parametrize('pre', ['active', 'inactive'])
-@pytest.mark.parametrize('fault', ['write_0', 'write_1', 'journal_update'])
+@pytest.mark.parametrize('fault', ['write_0', 'write_1', 'journal_update', 'journal_empty'])
 def test_crash_between_live_write_and_durable_state_update(tmp_path, pre, fault):
     context = case(tmp_path, pre)
     crash = subprocess.run([sys.executable, __file__, 'writekill', str(tmp_path), fault], capture_output=True)
@@ -359,6 +359,19 @@ def test_unapproved_unit_side_effects_refuse_before_stop(tmp_path, field):
     assert control.mutations == []
 
 
+@pytest.mark.parametrize('fault', ['symlink', 'writable', 'hardlink', 'too_large'])
+def test_unsafe_interrupted_journal_temporary_still_refuses(tmp_path, fault):
+    context = interrupted(tmp_path); control = System(tmp_path); release = runner(tmp_path, context, control)
+    path = release.directory / '.record-synthetic'
+    if fault == 'symlink': path.symlink_to(release.directory / 'record.json')
+    elif fault == 'hardlink': os.link(release.directory / 'record.json', path)
+    else:
+        path.write_bytes(b'x' * 65537 if fault == 'too_large' else b'')
+        path.chmod(0o666 if fault == 'writable' else 0o600)
+    with pytest.raises((ValueError, OSError)): release.run(None, recover=True)
+    assert control.mutations == []
+
+
 if __name__ == '__main__':
     mode, root = sys.argv[1:3]
     context = json.loads((Path(root) / 'context.json').read_text())
@@ -386,5 +399,13 @@ if __name__ == '__main__':
                 os.kill(os.getpid(), signal.SIGKILL)
             original_rename(source, target)
         os.replace = rename
+        original_temp = backend.tempfile.mkstemp
+        def mkstemp(*args, **kwargs):
+            result = original_temp(*args, **kwargs)
+            if (fault == 'journal_empty' and kwargs.get('prefix') == '.record-'
+                    and Path(kwargs['dir']) == release.directory):
+                os.kill(os.getpid(), signal.SIGKILL)
+            return result
+        backend.tempfile.mkstemp = mkstemp
         release.run(context['archive'])
         raise SystemExit('write checkpoint not reached')

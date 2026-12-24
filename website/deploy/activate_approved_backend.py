@@ -656,6 +656,20 @@ class SubtitleResourceRelease:
     def state(self, record, phase):
         _route_record(self.directory, record, phase)
 
+    @staticmethod
+    def validate_interrupted_record(path):
+        # A killed mkstemp/write may leave zero or partial bytes. They carry no
+        # recovery authority; validate the private file, then use record.json.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
+                    or not 0 <= info.st_size <= 65536
+                    or len(os.read(fd, 65537)) != info.st_size):
+                raise ValueError('unsafe_subtitle_interrupted_record')
+        finally: os.close(fd)
+
     def load(self):
         self.trusted_directory(self.directory, private=True)
         expected = {'record.json', '0.before', '1.before', 'candidate.tar.gz'}
@@ -665,6 +679,9 @@ class SubtitleResourceRelease:
         for path in members:
             if path.name not in expected and not re.fullmatch(r'\.record-[A-Za-z0-9_]+', path.name):
                 raise ValueError('unknown_subtitle_journal_member')
+            if path.name not in expected:
+                self.validate_interrupted_record(path)
+                continue
             _route_read(path, MAX_FILE * 4 if path.name == 'candidate.tar.gz' else
                         MAX_FILE if path.name.endswith('.before') else 65536)
         record = json.loads(_route_read(self.directory / 'record.json', 65536))

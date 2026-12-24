@@ -42,9 +42,12 @@ jobs:
           test/server_epg_binding_test.dart
           test/subtitle_session_recovery_test.dart
           test/live_subtitle_session_test.dart
+          test/subtitle_variant_selection_test.dart
           test/client_audio_window_test.dart
           test/client_audio_language_hint_test.dart
           test/client_subtitle_runtime_capability_test.dart
           test/client_audio_hls_clock_test.dart
       - name: Verify portable and optimized Mac speech packaging offline
         run: python3 -m unittest discover -s tools/macos -p test_prepare_client_asr.py
+      - name: Analyze controlled loopback subtitle QA
+        run: flutter analyze --no-pub tools/diagnostics/subtitle_candidate_loopback_probe.dart

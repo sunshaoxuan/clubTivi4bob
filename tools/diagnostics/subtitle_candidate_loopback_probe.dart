@@ -4,7 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:clubtivi/core/app_diagnostics.dart';
@@ -35,13 +35,18 @@ Future<void> main() async {
   await player.setVolume(0);
   final display = ValueNotifier('Controlled loopback subtitle QA');
   runApp(
-    MaterialApp(
-      home: Scaffold(
-        body: Center(
+    Directionality(
+      textDirection: TextDirection.ltr,
+      child: ColoredBox(
+        color: const Color(0xFF101010),
+        child: Center(
           child: ValueListenableBuilder<String>(
             valueListenable: display,
-            builder: (_, value, child) =>
-                Text(value, textAlign: TextAlign.center),
+            builder: (_, value, child) => Text(
+              value,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFFFFFFFF), fontSize: 20),
+            ),
           ),
         ),
       ),

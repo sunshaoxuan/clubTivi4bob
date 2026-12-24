@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sqlite3
 import subprocess
 import sys
@@ -188,12 +189,84 @@ class CachedCues(Sequence):
 
 
 class SubtitleCache:
-    def __init__(self, root, *, clock=time.time, legacy_roots=()):
+    def __init__(self, root, *, clock=time.time, legacy_roots=(),
+                 delivery_policy_path='/etc/bobtv/subtitle-client-delivery.json',
+                 delivery_policy_owner=0, delivery_scope='session-viewing'):
         self.legacy_roots = tuple(Path(p) for p in legacy_roots)
         self.root, self.clock = Path(root), clock
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         (self.root/'blobs').mkdir(exist_ok=True, mode=0o700)
         self.ai = SubtitleAI(self.root/'.ai')
+        self.delivery_policy_path = Path(delivery_policy_path)
+        self.delivery_policy_owner = delivery_policy_owner
+        self.delivery_scope = delivery_scope
+        self._delivery_policy_cache = None
+
+    def client_delivery_allowed(self, programme, candidate, language):
+        """A provider/cache record cannot grant its own redistribution rights."""
+        imdb = programme.get('imdbId') if isinstance(programme, dict) else None
+        if not re.fullmatch(r'tt[0-9]{7,10}', imdb or ''):
+            return False
+        try:
+            directory = self.delivery_policy_path.parent.lstat()
+            if (not stat.S_ISDIR(directory.st_mode) or self.delivery_policy_path.parent.is_symlink()
+                    or directory.st_uid != self.delivery_policy_owner or directory.st_mode & 0o022):
+                return False
+            fd = os.open(self.delivery_policy_path, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                details = os.fstat(fd)
+                if (not stat.S_ISREG(details.st_mode) or details.st_uid != self.delivery_policy_owner
+                        or details.st_mode & 0o022 or details.st_nlink != 1
+                        or not 0 < details.st_size <= 512 * 1024):
+                    return False
+                revision = (details.st_dev, details.st_ino, details.st_size,
+                            details.st_mtime_ns, details.st_ctime_ns)
+                cached = self._delivery_policy_cache
+                if cached and cached[0] == revision:
+                    rows = cached[1]
+                else:
+                    with os.fdopen(fd, 'rb', closefd=False) as source:
+                        raw = source.read(512 * 1024 + 1)
+                    if len(raw) != details.st_size:
+                        return False
+                    data = json.loads(raw)
+                    if (not isinstance(data, dict) or set(data) != {'schemaVersion', 'resources'}
+                            or data['schemaVersion'] != 1 or not isinstance(data['resources'], list)
+                            or len(data['resources']) > 2048):
+                        return False
+                    rows = data['resources']
+                    self._delivery_policy_cache = (revision, rows)
+            finally:
+                os.close(fd)
+            base_language = source_language(candidate)
+            base = source_track(candidate)
+            facts = source_facts(candidate)
+            target = candidate.get('tracks', {}).get(language)
+            if not base or not target:
+                return False
+            target_facts = candidate.get('provenance', {}).get(language, {})
+            base_hash, target_hash = track_fingerprint(base), track_fingerprint(target)
+            for row in rows:
+                if (not isinstance(row, dict) or set(row) != {'imdbId', 'language', 'trackSha256',
+                        'provider', 'scope', 'approvalId', 'expiresUtc', 'allowDerivedTranslations'}
+                        or row['imdbId'] != imdb or row['scope'] != self.delivery_scope
+                        or row['provider'] != facts.get('provider')
+                        or not isinstance(row['approvalId'], str)
+                        or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', row['approvalId'])
+                        or type(row['expiresUtc']) is not int or row['expiresUtc'] <= self.clock()
+                        or type(row['allowDerivedTranslations']) is not bool):
+                    continue
+                if row['language'] == language and row['trackSha256'] == target_hash:
+                    return True
+                if (row['allowDerivedTranslations'] and row['language'] == base_language
+                        and row['trackSha256'] == base_hash and target_facts.get('generated') is True
+                        and target_facts.get('referenceFingerprint') == base_hash
+                        and target_facts.get('translatedFrom') == base_language
+                        and self.ai.permits_translation(facts)):
+                    return True
+            return False
+        except (OSError, ValueError, TypeError, KeyError):
+            return False
 
     def resolve_programme(self, programme):
         return resolve_identity(programme,self.root)

@@ -1,0 +1,37 @@
+# Resource-first local subtitle alignment
+
+`resourceTimelineV1` is an opt-in compatible client feature. The server continues
+programme/film verification, discovery, download, cache and separately permitted
+translation. It exports an immutable original timeline independently of acoustic
+`LOCKED` windows. Legacy clients retain their existing protocol.
+
+A resource descriptor and its exact hash authorize a session-scoped download.
+The endpoint never accepts an arbitrary provider URL. A changed programme,
+missing identity or revoked delivery permission invalidates the download. Source
+addresses, account data, speech and playback offsets are absent from cached files.
+
+The server defaults to denying full-file delivery. An independently approved
+`/etc/bobtv/subtitle-client-delivery.json` policy must authorize the exact IMDb ID,
+provider, language and track digest under `session-viewing`, with an expiring
+approval reference. Provider metadata cannot grant this permission. Policy files
+are not created or installed by this change. Production rollout requires separate
+review of the exact runtime files and delivery authorization. An `internal-qa`
+policy used in isolated tests is not a production redistribution approval.
+
+After a valid file arrives, the client starts its existing decoded-audio tap and
+offline recognizer. It retains bounded timestamped speech while files load and
+matches unique ordered four-word cue prefixes inside each edition's original
+spoken-language track. Two distinct cues from independent recognition windows
+must agree before a local clock is used. Overlapping repetitions cannot confirm
+one another. Neither catching up to the live edge nor a server clock is required.
+Only timing-compatible verified tracks from the same edition may render.
+
+New-mode sessions make no dialogue-observation requests, before or after lock.
+Programme, edition/selection, media epoch/asset and advert boundaries invalidate
+local timing. Old-format sessions explicitly retain the legacy path. Local cache
+reuse still requires a fresh authorized descriptor; it cannot grant access.
+
+Validation separates synthetic protocol and lifecycle tests from genuine muted
+Mac playback. A passing unit test, downloaded English file or local numeric anchor
+alone does not establish visible synchronized captions. New production changes,
+client merge and release remain gated on review and actual QA evidence.

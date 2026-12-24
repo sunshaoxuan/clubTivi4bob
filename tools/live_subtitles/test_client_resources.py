@@ -1,0 +1,222 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from client_clock import RESOURCE_TIMELINE_FEATURE, _RESOURCE_EXPORTS
+import test_client_clock as clock_fixture
+
+
+class ClientResourceTests(unittest.TestCase):
+    def hub(self, directory):
+        hub = clock_fixture.ClientClockTests().hub(directory)
+        hub.resource_identity = dict(title='Film', year=2011, imdbId='tt1416801',
+                                     identityEvidence='official_movie_record')
+        hub.resource_identity_programme = hub.programme['key']
+        hub.candidates[0]['provenance'] = dict(en=dict(provider='SubDL', imdbId='tt1416801',
+                                                      clientDeliveryAllowed=True))
+        class ApprovedTestCache:
+            @staticmethod
+            def client_delivery_allowed(identity, candidate, language):
+                return candidate.get('provenance', {}).get(language, {}).get('clientDeliveryAllowed') is True
+        hub.cache = ApprovedTestCache()
+        return hub
+
+    def create(self, hub):
+        return hub.create(hub.source, None, 'en', ['clientClockV1', RESOURCE_TIMELINE_FEATURE])
+
+    def test_approved_original_cues_available_without_server_alignment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = self.hub(directory)
+            token = self.create(hub)
+            with patch('client_clock.align', side_effect=AssertionError('server alignment forbidden')):
+                response = hub.response(token)
+                self.assertEqual(response['windows'], [])
+                manifest = response['resourceManifest']
+                self.assertEqual(manifest['state'], 'available')
+                item = manifest['resources'][0]
+                body = hub.resource(token, item['id'], item['version'])
+            self.assertEqual(hashlib.sha256(body).hexdigest(), item['version'])
+            data = json.loads(body)
+            self.assertEqual(data['programmeKey'], hub.programme['key'])
+            self.assertEqual(data['tracks'][0]['cues'], hub.candidates[0]['tracks']['en'])
+            self.assertIsNone(hub.sessions[token]['reference'])
+            self.assertEqual(hub.sessions[token]['windows'], [])
+            self.assertNotIn('source', data)
+            self.assertNotIn('page', data)
+
+    def test_legacy_session_does_not_gain_resource_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = self.hub(directory)
+            token = hub.create(hub.source, None, 'en', ['clientClockV1'])
+            self.assertNotIn('resourceManifest', hub.response(token))
+            with self.assertRaises(KeyError):
+                hub.resource(token, 'a' * 64, 'b' * 64)
+
+    def test_permission_identity_and_programme_gaps_fail_closed(self):
+        for fault in ('no_permission', 'denied', 'wrong_imdb', 'identity_missing', 'stale_identity', 'stale_programme', 'guide_gap'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                hub = self.hub(directory); token = self.create(hub)
+                item = hub.response(token)['resourceManifest']['resources'][0]
+                facts = hub.candidates[0]['provenance']['en']
+                if fault == 'no_permission': facts.pop('clientDeliveryAllowed')
+                elif fault == 'denied': facts['clientDeliveryAllowed'] = False
+                elif fault == 'wrong_imdb': facts['imdbId'] = 'tt1234567'
+                elif fault == 'identity_missing': hub.resource_identity = None
+                elif fault == 'stale_identity': hub.resource_identity_programme = 'old'
+                elif fault == 'stale_programme': hub.programme = {**hub.programme, 'key': 'new'}
+                else: hub.gap = True
+                self.assertEqual(hub.response(token)['resourceManifest']['resources'], [])
+                with self.assertRaises(KeyError): hub.resource(token, item['id'], item['version'])
+
+    def test_changed_cues_revoke_previous_version_and_never_reuse_offsets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = self.hub(directory); token = self.create(hub)
+            before = hub.response(token)['resourceManifest']['resources'][0]
+            hub.candidates = [{**hub.candidates[0], 'tracks': {'en': [
+                {**cue, 'start': cue['start'] + 2, 'end': cue['end'] + 2}
+                for cue in hub.candidates[0]['tracks']['en']]}}]
+            after = hub.response(token)['resourceManifest']['resources'][0]
+            self.assertNotEqual(before['version'], after['version'])
+            with self.assertRaises(KeyError): hub.resource(token, before['id'], before['version'])
+            self.assertIsNone(hub.sessions[token]['intercept'])
+
+    def test_modern_session_never_runs_server_acoustic_alignment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            helper = clock_fixture.ClientClockTests(); hub = self.hub(directory); token = self.create(hub)
+            with patch('client_clock.align', side_effect=AssertionError('server alignment forbidden')):
+                hub.ingest(token, helper.observation(hub))
+                with self.assertRaisesRegex(ValueError, 'local_alignment_required'):
+                    hub.ingest(token, helper.observation(hub, words=[dict(word='private dialogue')]))
+            self.assertEqual(hub.sessions[token]['windows'], [])
+
+    def test_bad_cue_data_and_overlong_resources_are_not_exported(self):
+        for fault in ('nonfinite', 'unsorted', 'oversize', 'short'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                hub = self.hub(directory); token = self.create(hub)
+                cues = hub.candidates[0]['tracks']['en']
+                if fault == 'nonfinite': cues[0]['start'] = float('nan')
+                elif fault == 'unsorted': cues.reverse()
+                elif fault == 'oversize': cues[0]['text'] = 'x' * 8193
+                else: del cues[2:]
+                if fault == 'nonfinite':
+                    with self.assertRaises(ValueError): hub.response(token)
+                else:
+                    self.assertEqual(hub.response(token)['resourceManifest']['resources'], [])
+
+    def test_export_cache_has_a_global_bound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = self.hub(directory)
+            for number in range(20):
+                hub.programme = {**hub.programme, 'key': 'p' + str(number)}
+                hub.resource_identity_programme = hub.programme['key']
+                self.create(hub)
+                hub.response(next(reversed(hub.sessions)))
+            self.assertLessEqual(len(_RESOURCE_EXPORTS), 8)
+            self.assertLessEqual(sum(len(row[1]) for row in _RESOURCE_EXPORTS.values()), 8 * 1024 * 1024)
+
+
+if __name__ == '__main__':
+    unittest.main()
+
+class ClientDeliveryPolicyTests(unittest.TestCase):
+    def fixture(self, directory):
+        import os
+        from pathlib import Path
+        from subtitle_cache import SubtitleCache
+        from subtitle_edition import track_fingerprint
+        root = Path(directory); root.chmod(0o700)
+        policy = root / 'delivery.json'
+        cache = SubtitleCache(root / 'cache', clock=lambda: 1000,
+            delivery_policy_path=policy, delivery_policy_owner=os.getuid(),
+            delivery_scope='internal-qa')
+        cues = [dict(index=i, start=i*3., end=i*3.+2, text='Synthetic line '+str(i))
+                for i in range(3)]
+        candidate = dict(tracks=dict(en=cues), provenance=dict(en=dict(
+            provider='Synthetic', imdbId='tt1416801', clientDeliveryAllowed=True)))
+        identity = dict(imdbId='tt1416801')
+        row = dict(imdbId='tt1416801', language='en', trackSha256=track_fingerprint(cues),
+            provider='Synthetic', scope='internal-qa', approvalId='synthetic-test-only',
+            expiresUtc=1100, allowDerivedTranslations=False)
+        def save(rows):
+            policy.write_text(json.dumps(dict(schemaVersion=1, resources=rows)))
+            policy.chmod(0o600)
+        return cache, candidate, identity, row, policy, save
+
+    def test_provider_cannot_authorize_its_own_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache, candidate, identity, *_ = self.fixture(directory)
+            self.assertFalse(cache.client_delivery_allowed(identity, candidate, 'en'))
+
+    def test_permission_bound_to_exact_blob_film_provider_scope_and_expiry(self):
+        for fault in ('none', 'hash', 'film', 'provider', 'scope', 'expired', 'extra'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                cache, candidate, identity, row, policy, save = self.fixture(directory)
+                if fault == 'hash': row['trackSha256'] = '0'*64
+                elif fault == 'film': row['imdbId'] = 'tt1234567'
+                elif fault == 'provider': row['provider'] = 'Other'
+                elif fault == 'scope': row['scope'] = 'session-viewing'
+                elif fault == 'expired': row['expiresUtc'] = 1000
+                elif fault == 'extra': row['untrusted'] = True
+                save([row])
+                self.assertEqual(cache.client_delivery_allowed(identity, candidate, 'en'), fault == 'none')
+                policy.unlink()
+                self.assertFalse(cache.client_delivery_allowed(identity, candidate, 'en'))
+
+    def test_untrusted_policy_objects_and_replacement_fail_closed(self):
+        import os
+        for fault in ('symlink', 'writable', 'parent', 'owner', 'malformed', 'hardlink'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                cache, candidate, identity, row, policy, save = self.fixture(directory)
+                save([row])
+                self.assertTrue(cache.client_delivery_allowed(identity, candidate, 'en'))
+                if fault == 'symlink':
+                    other = policy.with_name('other'); policy.rename(other); policy.symlink_to(other)
+                elif fault == 'writable': policy.chmod(0o666)
+                elif fault == 'parent': policy.parent.chmod(0o777)
+                elif fault == 'owner': cache.delivery_policy_owner = os.getuid()+1
+                elif fault == 'malformed': policy.write_text('{bad-json')
+                else: os.link(policy, policy.with_name('alias'))
+                self.assertFalse(cache.client_delivery_allowed(identity, candidate, 'en'))
+
+    def test_new_language_needs_separate_permission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache, candidate, identity, row, policy, save = self.fixture(directory)
+            save([row]); candidate['tracks']['ja'] = [dict(c, text='合成') for c in candidate['tracks']['en']]
+            self.assertFalse(cache.client_delivery_allowed(identity, candidate, 'ja'))
+            self.assertTrue(cache.client_delivery_allowed(identity, candidate, 'en'))
+
+
+class ResourceHttpTests(unittest.TestCase):
+    def test_real_get_route_preserves_exact_content_and_refuses_revoked_version(self):
+        import threading
+        import urllib.request
+        import urllib.error
+        import service
+        with tempfile.TemporaryDirectory() as directory:
+            hub = ClientResourceTests().hub(directory)
+            token = ClientResourceTests().create(hub)
+            item = hub.response(token)['resourceManifest']['resources'][0]
+            ready = threading.Event(); servers = []
+            original = service.BoundedHTTPServer
+            def factory(*args, **kwargs):
+                server = original(*args, **kwargs); servers.append(server); ready.set(); return server
+            with patch.object(service, 'BoundedHTTPServer', side_effect=factory):
+                thread = threading.Thread(target=service.serve, args=(hub, '127.0.0.1', 0), daemon=True)
+                thread.start(); self.assertTrue(ready.wait(3))
+                server = servers[0]
+                url = 'http://127.0.0.1:%s/sessions/%s/resources/%s/%s' % (
+                    server.server_address[1], token, item['id'], item['version'])
+                try:
+                    with urllib.request.urlopen(url, timeout=2) as response:
+                        raw = response.read(); self.assertEqual(response.status, 200)
+                        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), item['version'])
+                    hub.candidates[0]['provenance']['en']['clientDeliveryAllowed'] = False
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        urllib.request.urlopen(url, timeout=2)
+                    self.assertEqual(error.exception.code, 404)
+                    self.assertEqual(error.exception.read(), b'{"error":"subtitle_resource_unavailable"}')
+                finally:
+                    server.shutdown(); server.server_close(); thread.join(3)

@@ -654,6 +654,12 @@ def serve(hub, host, port, legacy_port=None):
                                                      alignmentState=getattr(getattr(hub,'engine',None),'state','IDLE'),
                                                      clockRate=float(getattr(getattr(hub,'engine',None),'rate',1)),
                                                      clockRateVerified=bool(getattr(getattr(hub,'engine',None),'rate_verified',False)))).encode())
+                resource = re.fullmatch(r'/sessions/([a-f0-9]{32})/resources/([a-f0-9]{64})/([a-f0-9]{64})', path)
+                if resource and getattr(hub, 'client_only', False):
+                    try:
+                        return self.send(hub.resource(*resource.groups()))
+                    except (KeyError, ValueError):
+                        return self.send(b'{"error":"subtitle_resource_unavailable"}', status=404)
                 match = re.fullmatch(r'/sessions/([a-f0-9]{32})', path)
                 if match:
                     query=parse_qs(urlsplit(self.path).query)

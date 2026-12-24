@@ -299,7 +299,10 @@ class ClientAudioSubtitles {
           }
           if (_timer?.isActive == true && !_disposed) {
             _workerFailed = true;
-            if (!_transportLocked) _timeline = null;
+            if (!_transportLocked) {
+              _timeline = null;
+              _clearLocalAlignment();
+            }
             failed();
             _scheduleWorkerRetry();
           }
@@ -1244,7 +1247,10 @@ class ClientAudioSubtitles {
       _englishAudioEvidence.reset();
       _workerFailed = true;
       _recoveryTimedOut = reacquiring && error is TimeoutException;
-      if (!_transportLocked) _timeline = null;
+      if (!_transportLocked) {
+        _timeline = null;
+        _clearLocalAlignment();
+      }
       _worker?.kill();
       render();
       _scheduleWorkerRetry();

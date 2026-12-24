@@ -203,6 +203,11 @@
     "history": [
       [
         "2026-12-24",
+        "v1.4.20 · Alineación local de subtítulos",
+        "Tras descargar subtítulos verificados, el cliente calcula el desfase con las marcas de palabras del audio de la línea. Los cambios de programa, publicidad o pista vuelven a alinear y las observaciones continuas se detienen al fijar un ancla única."
+      ],
+      [
+        "2026-12-24",
         "v1.4.19 · Continuidad de subtítulos",
         "Conserva el reloj de subtítulos durante una breve interrupción acotada de la guía y lo limpia de forma segura después. El muestreo de audio continúa reconociendo y alineando los diálogos cuando hay voz."
       ],

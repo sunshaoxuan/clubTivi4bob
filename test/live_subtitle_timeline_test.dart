@@ -146,4 +146,49 @@ void main() {
       isNull,
     );
   });
+
+  test('local alignment uses the same Chinese fallback track as rendering', () {
+    final timeline = LiveSubtitleTimeline('s', 'route', [
+      {
+        'start': 0.0,
+        'end': 60.0,
+        'state': 'LOCKED',
+        'program': 'film',
+        'asset': 'asset',
+        'tracks': [
+          {
+            'language': 'zh-TW',
+            'variantId': 'zh-tw',
+            'verified': true,
+            'cues': [
+              {'start': 24.0, 'end': 28.0, 'text': 'We should leave right now'},
+            ],
+          },
+          {
+            'language': 'en',
+            'variantId': 'en',
+            'verified': true,
+            'cues': [
+              {'start': 40.0, 'end': 44.0, 'text': 'We should leave right now'},
+            ],
+          },
+        ],
+      },
+    ]);
+    final language = timeline.renderedLanguageAt(15.0, 'zh-CN');
+    expect(language, 'zh-TW');
+    expect(
+      timeline.estimateLocalOffset(
+        [
+          {'word': 'We', 'start': 1.0},
+          {'word': 'should', 'start': 1.5},
+          {'word': 'leave', 'start': 2.0},
+          {'word': 'right', 'start': 2.5},
+        ],
+        15.0,
+        language: language,
+      ),
+      closeTo(9.0, .001),
+    );
+  });
 }

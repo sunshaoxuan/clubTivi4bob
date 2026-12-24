@@ -118,6 +118,39 @@ class LiveSubtitleTimeline {
     return subtitleLanguage(track?['language'] as String?);
   }
 
+  /// Whether this snapshot contains at least one verified, renderable track.
+  /// A candidate returned by discovery is only metadata. Recognition must wait
+  /// until the downloaded timeline has a usable track and cue text.
+  bool hasRenderableTrack(String language, {String? variantId}) {
+    for (final window in windows) {
+      if (window['state'] != 'LOCKED' ||
+          (window['program'] as String? ?? '').isEmpty ||
+          (window['asset'] as String? ?? '').isEmpty) {
+        continue;
+      }
+      final tracks = (window['tracks'] as List? ?? const [])
+          .whereType<Map>()
+          .map((track) => Map<String, dynamic>.from(track));
+      bool usable(Map<String, dynamic> track) =>
+          track['verified'] == true &&
+          (track['cues'] as List? ?? const []).isNotEmpty;
+      final selected = variantId == null
+          ? selectSubtitle(
+              tracks,
+              language,
+              language: (track) => track['language'] as String?,
+              usable: usable,
+            )
+          : tracks
+                .where(
+                  (track) => track['variantId'] == variantId && usable(track),
+                )
+                .firstOrNull;
+      if (selected != null) return true;
+    }
+    return false;
+  }
+
   /// Evaluated against decoded playback time, never against the network edge.
   /// Each interval must carry its own confirmed programme and source asset.
   String textAt(double position, String language, {String? variantId}) {
@@ -249,6 +282,7 @@ class LiveSubtitleTimeline {
         ascii.clear();
       }
     }
+
     for (final rune in text.runes) {
       final isAsciiLetterOrDigit =
           (rune >= 0x30 && rune <= 0x39) ||

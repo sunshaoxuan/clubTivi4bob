@@ -209,7 +209,8 @@ class ClientAudioSubtitles {
   Future<void> _startRecognitionIfReady() async {
     if (_disposed ||
         _recognitionStarted ||
-        _variants.options.value.candidates.isEmpty) {
+        _variants.options.value.candidates.isEmpty ||
+        !_renderableSubtitleTrackReady) {
       return;
     }
     _recognitionStarted = true;
@@ -233,6 +234,17 @@ class ClientAudioSubtitles {
       _recognitionStarted = false;
       rethrow;
     }
+  }
+
+  bool get _renderableSubtitleTrackReady {
+    final timeline = _timeline;
+    if (timeline == null) return false;
+    final requested =
+        subtitleLanguage(SubtitlePreferences.instance.language.tag) ?? 'en';
+    return timeline.hasRenderableTrack(
+      requested,
+      variantId: _variants.pinnedId,
+    );
   }
 
   Future<void> _abortRecognitionStartup() async {
@@ -629,18 +641,6 @@ class ClientAudioSubtitles {
     _languages = (status?['availableLanguages'] as List? ?? [])
         .whereType<String>()
         .toList();
-    if (!_recognitionStarted && _variants.options.value.candidates.isNotEmpty) {
-      unawaited(
-        _startRecognitionIfReady().catchError((Object error, StackTrace stack) {
-          if (!_disposed) {
-            AppDiagnostics.instance.log('client_asr_start_error', {
-              'errorType': error.runtimeType.toString(),
-            });
-            failed();
-          }
-        }),
-      );
-    }
     phase = switch (status?['phase']) {
       'searching' => SubtitlePhase.searching,
       'unavailable' => SubtitlePhase.unavailable,
@@ -664,6 +664,18 @@ class ClientAudioSubtitles {
             jsonEncode(_timeline!.windows) != jsonEncode(nextTimeline.windows));
     if (timelineChanged) _clearLocalAlignment();
     _timeline = nextTimeline;
+    if (!_recognitionStarted && _variants.options.value.candidates.isNotEmpty) {
+      unawaited(
+        _startRecognitionIfReady().catchError((Object error, StackTrace stack) {
+          if (!_disposed) {
+            AppDiagnostics.instance.log('client_asr_start_error', {
+              'errorType': error.runtimeType.toString(),
+            });
+            failed();
+          }
+        }),
+      );
+    }
     _lastResponse = DateTime.now();
     render();
     if (variants.refresh) unawaited(_refresh());

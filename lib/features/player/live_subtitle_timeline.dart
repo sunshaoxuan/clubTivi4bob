@@ -194,7 +194,14 @@ class LiveSubtitleTimeline {
     }
     if (spoken.length < 4) return null;
     final offsets = <double>[];
-    for (final window in windows.where((w) => w['state'] == 'LOCKED')) {
+    for (final window in windows.where(
+      (w) =>
+          w['state'] == 'LOCKED' &&
+          w['start'] is num &&
+          w['end'] is num &&
+          windowStart >= (w['start'] as num).toDouble() &&
+          windowStart < (w['end'] as num).toDouble(),
+    )) {
       for (final track in (window['tracks'] as List? ?? const [])) {
         if (track is! Map || track['verified'] != true) continue;
         if (variantId != null && track['variantId'] != variantId) continue;

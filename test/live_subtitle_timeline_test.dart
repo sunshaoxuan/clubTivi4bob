@@ -23,6 +23,26 @@ void main() {
     ]);
     expect(candidateOnly.hasRenderableTrack('en'), isFalse);
 
+    final emptyCue = LiveSubtitleTimeline('session', 'route', [
+      {
+        'start': 0,
+        'end': 30,
+        'state': 'LOCKED',
+        'program': 'film',
+        'asset': 'cut',
+        'tracks': [
+          {
+            'language': 'en',
+            'verified': true,
+            'cues': [
+              {'start': 0, 'end': 2, 'text': '  '},
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(emptyCue.hasRenderableTrack('en'), isFalse);
+
     final ready = LiveSubtitleTimeline('session', 'route', [
       {
         'start': 0,

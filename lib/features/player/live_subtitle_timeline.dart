@@ -133,7 +133,12 @@ class LiveSubtitleTimeline {
           .map((track) => Map<String, dynamic>.from(track));
       bool usable(Map<String, dynamic> track) =>
           track['verified'] == true &&
-          (track['cues'] as List? ?? const []).isNotEmpty;
+          (track['cues'] as List? ?? const []).any(
+            (cue) =>
+                cue is Map &&
+                cue['text'] is String &&
+                (cue['text'] as String).trim().isNotEmpty,
+          );
       final selected = variantId == null
           ? selectSubtitle(
               tracks,

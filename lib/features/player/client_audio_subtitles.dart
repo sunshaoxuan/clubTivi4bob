@@ -229,9 +229,27 @@ class ClientAudioSubtitles {
         'audioUploaded': false,
       });
     } catch (_) {
+      await _abortRecognitionStartup();
       _recognitionStarted = false;
       rethrow;
     }
+  }
+
+  Future<void> _abortRecognitionStartup() async {
+    _timer?.cancel();
+    _timer = null;
+    final worker = _worker;
+    _worker = null;
+    worker?.kill();
+    await _lines?.cancel();
+    _lines = null;
+    try {
+      await worker?.exitCode.timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    try {
+      await _directory?.delete(recursive: true);
+    } catch (_) {}
+    _directory = null;
   }
 
   Future<Map<String, dynamic>> _openSession(

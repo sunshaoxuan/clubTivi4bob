@@ -48,7 +48,7 @@ void main() {
             'verified': true,
             'cues': [
               {'start': 20.0, 'end': 24.0, 'text': 'We should leave right now'},
-              {'start': 40.0, 'end': 44.0, 'text': 'We should leave right now'},
+              {'start': 24.0, 'end': 28.0, 'text': 'We should leave right now'},
             ],
           },
         ],
@@ -62,6 +62,49 @@ void main() {
         {'word': 'right', 'start': 2.5},
       ], 15.0),
       isNull,
+    );
+  });
+
+  test('local alignment ignores an unverified duplicate track', () {
+    final timeline = LiveSubtitleTimeline('s', 'route', [
+      {
+        'start': 0.0,
+        'end': 60.0,
+        'state': 'LOCKED',
+        'program': 'film',
+        'asset': 'asset',
+        'tracks': [
+          {
+            'language': 'en',
+            'variantId': 'unverified',
+            'verified': false,
+            'cues': [
+              {'start': 20.0, 'end': 24.0, 'text': 'We should leave right now'},
+            ],
+          },
+          {
+            'language': 'en',
+            'variantId': 'verified',
+            'verified': true,
+            'cues': [
+              {'start': 24.0, 'end': 28.0, 'text': 'We should leave right now'},
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(
+      timeline.estimateLocalOffset(
+        [
+          {'word': 'We', 'start': 1.0},
+          {'word': 'should', 'start': 1.5},
+          {'word': 'leave', 'start': 2.0},
+          {'word': 'right', 'start': 2.5},
+        ],
+        15.0,
+        variantId: 'verified',
+      ),
+      closeTo(8.0, .001),
     );
   });
 }

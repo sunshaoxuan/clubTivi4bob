@@ -602,13 +602,21 @@ class ClientAudioSubtitles {
       'service_unavailable' => SubtitlePhase.serviceUnavailable,
       _ => SubtitlePhase.synchronizing,
     };
-    _timeline = variants.render
+    final nextTimeline = variants.render
         ? LiveSubtitleTimeline.decode(
             body,
             session: _session!,
             source: _source!,
           )
         : null;
+    // Keep a valid local offset across identical refreshes, but reacquire it
+    // whenever the downloaded timeline actually changes.
+    final timelineChanged = (_timeline == null) != (nextTimeline == null) ||
+        (_timeline != null &&
+            nextTimeline != null &&
+            jsonEncode(_timeline!.windows) != jsonEncode(nextTimeline.windows));
+    if (timelineChanged) _clearLocalAlignment();
+    _timeline = nextTimeline;
     _lastResponse = DateTime.now();
     render();
     if (variants.refresh) unawaited(_refresh());

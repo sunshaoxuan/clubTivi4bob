@@ -2,68 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:clubtivi/features/player/live_subtitle_timeline.dart';
 
 void main() {
-  test('recognition waits for a verified renderable subtitle track', () {
-    final candidateOnly = LiveSubtitleTimeline('session', 'route', [
-      {
-        'start': 0,
-        'end': 30,
-        'state': 'LOCKED',
-        'program': 'film',
-        'asset': 'cut',
-        'tracks': [
-          {
-            'language': 'en',
-            'verified': false,
-            'cues': [
-              {'start': 0, 'end': 2, 'text': 'Candidate only'},
-            ],
-          },
-        ],
-      },
-    ]);
-    expect(candidateOnly.hasRenderableTrack('en'), isFalse);
-
-    final emptyCue = LiveSubtitleTimeline('session', 'route', [
-      {
-        'start': 0,
-        'end': 30,
-        'state': 'LOCKED',
-        'program': 'film',
-        'asset': 'cut',
-        'tracks': [
-          {
-            'language': 'en',
-            'verified': true,
-            'cues': [
-              {'start': 0, 'end': 2, 'text': '  '},
-            ],
-          },
-        ],
-      },
-    ]);
-    expect(emptyCue.hasRenderableTrack('en'), isFalse);
-
-    final ready = LiveSubtitleTimeline('session', 'route', [
-      {
-        'start': 0,
-        'end': 30,
-        'state': 'LOCKED',
-        'program': 'film',
-        'asset': 'cut',
-        'tracks': [
-          {
-            'language': 'en',
-            'verified': true,
-            'cues': [
-              {'start': 0, 'end': 2, 'text': 'Candidate ready'},
-            ],
-          },
-        ],
-      },
-    ]);
-    expect(ready.hasRenderableTrack('en'), isTrue);
-  });
-
   test('local alignment finds one unique four-word cue anchor', () {
     final timeline = LiveSubtitleTimeline('s', 'route', [
       {

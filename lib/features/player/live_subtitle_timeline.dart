@@ -185,9 +185,9 @@ class LiveSubtitleTimeline {
         continue;
       }
       final token = _tokens(raw['word'] as String);
-      if (token.length == 1) {
+      for (final part in token) {
         spoken.add((
-          token: token.single,
+          token: part,
           at: windowStart + (raw['start'] as num).toDouble(),
         ));
       }

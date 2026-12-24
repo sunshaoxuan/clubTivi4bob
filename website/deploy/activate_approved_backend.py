@@ -1,11 +1,13 @@
 #!/usr/bin/python3
 """Install only files authorized by the host's pinned backend release plan."""
+from __future__ import annotations
 from itertools import islice
 from contextlib import contextmanager
 import argparse
 from dataclasses import dataclass
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -41,6 +43,10 @@ SUBTITLES = {
     'resource_limits.py', 'service.py', 'subtitle_cache.py', 'subtitle_catalog.py',
     'subtitle_edition.py', 'subtitle_io.py', 'subtitle_stremio.py', 'subtitle_subdl.py',
 }
+SUBTITLE_RESOURCE_FILES = frozenset({
+    'tools/live_subtitles/client_clock.py', 'tools/live_subtitles/subtitle_cache.py',
+})
+SUBTITLE_SERVICE = 'bobtv-client-subtitles.service'
 CONSUMERS = ('bobtv.service', 'bobtv-epg-api.service', 'bobtv-client-subtitles.service')
 JOBS = (
     'bobtv-data-backup', 'bobtv-prune', 'bobtv-catalog', 'bobtv-catalog-taxonomy',
@@ -489,7 +495,377 @@ def _activate_route_recovery_body(archive, plan, roots, *, maintenance=None, ver
         raise
 
 
-def activate(archive, plan, roots, *, control=systemctl, jobs=JOBS, consumers=CONSUMERS, recover=False):
+def _subtitle_health():
+    connection = http.client.HTTPConnection('127.0.0.1', 8923, timeout=3)
+    try:
+        connection.request('GET', '/health')
+        response = connection.getresponse()
+        raw = response.read(65537)
+        if response.status != 200 or len(raw) > 65536:
+            return False
+        value = json.loads(raw)
+        return value.get('status') == 'ready' and value.get('clientOnly') is True
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally: connection.close()
+
+
+def subtitle_exec_digest(value):
+    # systemctl's ExecStart embeds changing execution metadata. Bind only the
+    # loaded invocation; reject compound/malformed commands rather than guess.
+    if not isinstance(value, str) or len(value) > 16384:
+        raise ValueError('subtitle_exec_metadata_unknown')
+    match = re.fullmatch(
+        r'\{ path=([^;\n]+) ; argv\[\]=([^;\n]+) ; ignore_errors=(yes|no)'
+        r' ; start_time=[^;\n]* ; stop_time=[^;\n]* ; pid=[0-9]+'
+        r' ; code=[^;\n]* ; status=[^;\n]* \}', value)
+    if match is None or not match[1].startswith('/'):
+        raise ValueError('subtitle_exec_metadata_unknown')
+    return digest(json.dumps(list(match.groups()), separators=(',', ':')).encode())
+
+
+class SubtitleResourceRelease:
+    """Opt-in two-file transaction. Native proof and per-SHA approval required."""
+    states = frozenset({'prepared', 'stopped', 'installed_0', 'installed_1',
+                        'verified', 'committed', 'rolled_back', 'recovery_required'})
+    finished = frozenset({'committed', 'rolled_back'})
+
+    def __init__(self, commit, policy, plan, roots, *, control=systemctl,
+                 protected=Path('/var/lib/bobtv-backend'),
+                 unit=Path('/etc/systemd/system/bobtv-client-subtitles.service'),
+                 health=_subtitle_health, pause=time.sleep):
+        keys = {'commit', 'archiveSha256', 'unitSha256', 'execStartSha256',
+                'preState', 'recoveryAllowed', 'dropIns'}
+        if (not isinstance(commit, str) or not SHA.fullmatch(commit)
+                or not isinstance(policy, dict) or set(policy) != keys
+                or policy['commit'] != commit
+                or any(not isinstance(policy[k], str) or not DIGEST.fullmatch(policy[k])
+                       for k in ('archiveSha256', 'unitSha256', 'execStartSha256'))
+                or policy['preState'] not in ('active', 'inactive')
+                or policy['recoveryAllowed'] is not True
+                or not isinstance(policy['dropIns'], dict) or len(policy['dropIns']) > 8
+                or set(plan) != SUBTITLE_RESOURCE_FILES):
+            raise ValueError('exact_subtitle_policy_required')
+        for approval in plan.values():
+            if (not isinstance(approval, dict) or set(approval) != {'before', 'after'}
+                    or not isinstance(approval['before'], list) or len(approval['before']) != 1
+                    or not isinstance(approval['before'][0], str)
+                    or not DIGEST.fullmatch(approval['before'][0])
+                    or not isinstance(approval['after'], str) or not DIGEST.fullmatch(approval['after'])):
+                raise ValueError('exact_subtitle_file_approval_required')
+        self.commit, self.policy, self.plan, self.roots = commit, policy, plan, roots
+        self.control, self.protected, self.unit = control, Path(protected), Path(unit)
+        allowed_parents = {self.unit.parent / (self.unit.name + '.d')}
+        if self.unit == Path('/etc/systemd/system/bobtv-client-subtitles.service'):
+            allowed_parents.add(Path('/etc/systemd/system.control/bobtv-client-subtitles.service.d'))
+        for name, value in policy['dropIns'].items():
+            if (not isinstance(name, str) or Path(name).parent not in allowed_parents
+                    or not re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*\.conf', Path(name).name)
+                    or not isinstance(value, str) or not DIGEST.fullmatch(value)):
+                raise ValueError('subtitle_dropin_approval_invalid')
+        self.health, self.pause = health, pause
+        self.names = sorted(SUBTITLE_RESOURCE_FILES)
+        self.directory = self.protected / ('subtitle-resources-' + commit)
+
+    @staticmethod
+    def sync(directory):
+        fd = os.open(directory, os.O_RDONLY | os.O_NOFOLLOW)
+        try: os.fsync(fd)
+        finally: os.close(fd)
+
+    def trusted_directory(self, directory, *, private=False):
+        info = directory.lstat()
+        if (directory.is_symlink() or not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.geteuid() or info.st_mode & 0o022
+                or private and stat.S_IMODE(info.st_mode) != 0o700):
+            raise ValueError('untrusted_subtitle_journal_directory')
+
+    @contextmanager
+    def locked(self):
+        self.trusted_directory(self.protected)
+        fd = os.open(self.protected / 'subtitle-resource-activation.lock',
+                     os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                raise ValueError('untrusted_subtitle_journal_lock')
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.sync(self.protected)
+            yield
+        finally: os.close(fd)
+
+    def binding(self):
+        root = self.roots['tools/live_subtitles'].resolve(strict=True)
+        info = root.stat()
+        return digest(json.dumps([str(root), info.st_dev, info.st_ino]).encode())
+
+    def show(self, field):
+        return self.control('show', '--property=' + field, '--value', SUBTITLE_SERVICE)
+
+    def check_unit(self, *, allow_failed=False):
+        info = self.unit.lstat()
+        loaded_dropins = self.show('DropInPaths').split()
+        if sorted(loaded_dropins) != sorted(self.policy['dropIns']):
+            raise ValueError('subtitle_unit_binding_drift')
+        for name, expected in self.policy['dropIns'].items():
+            path = Path(name); details = path.lstat()
+            parent = path.parent.lstat()
+            if (path.is_symlink() or not stat.S_ISREG(details.st_mode)
+                    or details.st_uid != os.geteuid() or details.st_mode & 0o022
+                    or details.st_nlink != 1 or details.st_size > 65536
+                    or path.parent.is_symlink() or not stat.S_ISDIR(parent.st_mode)
+                    or parent.st_uid != os.geteuid() or parent.st_mode & 0o022
+                    or digest(path.read_bytes()) != expected):
+                raise ValueError('subtitle_unit_binding_drift')
+        if (self.unit.is_symlink() or not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.geteuid() or info.st_mode & 0o022 or info.st_nlink != 1
+                or digest(self.unit.read_bytes()) != self.policy['unitSha256']
+                or self.show('FragmentPath') != str(self.unit)
+                or self.show('LoadState') != 'loaded'
+                or self.show('TriggeredBy') != ''
+                or any(self.show(field) != '' for field in (
+                    'Triggers', 'PartOf', 'BindsTo', 'BoundBy', 'ConsistsOf',
+                    'PropagatesStopTo', 'StopPropagatedFrom', 'RequiredBy', 'UpheldBy',
+                    'OnFailure', 'OnSuccess', 'ExecStartPre', 'ExecStartPost',
+                    'ExecStop', 'ExecStopPost', 'ExecCondition'))
+                or self.show('NeedDaemonReload') != 'no'
+                or self.show('Type') != 'simple'
+                or self.show('User') != 'bobtv' or self.show('Group') != 'bobtv'
+                or Path(self.show('WorkingDirectory')).resolve(strict=True)
+                    != self.roots['tools/live_subtitles'].resolve(strict=True)
+                or subtitle_exec_digest(self.show('ExecStart')) != self.policy['execStartSha256']):
+            raise ValueError('subtitle_unit_binding_drift')
+        state = self.show('ActiveState')
+        if state not in (('active', 'inactive', 'failed') if allow_failed else ('active', 'inactive')):
+            raise ValueError('subtitle_service_state_unknown')
+        return state
+
+    def live(self, name):
+        path = target_for(name, self.roots)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o022 or info.st_nlink != 1):
+                raise ValueError('untrusted_subtitle_live_file')
+            with os.fdopen(fd, 'rb', closefd=False) as stream: data = read_bounded(stream)
+            return path, data, [info.st_uid, info.st_gid], stat.S_IMODE(info.st_mode)
+        finally: os.close(fd)
+
+    def state(self, record, phase):
+        _route_record(self.directory, record, phase)
+
+    @staticmethod
+    def validate_interrupted_record(path):
+        # A killed mkstemp/write may leave zero or partial bytes. They carry no
+        # recovery authority; validate the private file, then use record.json.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
+                    or not 0 <= info.st_size <= 65536
+                    or len(os.read(fd, 65537)) != info.st_size):
+                raise ValueError('unsafe_subtitle_interrupted_record')
+        finally: os.close(fd)
+
+    def load(self):
+        self.trusted_directory(self.directory, private=True)
+        expected = {'record.json', '0.before', '1.before', 'candidate.tar.gz'}
+        members = list(islice(self.directory.iterdir(), 16))
+        if len(members) > 15 or not expected <= {p.name for p in members}:
+            raise ValueError('incomplete_subtitle_journal')
+        for path in members:
+            if path.name not in expected and not re.fullmatch(r'\.record-[A-Za-z0-9_]+', path.name):
+                raise ValueError('unknown_subtitle_journal_member')
+            if path.name not in expected:
+                self.validate_interrupted_record(path)
+                continue
+            _route_read(path, MAX_FILE * 4 if path.name == 'candidate.tar.gz' else
+                        MAX_FILE if path.name.endswith('.before') else 65536)
+        record = json.loads(_route_read(self.directory / 'record.json', 65536))
+        if (not isinstance(record, dict) or set(record) != {
+                'schema', 'commit', 'policy', 'binding', 'entries', 'state', 'events'}
+                or record['schema'] != 1 or record['commit'] != self.commit
+                or record['policy'] != self.policy or record['binding'] != self.binding()
+                or record['state'] not in self.states
+                or not isinstance(record['events'], list) or not 1 <= len(record['events']) <= 128
+                or record['events'][0] != 'prepared' or record['events'][-1] != record['state']
+                or any(s not in self.states for s in record['events'])
+                or not isinstance(record['entries'], list) or len(record['entries']) != 2):
+            raise ValueError('invalid_subtitle_journal')
+        archive = self.directory / 'candidate.tar.gz'
+        if digest(_route_read(archive, MAX_FILE * 4)) != self.policy['archiveSha256']:
+            raise ValueError('subtitle_journal_archive_mismatch')
+        candidates = read_candidate(archive, self.plan)
+        for i, (name, entry) in enumerate(zip(self.names, record['entries'])):
+            if (not isinstance(entry, dict) or set(entry) != {'name', 'before', 'after', 'owner', 'mode'}
+                    or entry['name'] != name or entry['before'] != self.plan[name]['before'][0]
+                    or entry['after'] != self.plan[name]['after']
+                    or not isinstance(entry['owner'], list) or len(entry['owner']) != 2
+                    or any(type(v) is not int or v < 0 for v in entry['owner'])
+                    or type(entry['mode']) is not int or not 0 <= entry['mode'] <= 0o777
+                    or digest(_route_read(self.directory / f'{i}.before', MAX_FILE)) != entry['before']
+                    or digest(candidates[name]) != entry['after']):
+                raise ValueError('subtitle_journal_approval_mismatch')
+        return record
+
+    def validate_live(self, record):
+        if record['binding'] != self.binding():
+            raise ValueError('subtitle_root_changed')
+        for entry in record['entries']:
+            _, data, owner, mode = self.live(entry['name'])
+            if (digest(data) not in (entry['before'], entry['after'])
+                    or owner != entry['owner'] or mode != entry['mode']):
+                raise ValueError('subtitle_live_state_unknown')
+
+    def stop(self):
+        self.check_unit(allow_failed=True)
+        self.control('stop', SUBTITLE_SERVICE)
+        if self.check_unit() != 'inactive':
+            raise RuntimeError('subtitle_consumer_not_stopped')
+
+    def verify(self, record, direction):
+        for entry in record['entries']:
+            _, data, _, _ = self.live(entry['name'])
+            if digest(data) != entry[direction]:
+                raise ValueError('subtitle_file_readback_failed')
+
+    def resume(self, record, direction):
+        self.validate_live(record)
+        self.verify(record, direction)
+        if self.policy['preState'] == 'active':
+            self.control('start', SUBTITLE_SERVICE)
+        if self.check_unit() != self.policy['preState']:
+            raise RuntimeError('subtitle_original_state_not_restored')
+        if self.policy['preState'] == 'active':
+            self.control('is-active', SUBTITLE_SERVICE)
+            for _ in range(50):
+                if self.health(): break
+                self.pause(.2)
+            else: raise RuntimeError('subtitle_health_not_restored')
+
+    def restore(self, record):
+        # Validate every file before stopping or changing anything.
+        self.validate_live(record)
+        self.stop()
+        for i in reversed(range(2)):
+            self.validate_live(record)
+            if self.check_unit() != 'inactive':
+                raise RuntimeError('subtitle_exclusion_lost')
+            entry = record['entries'][i]
+            path, _, _, _ = self.live(entry['name'])
+            before = _route_read(self.directory / f'{i}.before', MAX_FILE)
+            _route_replace(Change(path, before, before, tuple(entry['owner']), entry['mode']), before)
+        self.resume(record, 'before')
+        self.state(record, 'rolled_back')
+
+    def recover(self):
+        record = self.load()
+        self.validate_live(record)
+        if record['state'] in self.finished:
+            self.verify(record, 'after' if record['state'] == 'committed' else 'before')
+            return False
+        try: self.restore(record)
+        except BaseException:
+            self.state(record, 'recovery_required')
+            raise
+        return True
+
+    def run(self, archive, *, recover=False, checkpoint=lambda phase: None):
+        with self.locked():
+            self.check_unit(allow_failed=recover)
+            # Another incomplete transaction blocks a new release, even if its
+            # SHA differs. Unknown records remain protected for formal review.
+            directories = list(islice(self.protected.glob('subtitle-resources-*'), 129))
+            if len(directories) > 128: raise ValueError('subtitle_journal_scan_limit')
+            for directory in directories:
+                if directory != self.directory:
+                    self.trusted_directory(directory, private=True)
+                    record = json.loads(_route_read(directory / 'record.json', 65536))
+                    try:
+                        prior_plan = {e['name']: {'before': [e['before']], 'after': e['after']}
+                                      for e in record['entries']}
+                        prior = SubtitleResourceRelease(record['commit'], record['policy'], prior_plan,
+                            self.roots, control=self.control, protected=self.protected,
+                            unit=self.unit, health=self.health, pause=self.pause)
+                        if prior.directory != directory: raise ValueError('subtitle_journal_name_mismatch')
+                        record = prior.load()
+                    except (KeyError, TypeError, AttributeError):
+                        raise ValueError('invalid_subtitle_prior_journal') from None
+                    if record['state'] not in self.finished:
+                        raise ValueError('subtitle_unreconciled_transaction')
+            if recover:
+                if not self.directory.exists(): raise ValueError('subtitle_recovery_record_missing')
+                return self.recover()
+            if self.directory.exists() or self.directory.is_symlink():
+                record = self.load()
+                if record['state'] == 'committed':
+                    self.verify(record, 'after')
+                    return False
+                raise ValueError('subtitle_unreconciled_transaction')
+            if self.check_unit() != self.policy['preState']:
+                raise ValueError('subtitle_prestate_changed')
+            prepare(archive, self.plan, self.roots)
+            with Path(archive).open('rb') as stream: raw = stream.read(MAX_FILE * 4 + 1)
+            if len(raw) > MAX_FILE * 4 or digest(raw) != self.policy['archiveSha256']:
+                raise ValueError('subtitle_archive_policy_mismatch')
+            temporary = Path(tempfile.mkdtemp(prefix='.subtitle-initializing-', dir=self.protected))
+            entries = []
+            for i, name in enumerate(self.names):
+                _, data, owner, mode = self.live(name)
+                entries.append(dict(name=name, before=digest(data), after=self.plan[name]['after'], owner=owner, mode=mode))
+                with (temporary / f'{i}.before').open('xb') as out:
+                    os.fchmod(out.fileno(), 0o600); out.write(data); out.flush(); os.fsync(out.fileno())
+            with (temporary / 'candidate.tar.gz').open('xb') as out:
+                os.fchmod(out.fileno(), 0o600); out.write(raw); out.flush(); os.fsync(out.fileno())
+            record = dict(schema=1, commit=self.commit, policy=self.policy, binding=self.binding(), entries=entries)
+            _route_record(temporary, record, 'prepared')
+            self.sync(temporary)
+            os.rename(temporary, self.directory); self.sync(self.protected)
+            record = self.load()
+            stopping_started = False
+            try:
+                checkpoint('prepared')
+                self.validate_live(record)
+                if self.check_unit() != self.policy['preState']:
+                    raise ValueError('subtitle_prestate_changed')
+                stopping_started = True
+                self.stop(); self.state(record, 'stopped'); checkpoint('stopped')
+                candidates = read_candidate(self.directory / 'candidate.tar.gz', self.plan)
+                for i, entry in enumerate(record['entries']):
+                    self.validate_live(record)
+                    if self.check_unit() != 'inactive': raise RuntimeError('subtitle_exclusion_lost')
+                    path, before, _, _ = self.live(entry['name'])
+                    _route_replace(Change(path, before, candidates[entry['name']], tuple(entry['owner']), entry['mode']), candidates[entry['name']])
+                    self.state(record, 'installed_' + str(i)); checkpoint('installed_' + str(i))
+                self.verify(record, 'after'); self.state(record, 'verified'); checkpoint('verified')
+                self.resume(record, 'after'); checkpoint('resumed')
+                self.state(record, 'committed')
+            except BaseException:
+                if not stopping_started:
+                    self.state(record, 'rolled_back')
+                    raise
+                try: self.restore(record)
+                except BaseException:
+                    self.state(record, 'recovery_required')
+                    raise RuntimeError('subtitle_recovery_requires_formal_resume')
+                raise
+            return True
+
+
+def activate_subtitle_resources(archive, plan, roots, commit, policy, *, recover=False):
+    return SubtitleResourceRelease(commit, policy, plan, roots).run(archive, recover=recover)
+
+
+def activate(archive, plan, roots, *, control=systemctl, jobs=JOBS, consumers=CONSUMERS,
+             recover=False, subtitle_policy=None, release_sha=None):
+    if subtitle_policy is not None and set(plan) != SUBTITLE_RESOURCE_FILES:
+        raise ValueError('exact_subtitle_group_required')
+    if set(plan) == SUBTITLE_RESOURCE_FILES:
+        return activate_subtitle_resources(archive, plan, roots, release_sha,
+                                          subtitle_policy, recover=recover)
     if ROUTE_RECOVERY_FILES.intersection(plan):
         if recover:
             raise ValueError('route_recovery_explicit_recovery_plan_required')
@@ -801,7 +1177,9 @@ def main():
                 activate_route_recovery(args.archive, plan, roots, maintenance=native,
                     verify=lambda: native.verify(plan['website/channel_route_recovery.py']['after']))
         else:
-            activate(args.archive, plan, roots, jobs=jobs, recover=args.recover)
+            activate(args.archive, plan, roots, jobs=jobs, recover=args.recover,
+                     release_sha=args.commit,
+                     subtitle_policy=config.get('subtitle_resources', {}).get(args.commit))
 
 
 if __name__ == '__main__':

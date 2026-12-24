@@ -24,6 +24,47 @@ Map<String, Object?> status({
 };
 
 void main() {
+  test(
+    'source-only resource starts recognition without offering a display track',
+    () {
+      final options = ValueNotifier(const SubtitleVariantOptions());
+      addTearDown(options.dispose);
+      final selection = SubtitleVariantSelection(options, 'en');
+      selection.accept('film', {
+        'candidateCount': 1,
+        'variantCandidates': <Object?>[],
+        'sourceLanguages': ['it'],
+      }, acknowledgesRequest: true);
+      expect(options.value.candidates, isEmpty);
+      expect(options.value.resourceCount, 1);
+      expect(selection.hasResources, isTrue);
+      expect(options.value.activeId, isNull);
+      selection.accept('next-film', {
+        'candidateCount': 0,
+        'variantCandidates': <Object?>[],
+      }, acknowledgesRequest: true);
+      expect(selection.hasResources, isFalse);
+    },
+  );
+
+  test('missing programme and invalid counts do not authorize recognition', () {
+    final options = ValueNotifier(const SubtitleVariantOptions());
+    addTearDown(options.dispose);
+    final selection = SubtitleVariantSelection(options, 'en');
+    for (final count in [-1, '1', 1.5, true]) {
+      selection.accept('film', {
+        'candidateCount': count,
+      }, acknowledgesRequest: true);
+      expect(selection.hasResources, isFalse);
+    }
+    selection.accept(null, {'candidateCount': 1}, acknowledgesRequest: true);
+    expect(selection.hasResources, isFalse);
+    selection.accept('film', {'candidateCount': 1}, acknowledgesRequest: true);
+    expect(selection.hasResources, isTrue);
+    selection.renewSession();
+    expect(selection.hasResources, isFalse);
+  });
+
   test('only three distinct valid candidates per supported language', () {
     final parsed = SubtitleVariantCandidate.parse([
       candidate('a', 'zh-Hans'),

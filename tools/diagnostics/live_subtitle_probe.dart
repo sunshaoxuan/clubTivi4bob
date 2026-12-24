@@ -75,7 +75,8 @@ class _VariantProbe {
       'currentPreference': _preferences.language.tag,
       'subtitleStatus': session.status.value.name,
       'scope': options.scope,
-      'candidateCount': options.candidates.length,
+      'candidateCount': options.resourceCount,
+      'displayVariantCount': options.candidates.length,
       'candidateIds': options.candidates
           .map((candidate) => candidate.id)
           .toList(),

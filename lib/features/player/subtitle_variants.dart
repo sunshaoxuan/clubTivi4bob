@@ -73,6 +73,7 @@ class SubtitleVariantOptions {
   const SubtitleVariantOptions({
     this.scope = 0,
     this.candidates = const [],
+    this.resourceCount = 0,
     this.searchingLanguages = const [],
     this.selectedId,
     this.activeId,
@@ -80,6 +81,8 @@ class SubtitleVariantOptions {
 
   final int scope;
   final List<SubtitleVariantCandidate> candidates;
+  // Includes source-only files that are not selectable display tracks.
+  final int resourceCount;
   final String? selectedId, activeId;
   final List<String> searchingLanguages;
 
@@ -103,6 +106,7 @@ class SubtitleVariantOptions {
   bool operator ==(Object other) =>
       other is SubtitleVariantOptions &&
       other.scope == scope &&
+      other.resourceCount == resourceCount &&
       other.selectedId == selectedId &&
       other.activeId == activeId &&
       listEquals(other.candidates, candidates) &&
@@ -111,6 +115,7 @@ class SubtitleVariantOptions {
   @override
   int get hashCode => Object.hash(
     scope,
+    resourceCount,
     selectedId,
     activeId,
     Object.hashAll(candidates),
@@ -133,6 +138,7 @@ class SubtitleVariantSelection {
   bool _awaitingRefresh = false;
 
   bool get hasPin => _pin != null;
+  bool get hasResources => options.value.resourceCount > 0;
   String? get pinnedId => _pin;
   bool get awaitingRefresh => _awaitingRefresh;
   bool get pending =>
@@ -165,6 +171,7 @@ class SubtitleVariantSelection {
     options.value = SubtitleVariantOptions(
       scope: options.value.scope,
       candidates: options.value.candidates,
+      resourceCount: options.value.resourceCount,
       searchingLanguages: options.value.searchingLanguages,
       selectedId: id,
     );
@@ -176,6 +183,14 @@ class SubtitleVariantSelection {
   /// Recreating a server session must acquire its own acknowledgement even if
   /// the current programme and chosen version carry over.
   void renewSession() {
+    final previous = options.value;
+    options.value = SubtitleVariantOptions(
+      scope: previous.scope,
+      candidates: previous.candidates,
+      searchingLanguages: previous.searchingLanguages,
+      selectedId: previous.selectedId,
+      activeId: previous.activeId,
+    );
     if (_pin != null) _change(_pin);
   }
 
@@ -199,6 +214,14 @@ class SubtitleVariantSelection {
     final candidates = key == null
         ? const <SubtitleVariantCandidate>[]
         : SubtitleVariantCandidate.parse(status?['variantCandidates']);
+    final count = status?['candidateCount'];
+    final resourceCount = key == null
+        ? 0
+        : count == null
+        ? candidates.length
+        : count is int && count >= 0
+        ? count
+        : 0;
     final searches = status?['searchingLanguages'];
     final acknowledged = _validId(status?['selectedVariantId']);
     final active = _validId(status?['activeVariantId']);
@@ -223,6 +246,7 @@ class SubtitleVariantSelection {
     options.value = SubtitleVariantOptions(
       scope: scope,
       candidates: candidates,
+      resourceCount: resourceCount,
       searchingLanguages: searches is List
           ? List.unmodifiable(searches.whereType<String>())
           : const [],

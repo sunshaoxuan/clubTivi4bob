@@ -207,9 +207,7 @@ class ClientAudioSubtitles {
   }
 
   Future<void> _startRecognitionIfReady() async {
-    if (_disposed ||
-        _recognitionStarted ||
-        _variants.options.value.candidates.isEmpty) {
+    if (_disposed || _recognitionStarted || !_variants.hasResources) {
       return;
     }
     _recognitionStarted = true;
@@ -629,7 +627,7 @@ class ClientAudioSubtitles {
     _languages = (status?['availableLanguages'] as List? ?? [])
         .whereType<String>()
         .toList();
-    if (!_recognitionStarted && _variants.options.value.candidates.isNotEmpty) {
+    if (!_recognitionStarted && _variants.hasResources) {
       unawaited(
         _startRecognitionIfReady().catchError((Object error, StackTrace stack) {
           if (!_disposed) {

@@ -232,7 +232,7 @@ class ClientAudioSubtitles {
       const Duration(seconds: 5),
       (_) => unawaited(_refresh()),
     );
-    await _startRecognitionIfReady();
+    if (!_resourceProtocol) await _startRecognitionIfReady();
   }
 
   Future<void> _startRecognitionIfReady() async {
@@ -433,6 +433,11 @@ class ClientAudioSubtitles {
         if (_disposed || !_clockAvailable || generation != _workerGeneration) {
           return;
         }
+        _recognitionStarted = true;
+        _timer ??= Timer.periodic(
+          const Duration(milliseconds: 100),
+          (_) => unawaited(_tick()),
+        );
         _workerFailed = false;
         _recoveryTimedOut = false;
         AppDiagnostics.instance.log('client_asr_restarted', {
@@ -744,7 +749,7 @@ class ClientAudioSubtitles {
     _languages = (status?['availableLanguages'] as List? ?? [])
         .whereType<String>()
         .toList();
-    if (!_recognitionStarted && _variants.hasResources) {
+    if (!_resourceProtocol && !_recognitionStarted && _variants.hasResources) {
       unawaited(
         _startRecognitionIfReady().catchError((Object error, StackTrace stack) {
           if (!_disposed) {
@@ -940,7 +945,7 @@ class ClientAudioSubtitles {
           _downloadedResources = List.of(downloaded);
           _resourceAlignment.install(_downloadedResources);
           _resourceProofChanged();
-          await _startRecognitionIfReady();
+          await _startResourceRecognition();
         }
         if (_disposed ||
             generation != _resourceGeneration ||
@@ -956,7 +961,7 @@ class ClientAudioSubtitles {
           'diskHits': _resourceCache.diskHits,
         });
         _resourceProofChanged();
-        await _startRecognitionIfReady();
+        await _startResourceRecognition();
         render();
       } catch (_) {
         if (!_disposed && generation == _resourceGeneration) {
@@ -969,6 +974,24 @@ class ClientAudioSubtitles {
         if (generation == _resourceGeneration) _resourceLoading = false;
       }
     }());
+  }
+
+  Future<void> _startResourceRecognition() async {
+    if (_workerRetry?.isActive == true) return;
+    try {
+      await _startRecognitionIfReady();
+    } catch (_) {
+      // Worker availability is independent of immutable-file validation. Keep
+      // the admitted file and use the existing bounded recognition retry.
+      if (_disposed ||
+          !_resourceAlignment.hasResources ||
+          _resourceSessionRejected) {
+        return;
+      }
+      _workerFailed = true;
+      failed();
+      _scheduleWorkerRetry();
+    }
   }
 
   void _resourceProofChanged() {
@@ -1042,9 +1065,15 @@ class ClientAudioSubtitles {
             !_workerFailed) {
           text = _resourceAlignment.textAt(position);
         }
-        phase = _resourceAlignment.locked
-            ? SubtitlePhase.ready
-            : SubtitlePhase.synchronizing;
+        final display = _resourceAlignment.displayLanguage;
+        phase = !_resourceAlignment.locked
+            ? SubtitlePhase.synchronizing
+            : display == null
+            ? SubtitlePhase.unavailable
+            : display == 'en' &&
+                  SubtitlePreferences.instance.language.tag != 'en'
+            ? SubtitlePhase.englishFallback
+            : SubtitlePhase.ready;
       }
     } else if (_workerFailed && !_transportLocked) {
       phase = _recoveryTimedOut

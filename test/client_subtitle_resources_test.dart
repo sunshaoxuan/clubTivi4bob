@@ -142,15 +142,20 @@ void main() {
       );
     });
   }
-  test(
-    'resource withdrawal stops an actual worker during asynchronous startup',
-    () async {
+  for (final startupMode in ['withdrawal', 'recover']) {
+    test('actual asynchronous worker startup: $startupMode', () async {
       final dir = await Directory.systemTemp.createTemp('subtitle-startup-');
       final worker = File('${dir.path}/worker.py');
       final pidFile = File('${dir.path}/worker.pid');
       await worker.writeAsString(
         "#!/usr/bin/env python3\nimport sys,os,time\nopen(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(2)\nprint('{\"ready\":true,\"model\":\"synthetic\"}', flush=True)\nfor line in sys.stdin: pass\n",
       );
+      final attempts = File('${dir.path}/attempts');
+      if (startupMode == 'recover') {
+        await worker.writeAsString(
+          "#!/usr/bin/env python3\nimport sys,os\np='${attempts.path}'\nn=int(open(p).read())+1 if os.path.exists(p) else 1\nopen(p,'w').write(str(n))\nopen(sys.argv[1],'w').write(str(os.getpid()))\nif n==1: sys.exit(1)\nprint('{\"ready\":true,\"model\":\"synthetic\"}', flush=True)\nfor line in sys.stdin: pass\n",
+        );
+      }
       await Process.run('chmod', ['+x', worker.path]);
       final previous = (ClientSubtitleRuntime.asr, ClientSubtitleRuntime.model);
       ClientSubtitleRuntime.asr = worker.path;
@@ -230,6 +235,25 @@ void main() {
       }
       expect(await pidFile.exists(), true);
       pid = int.parse(await pidFile.readAsString());
+      if (startupMode == 'recover') {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(audio.hasDownloadedSubtitleResources, true);
+        for (
+          var i = 0;
+          i < 100 &&
+              (!await attempts.exists() ||
+                  await attempts.readAsString() != '2');
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 75));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        pid = int.parse(await pidFile.readAsString());
+        expect(await attempts.readAsString(), '2');
+        expect(audio.hasDownloadedSubtitleResources, true);
+        expect(audio.recognitionStarted, true);
+        return;
+      }
       expect(audio.recognitionStarted, true);
       expect(await audio.retrySearch('en'), true);
       await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -239,9 +263,8 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 2100));
       expect(audio.recognitionStarted, false);
       expect((await Process.run('kill', ['-0', '$pid'])).exitCode, isNot(0));
-    },
-    skip: Platform.isWindows,
-  );
+    }, skip: Platform.isWindows);
+  }
   test('explicit replacement session admits the next programme once', () async {
     final dir = await Directory.systemTemp.createTemp('subtitle-programme-');
     final options = ValueNotifier(const SubtitleVariantOptions());

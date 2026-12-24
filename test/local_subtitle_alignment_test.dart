@@ -58,9 +58,12 @@ fixture({
     'id': id,
     'version': sha256.convert(raw).toString(),
     'referenceVersion': reference,
-    'sourceLanguage': 'en',
+    'sourceLanguage': body['sourceLanguage'],
     'bytes': raw.length,
-    'variantIds': [variant],
+    'variantIds': [
+      for (final track in body['tracks'] as List)
+        if (track['variantId'] != null) track['variantId'],
+    ],
     'identityVerified': true,
     'deliveryAllowed': true,
   });
@@ -115,6 +118,186 @@ void hear(
 );
 
 void main() {
+  test(
+    'English fallback retains its actual display language after local lock',
+    () {
+      final value = model();
+      value.configure('session:source', 'programme', 'ja', null);
+      value.install([fixture().resource]);
+      hear(value, 0, 0, 0);
+      hear(value, 1, 8, 2);
+      expect(value.displayLanguage, 'en');
+    },
+  );
+  test('Russian source words can establish the local clock', () {
+    const lines = [
+      'Мы должны сейчас вернуться домой',
+      'Нам пора покинуть это место',
+      'Они уже давно ушли отсюда',
+    ];
+    final resource = fixture(
+      edit: (body) {
+        body['sourceLanguage'] = 'ru';
+        final track = Map<String, dynamic>.from(
+          (body['tracks'] as List).single as Map,
+        );
+        body['tracks'] = [track];
+        track['language'] = 'ru';
+        track['variantId'] = null;
+        track['cues'] = List.generate(
+          3,
+          (i) => {
+            'index': i,
+            'start': 100.0 + i * 10,
+            'end': 104.0 + i * 10,
+            'text': lines[i],
+          },
+        );
+      },
+    );
+    final value = model(resource: resource.resource);
+    for (var i = 0; i < 2; i++) {
+      final words = lines[i].split(' ');
+      value.observe(
+        List.generate(
+          words.length,
+          (j) => {
+            'word': words[j],
+            'start': j * .2,
+            'end': j * .2 + .1,
+            'probability': .99,
+          },
+        ),
+        i * 10.0,
+        i * 10.0 + 6,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'ru',
+      );
+    }
+    expect(value.locked, true);
+    expect(value.displayLanguage, isNull);
+  });
+  test('two equally supported different clocks remain ambiguous', () {
+    final resource = fixture(
+      edit: (body) {
+        (body['tracks'] as List).single['cues'] = List.generate(
+          6,
+          (i) => {
+            'index': i,
+            'start': 100.0 + i * 10 + (i >= 3 ? 400 : 0),
+            'end': 104.0 + i * 10 + (i >= 3 ? 400 : 0),
+            'text': 'marker$i alpha beta gamma',
+          },
+        );
+      },
+    ).resource;
+    final value = model(resource: resource);
+    for (var i = 0; i < 6; i++) {
+      value.observe(
+        List.generate(
+          4,
+          (j) => {
+            'word': j == 0 ? 'marker$i' : ['alpha', 'beta', 'gamma'][j - 1],
+            'start': j * .2,
+            'end': .1 + j * .2,
+            'probability': .99,
+          },
+        ),
+        i * 10.0,
+        i * 10.0 + 6,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+    }
+    expect(value.locked, false);
+    expect(value.textAt(51), '');
+  });
+  test(
+    'measured onset outliers do not poison a consistent film-rate cluster',
+    () {
+      // Numeric onsets from real QA, with entirely synthetic cue text. The last
+      // observation is held out until the independent fit has been asserted.
+      const media = [
+        5.7463125,
+        16.359,
+        37.659,
+        44.919,
+        47.4723125,
+        49.879,
+        72.105625,
+      ];
+      const subtitle = [
+        4788.48,
+        4797.28,
+        4819.32,
+        4824.72,
+        4827.24,
+        4829.4,
+        4850.8,
+      ];
+      final resource = fixture(
+        edit: (body) {
+          (body['tracks'] as List).single['cues'] = List.generate(
+            7,
+            (i) => {
+              'index': i,
+              'start': subtitle[i],
+              'end': subtitle[i] + 1.5,
+              'text': 'marker$i alpha beta gamma',
+            },
+          );
+        },
+      ).resource;
+      final value = model(resource: resource);
+      for (var i = 0; i < 6; i++) {
+        value.observe(
+          List.generate(
+            4,
+            (j) => {
+              'word': j == 0 ? 'marker$i' : ['alpha', 'beta', 'gamma'][j - 1],
+              'start': 1 + j * .2,
+              'end': 1.1 + j * .2,
+              'probability': .99,
+            },
+          ),
+          media[i] - 1,
+          media[i] + 6,
+          epoch: 1,
+          asset: 'asset',
+          audioLanguage: 'en',
+        );
+      }
+      expect(value.locked, true);
+      final before = value.proof!;
+      expect(before.anchors, 4);
+      expect(before.rate, closeTo(.96, .004));
+      expect(
+        (before.rate * media.last + before.offset - subtitle.last).abs(),
+        lessThan(.25),
+      );
+      value.observe(
+        List.generate(
+          4,
+          (j) => {
+            'word': j == 0 ? 'marker6' : ['alpha', 'beta', 'gamma'][j - 1],
+            'start': 1 + j * .2,
+            'end': 1.1 + j * .2,
+            'probability': .99,
+          },
+        ),
+        media.last - 1,
+        media.last + 6,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+      expect(value.locked, true);
+      expect(value.proof!.anchors, 5);
+      expect(value.proof!.residual, lessThan(.15));
+    },
+  );
   test('native script normalization is retained for Chinese speech', () {
     expect(resourceRecognitionLanguage('zh', 'zh-CN'), 'zh-CN');
     expect(resourceRecognitionLanguage('zh', 'zh-TW'), 'zh-TW');

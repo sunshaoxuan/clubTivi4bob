@@ -18,6 +18,7 @@ List<String> subtitleAnchorTokens(String value) {
         (rune >= 65 && rune <= 90) ||
         (rune >= 97 && rune <= 122) ||
         (rune >= 0x00c0 && rune <= 0x024f) ||
+        (rune >= 0x0400 && rune <= 0x052f) ||
         (rune == 39 && word.isNotEmpty)) {
       word.writeCharCode(rune);
       continue;
@@ -124,71 +125,118 @@ class _EditionClock {
       ));
     }
     if (found.isEmpty) return;
-    final shifts = found.map((p) => p.subtitle - p.media).toList()..sort();
-    if (shifts.last - shifts.first > .6) {
-      clear();
-      return;
-    }
-    final before = proof;
-    if (before != null &&
-        found.any(
-          (p) =>
-              (p.subtitle - (before.rate * p.media + before.offset)).abs() > .8,
-        )) {
-      clear();
-    }
+    final fresh = <_Anchor>[];
     for (final point in found) {
-      // The same cue observed in overlapping windows is one piece of evidence.
-      if (!points.any((p) => p.cue == point.cue)) points.add(point);
-    }
-    points.sort((a, b) => a.media.compareTo(b.media));
-    if (points.length > 24) points.removeRange(0, points.length - 24);
-    final windows = points.map((p) => p.window).toSet().length;
-    if (points.length < 2 || windows < 2) return;
-    final span = points.last.media - points.first.media;
-    if (span < 1) return;
-    var rate = 1.0;
-    final offsets = points.map((p) => p.subtitle - p.media).toList()..sort();
-    var offset = offsets[offsets.length ~/ 2];
-    var residual = points
-        .map((p) => (p.subtitle - p.media - offset).abs())
-        .reduce(math.max);
-    if (points.length >= 3 && windows >= 3 && span >= 8) {
-      final meanX =
-          points.map((p) => p.media).reduce((a, b) => a + b) / points.length;
-      final meanY =
-          points.map((p) => p.subtitle).reduce((a, b) => a + b) / points.length;
-      final variance = points
-          .map((p) => math.pow(p.media - meanX, 2))
-          .reduce((a, b) => a + b);
-      final covariance = points
-          .map((p) => (p.media - meanX) * (p.subtitle - meanY))
-          .reduce((a, b) => a + b);
-      final fitted = covariance / variance;
-      final intercept = meanY - fitted * meanX;
-      final error = points
-          .map((p) => (p.subtitle - fitted * p.media - intercept).abs())
-          .reduce(math.max);
-      if (fitted >= .95 && fitted <= 1.05 && error <= .25) {
-        rate = fitted;
-        offset = intercept;
-        residual = error;
+      // Overlap repetitions never create independent evidence.
+      if (!points.any((p) => p.cue == point.cue)) {
+        points.add(point);
+        fresh.add(point);
       }
     }
-    if (!rate.isFinite || !offset.isFinite || residual > .35) {
-      proof = null;
+    if (fresh.isEmpty) return;
+    points.sort((a, b) => a.media.compareTo(b.media));
+    if (points.length > 24) points.removeRange(0, points.length - 24);
+    final proposals = <LocalAlignmentProof>[];
+    void propose(double rate, double offset) {
+      if (!rate.isFinite || rate < .95 || rate > 1.05) return;
+      var group = points
+          .where((p) => (p.subtitle - rate * p.media - offset).abs() <= .35)
+          .toList();
+      if (group.length < 2 || group.map((p) => p.window).toSet().length < 2) {
+        return;
+      }
+      var span = group.last.media - group.first.media;
+      if (span < 1) return;
+      // Excluding any inconsistent onset requires stronger support. A fitted
+      // playback rate requires three independent windows and a measured span.
+      if (group.length < points.length && group.length < 3) return;
+      final fitRate =
+          group.length >= 3 &&
+          group.map((p) => p.window).toSet().length >= 3 &&
+          span >= 8;
+      if (rate != 1 && !fitRate) return;
+      if (fitRate) {
+        final meanX =
+            group.map((p) => p.media).reduce((a, b) => a + b) / group.length;
+        final meanY =
+            group.map((p) => p.subtitle).reduce((a, b) => a + b) / group.length;
+        final variance = group
+            .map((p) => math.pow(p.media - meanX, 2))
+            .reduce((a, b) => a + b);
+        rate =
+            group
+                .map((p) => (p.media - meanX) * (p.subtitle - meanY))
+                .reduce((a, b) => a + b) /
+            variance;
+        offset = meanY - rate * meanX;
+      } else {
+        final offsets = group.map((p) => p.subtitle - p.media).toList()..sort();
+        offset = offsets[offsets.length ~/ 2];
+      }
+      if (!rate.isFinite || !offset.isFinite || rate < .95 || rate > 1.05) {
+        return;
+      }
+      final error = group
+          .map((p) => (p.subtitle - rate * p.media - offset).abs())
+          .reduce(math.max);
+      if (error > (fitRate ? .25 : .35)) return;
+      // A timing cluster also has to preserve dialogue order.
+      for (var i = 1; i < group.length; i++) {
+        if (group[i].subtitle <= group[i - 1].subtitle) return;
+      }
+      proposals.add(
+        LocalAlignmentProof(
+          resource.descriptor.id,
+          resource.descriptor.version,
+          rate,
+          offset,
+          group.length,
+          group.map((p) => p.window).toSet().length,
+          span,
+          error,
+        ),
+      );
+    }
+
+    for (var i = 0; i < points.length; i++) {
+      final a = points[i];
+      propose(1, a.subtitle - a.media);
+      for (var j = i + 1; j < points.length; j++) {
+        final b = points[j], distance = b.media - a.media;
+        if (distance < 8) continue;
+        final rate = (b.subtitle - a.subtitle) / distance;
+        propose(rate, a.subtitle - rate * a.media);
+      }
+    }
+    proof = null;
+    if (proposals.isEmpty) return;
+    proposals.sort((a, b) {
+      final support = b.anchors.compareTo(a.anchors);
+      return support != 0 ? support : a.residual.compareTo(b.residual);
+    });
+    final best = proposals.first;
+    final edges = [points.first.media, points.last.media];
+    if (proposals.any(
+      (other) =>
+          other.anchors >= best.anchors &&
+          edges.any(
+            (at) =>
+                ((best.rate - other.rate) * at + best.offset - other.offset)
+                    .abs() >
+                .8,
+          ),
+    )) {
       return;
     }
-    proof = LocalAlignmentProof(
-      resource.descriptor.id,
-      resource.descriptor.version,
-      rate,
-      offset,
-      points.length,
-      windows,
-      span,
-      residual,
-    );
+    // A new, confidently matched conflicting scene suspends display. Retain
+    // bounded numeric hypotheses so one imprecise onset cannot poison all
+    // subsequent independent evidence, or silently erase a competing clock.
+    if (fresh.any(
+      (p) => (p.subtitle - best.rate * p.media - best.offset).abs() > .8,
+    )) {
+      return;
+    }
+    proof = best;
   }
 }
 
@@ -324,16 +372,16 @@ class LocalSubtitleAlignment {
     _winner = _editions.where((e) => e.proof != null).firstOrNull;
   }
 
-  String textAt(double position) {
-    final winner = _winner, clock = proof;
-    if (_ad || winner == null || clock == null || !position.isFinite) return '';
+  LocalSubtitleTrack? get _displayTrack {
+    final winner = _winner;
+    if (winner == null) return null;
     final available = winner.resource.tracks
         .where(
           (track) =>
               !track.reference || subtitleLanguage(track.language) != null,
         )
         .toList();
-    final track = _variant == null
+    return _variant == null
         ? selectSubtitle(
             available,
             _language,
@@ -341,6 +389,13 @@ class LocalSubtitleAlignment {
             usable: (t) => t.cues.isNotEmpty,
           )
         : available.where((t) => t.variantId == _variant).firstOrNull;
+  }
+
+  String? get displayLanguage => _displayTrack?.language;
+
+  String textAt(double position) {
+    final clock = proof, track = _displayTrack;
+    if (_ad || clock == null || !position.isFinite) return '';
     if (track == null) return '';
     final at = clock.rate * position + clock.offset;
     return track.cues

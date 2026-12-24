@@ -85,6 +85,12 @@ class ClientAudioSubtitles {
   bool _transportLocked = false;
   double _localSubtitleOffset = 0;
   bool _localAlignmentActive = false;
+
+  void _clearLocalAlignment() {
+    _localAlignmentActive = false;
+    _localSubtitleOffset = 0;
+  }
+
   bool _audioLanguageSupported = false;
   final _systemAsrRetry = <String, DateTime>{};
   bool _recoveryTimedOut = false;
@@ -417,6 +423,7 @@ class ClientAudioSubtitles {
 
   void _selectionChanged() {
     _timeline = null;
+    _clearLocalAlignment();
     _transportLocked = false;
     _lastAnalysisEnd = double.negativeInfinity;
     _speechWindows.reset();
@@ -449,6 +456,7 @@ class ClientAudioSubtitles {
         } else if (next == null || next['key'] != _programme?['key']) {
           _playerProgrammeStale = true;
           _timeline = null;
+          _clearLocalAlignment();
           _transportLocked = false;
           phase = SubtitlePhase.programmeUnavailable;
           render();
@@ -488,6 +496,7 @@ class ClientAudioSubtitles {
       if (!_disposed && session == _session) {
         _playerProgrammeStale = true;
         _timeline = null;
+        _clearLocalAlignment();
         _transportLocked = false;
         render();
       }
@@ -760,6 +769,7 @@ class ClientAudioSubtitles {
           signature != _clockSignature) {
         _transportLocked = false;
         _timeline = null;
+        _clearLocalAlignment();
         text = '';
       }
       _clockSignature = signature;
@@ -780,8 +790,7 @@ class ClientAudioSubtitles {
         _lastClockObservation = -1;
         _transportLocked = false;
         _timeline = null;
-        _localSubtitleOffset = 0;
-        _localAlignmentActive = false;
+        _clearLocalAlignment();
         text = '';
         AppDiagnostics.instance.log('client_subtitle_boundary', {
           'epoch': _epoch,

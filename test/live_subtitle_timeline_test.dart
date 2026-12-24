@@ -107,4 +107,43 @@ void main() {
       closeTo(8.0, .001),
     );
   });
+
+  test('local alignment rejects a phrase that starts inside a long cue', () {
+    final timeline = LiveSubtitleTimeline('s', 'route', [
+      {
+        'start': 0.0,
+        'end': 60.0,
+        'state': 'LOCKED',
+        'program': 'film',
+        'asset': 'asset',
+        'tracks': [
+          {
+            'language': 'en',
+            'variantId': 'verified',
+            'verified': true,
+            'cues': [
+              {
+                'start': 20.0,
+                'end': 28.0,
+                'text': 'Earlier words We should leave right now',
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(
+      timeline.estimateLocalOffset(
+        [
+          {'word': 'We', 'start': 1.0},
+          {'word': 'should', 'start': 1.5},
+          {'word': 'leave', 'start': 2.0},
+          {'word': 'right', 'start': 2.5},
+        ],
+        15.0,
+        variantId: 'verified',
+      ),
+      isNull,
+    );
+  });
 }

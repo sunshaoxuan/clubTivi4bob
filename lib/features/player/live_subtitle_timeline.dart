@@ -175,6 +175,9 @@ class LiveSubtitleTimeline {
           final cueTokens = _tokens(raw['text'] as String);
           if (cueTokens.length < 4) continue;
           for (var i = 0; i <= cueTokens.length - 4; i++) {
+            // Only a cue prefix has a known timestamp. A later phrase would
+            // require word-level cue timing, so fail closed instead.
+            if (i != 0) continue;
             final anchor = cueTokens.sublist(i, i + 4);
             for (var j = 0; j <= spoken.length - 4; j++) {
               if (List.generate(4, (k) => spoken[j + k].token).join(' ') !=

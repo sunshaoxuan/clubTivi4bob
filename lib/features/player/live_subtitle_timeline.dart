@@ -233,8 +233,34 @@ class LiveSubtitleTimeline {
     return offset.isFinite && offset.abs() <= 12 ? offset : null;
   }
 
-  static List<String> _tokens(String text) => RegExp(
-    r"[a-z0-9]+(?:'[a-z]+)?",
-    caseSensitive: false,
-  ).allMatches(text.toLowerCase()).map((m) => m.group(0)!).toList();
+  static List<String> _tokens(String text) {
+    final tokens = <String>[];
+    final ascii = StringBuffer();
+    void flushAscii() {
+      if (ascii.isNotEmpty) {
+        tokens.add(ascii.toString().toLowerCase());
+        ascii.clear();
+      }
+    }
+    for (final rune in text.runes) {
+      final isAsciiLetterOrDigit =
+          (rune >= 0x30 && rune <= 0x39) ||
+          (rune >= 0x41 && rune <= 0x5a) ||
+          (rune >= 0x61 && rune <= 0x7a);
+      if (isAsciiLetterOrDigit || (rune == 0x27 && ascii.isNotEmpty)) {
+        ascii.writeCharCode(rune);
+        continue;
+      }
+      flushAscii();
+      // Preserve the scripts supported by subtitleLanguage. Character-level
+      // tokens let ASR phrases and unspaced CJK cues share one comparison.
+      final isCjk =
+          (rune >= 0x3040 && rune <= 0x30ff) ||
+          (rune >= 0x3400 && rune <= 0x9fff) ||
+          (rune >= 0xac00 && rune <= 0xd7af);
+      if (isCjk) tokens.add(String.fromCharCode(rune));
+    }
+    flushAscii();
+    return tokens;
+  }
 }

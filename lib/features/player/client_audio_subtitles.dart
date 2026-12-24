@@ -1183,7 +1183,18 @@ class ClientAudioSubtitles {
         );
         if (observation.isEmpty || _ad != false || asset != _asset) return;
         if (!_localAlignmentActive && _timeline != null) {
-          final offset = _timeline!.estimateLocalOffset(observation, start);
+          final requested = subtitleLanguage(
+            SubtitlePreferences.instance.language.tag,
+          );
+          final alignmentLanguage = _languages.contains(requested)
+              ? requested
+              : 'en';
+          final offset = _timeline!.estimateLocalOffset(
+            observation,
+            start,
+            language: alignmentLanguage,
+            variantId: _variants.pinnedId,
+          );
           if (offset != null) {
             _localSubtitleOffset = offset;
             _localAlignmentActive = true;

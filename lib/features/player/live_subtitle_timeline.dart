@@ -137,21 +137,37 @@ class LiveSubtitleTimeline {
   }
 
   /// Finds a local playback offset from ASR word timestamps and downloaded cues.
-  /// Returns null until one unique four-word anchor is available.
-  double? estimateLocalOffset(List<dynamic> words, double windowStart) {
-    final spoken = <String, double>{};
+  /// Returns null until one unique ordered four-word anchor is available.
+  double? estimateLocalOffset(
+    List<dynamic> words,
+    double windowStart, {
+    String? language,
+    String? variantId,
+  }) {
+    final spoken = <({String token, double at})>[];
     for (final raw in words) {
       if (raw is! Map || raw['word'] is! String || raw['start'] is! num) {
         continue;
       }
       final token = _tokens(raw['word'] as String);
-      if (token.length != 1) continue;
-      spoken[token.single] = windowStart + (raw['start'] as num).toDouble();
+      if (token.length == 1) {
+        spoken.add((
+          token: token.single,
+          at: windowStart + (raw['start'] as num).toDouble(),
+        ));
+      }
     }
     if (spoken.length < 4) return null;
     final offsets = <double>[];
     for (final window in windows.where((w) => w['state'] == 'LOCKED')) {
       for (final track in (window['tracks'] as List? ?? const [])) {
+        if (track is! Map || track['verified'] != true) continue;
+        if (variantId != null && track['variantId'] != variantId) continue;
+        if (variantId == null &&
+            language != null &&
+            subtitleLanguage(track['language'] as String?) != language) {
+          continue;
+        }
         for (final raw in (track['cues'] as List? ?? const [])) {
           if (raw is! Map || raw['text'] is! String || raw['start'] is! num) {
             continue;
@@ -160,12 +176,16 @@ class LiveSubtitleTimeline {
           if (cueTokens.length < 4) continue;
           for (var i = 0; i <= cueTokens.length - 4; i++) {
             final anchor = cueTokens.sublist(i, i + 4);
-            if (!anchor.every(spoken.containsKey)) continue;
-            final cueStart = (raw['start'] as num).toDouble();
-            final speechStart = anchor
-                .map((t) => spoken[t]!)
-                .reduce((a, b) => a < b ? a : b);
-            offsets.add(cueStart - speechStart);
+            for (var j = 0; j <= spoken.length - 4; j++) {
+              if (List.generate(4, (k) => spoken[j + k].token).join(' ') !=
+                  anchor.join(' ')) {
+                continue;
+              }
+              final span = spoken[j + 3].at - spoken[j].at;
+              if (span < 0 || span > 8) continue;
+              final cueStart = (raw['start'] as num).toDouble();
+              offsets.add(cueStart - spoken[j].at);
+            }
           }
         }
       }

@@ -81,6 +81,7 @@ class ClientAudioSubtitles {
       _sampling = false,
       _recognizing = false,
       _active = false;
+  bool _recognitionStarted = false;
   bool _attached = false, _workerFailed = false, _clockAvailable = true;
   bool _transportLocked = false;
   double _localSubtitleOffset = 0;
@@ -202,20 +203,35 @@ class ClientAudioSubtitles {
       const Duration(seconds: 5),
       (_) => unawaited(_refresh()),
     );
-    if (_clockAvailable) await _launchWorker();
-    if (_disposed) return;
-    _timer = Timer.periodic(
-      const Duration(milliseconds: 100),
-      (_) => unawaited(_tick()),
-    );
-    AppDiagnostics.instance.log('client_asr_ready', {
-      'engine': Platform.isIOS ? 'apple-on-device' : 'whisper.cpp-v1.8.2',
-      'model': _workerModel,
-      'cpuVariant': (ClientSubtitleRuntime.asr?.contains('avx2') ?? false)
-          ? 'avx2'
-          : 'baseline',
-      'audioUploaded': false,
-    });
+    await _startRecognitionIfReady();
+  }
+
+  Future<void> _startRecognitionIfReady() async {
+    if (_disposed ||
+        _recognitionStarted ||
+        _variants.options.value.candidates.isEmpty) {
+      return;
+    }
+    _recognitionStarted = true;
+    try {
+      if (_clockAvailable) await _launchWorker();
+      if (_disposed) return;
+      _timer = Timer.periodic(
+        const Duration(milliseconds: 100),
+        (_) => unawaited(_tick()),
+      );
+      AppDiagnostics.instance.log('client_asr_ready', {
+        'engine': Platform.isIOS ? 'apple-on-device' : 'whisper.cpp-v1.8.2',
+        'model': _workerModel,
+        'cpuVariant': (ClientSubtitleRuntime.asr?.contains('avx2') ?? false)
+            ? 'avx2'
+            : 'baseline',
+        'audioUploaded': false,
+      });
+    } catch (_) {
+      _recognitionStarted = false;
+      rethrow;
+    }
   }
 
   Future<Map<String, dynamic>> _openSession(
@@ -595,6 +611,18 @@ class ClientAudioSubtitles {
     _languages = (status?['availableLanguages'] as List? ?? [])
         .whereType<String>()
         .toList();
+    if (!_recognitionStarted && _variants.options.value.candidates.isNotEmpty) {
+      unawaited(
+        _startRecognitionIfReady().catchError((Object error, StackTrace stack) {
+          if (!_disposed) {
+            AppDiagnostics.instance.log('client_asr_start_error', {
+              'errorType': error.runtimeType.toString(),
+            });
+            failed();
+          }
+        }),
+      );
+    }
     phase = switch (status?['phase']) {
       'searching' => SubtitlePhase.searching,
       'unavailable' => SubtitlePhase.unavailable,
@@ -611,7 +639,8 @@ class ClientAudioSubtitles {
         : null;
     // Keep a valid local offset across identical refreshes, but reacquire it
     // whenever the downloaded timeline actually changes.
-    final timelineChanged = (_timeline == null) != (nextTimeline == null) ||
+    final timelineChanged =
+        (_timeline == null) != (nextTimeline == null) ||
         (_timeline != null &&
             nextTimeline != null &&
             jsonEncode(_timeline!.windows) != jsonEncode(nextTimeline.windows));

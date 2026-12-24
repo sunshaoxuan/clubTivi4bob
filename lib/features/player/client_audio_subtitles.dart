@@ -83,6 +83,14 @@ class ClientAudioSubtitles {
       _active = false;
   bool _attached = false, _workerFailed = false, _clockAvailable = true;
   bool _transportLocked = false;
+  double _localSubtitleOffset = 0;
+  bool _localAlignmentActive = false;
+
+  void _clearLocalAlignment() {
+    _localAlignmentActive = false;
+    _localSubtitleOffset = 0;
+  }
+
   bool _audioLanguageSupported = false;
   final _systemAsrRetry = <String, DateTime>{};
   bool _recoveryTimedOut = false;
@@ -291,7 +299,10 @@ class ClientAudioSubtitles {
           }
           if (_timer?.isActive == true && !_disposed) {
             _workerFailed = true;
-            if (!_transportLocked) _timeline = null;
+            if (!_transportLocked) {
+              _timeline = null;
+              _clearLocalAlignment();
+            }
             failed();
             _scheduleWorkerRetry();
           }
@@ -415,6 +426,7 @@ class ClientAudioSubtitles {
 
   void _selectionChanged() {
     _timeline = null;
+    _clearLocalAlignment();
     _transportLocked = false;
     _lastAnalysisEnd = double.negativeInfinity;
     _speechWindows.reset();
@@ -447,6 +459,7 @@ class ClientAudioSubtitles {
         } else if (next == null || next['key'] != _programme?['key']) {
           _playerProgrammeStale = true;
           _timeline = null;
+          _clearLocalAlignment();
           _transportLocked = false;
           phase = SubtitlePhase.programmeUnavailable;
           render();
@@ -486,6 +499,7 @@ class ClientAudioSubtitles {
       if (!_disposed && session == _session) {
         _playerProgrammeStale = true;
         _timeline = null;
+        _clearLocalAlignment();
         _transportLocked = false;
         render();
       }
@@ -588,13 +602,21 @@ class ClientAudioSubtitles {
       'service_unavailable' => SubtitlePhase.serviceUnavailable,
       _ => SubtitlePhase.synchronizing,
     };
-    _timeline = variants.render
+    final nextTimeline = variants.render
         ? LiveSubtitleTimeline.decode(
             body,
             session: _session!,
             source: _source!,
           )
         : null;
+    // Keep a valid local offset across identical refreshes, but reacquire it
+    // whenever the downloaded timeline actually changes.
+    final timelineChanged = (_timeline == null) != (nextTimeline == null) ||
+        (_timeline != null &&
+            nextTimeline != null &&
+            jsonEncode(_timeline!.windows) != jsonEncode(nextTimeline.windows));
+    if (timelineChanged) _clearLocalAlignment();
+    _timeline = nextTimeline;
     _lastResponse = DateTime.now();
     render();
     if (variants.refresh) unawaited(_refresh());
@@ -650,7 +672,7 @@ class ClientAudioSubtitles {
       if (_active && player.state.playing && !player.state.buffering) {
         text =
             _timeline?.textAt(
-              position,
+              position + _localSubtitleOffset,
               SubtitlePreferences.instance.language.tag,
               variantId: _variants.pinnedId,
             ) ??
@@ -758,6 +780,7 @@ class ClientAudioSubtitles {
           signature != _clockSignature) {
         _transportLocked = false;
         _timeline = null;
+        _clearLocalAlignment();
         text = '';
       }
       _clockSignature = signature;
@@ -778,6 +801,7 @@ class ClientAudioSubtitles {
         _lastClockObservation = -1;
         _transportLocked = false;
         _timeline = null;
+        _clearLocalAlignment();
         text = '';
         AppDiagnostics.instance.log('client_subtitle_boundary', {
           'epoch': _epoch,
@@ -1178,6 +1202,35 @@ class ClientAudioSubtitles {
           audioLanguage,
         );
         if (observation.isEmpty || _ad != false || asset != _asset) return;
+        if (!_localAlignmentActive && _timeline != null) {
+          final requested = subtitleLanguage(
+            SubtitlePreferences.instance.language.tag,
+          );
+          final alignmentLanguage =
+              _timeline!.renderedLanguageAt(
+                start,
+                requested ?? 'en',
+                variantId: _variants.pinnedId,
+              ) ??
+              requested ??
+              'en';
+          final offset = _timeline!.estimateLocalOffset(
+            observation,
+            start,
+            language: alignmentLanguage,
+            variantId: _variants.pinnedId,
+          );
+          if (offset != null) {
+            _localSubtitleOffset = offset;
+            _localAlignmentActive = true;
+            AppDiagnostics.instance.log('client_local_subtitle_alignment', {
+              'offsetSeconds': offset,
+              'epoch': epoch,
+            });
+            render();
+          }
+        }
+        if (_localAlignmentActive) return;
 
         _lastSpeech = (
           start: start,
@@ -1202,7 +1255,10 @@ class ClientAudioSubtitles {
       _englishAudioEvidence.reset();
       _workerFailed = true;
       _recoveryTimedOut = reacquiring && error is TimeoutException;
-      if (!_transportLocked) _timeline = null;
+      if (!_transportLocked) {
+        _timeline = null;
+        _clearLocalAlignment();
+      }
       _worker?.kill();
       render();
       _scheduleWorkerRetry();

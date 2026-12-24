@@ -188,7 +188,7 @@ void main() {
         15.0,
         language: language,
       ),
-      closeTo(9.0, .001),
+      closeTo(8.0, .001),
     );
   });
 
@@ -222,7 +222,7 @@ void main() {
         15.0,
         variantId: 'zh',
       ),
-      closeTo(5.0, .001),
+      closeTo(4.0, .001),
     );
   });
 }

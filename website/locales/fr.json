@@ -203,6 +203,11 @@
     "history": [
       [
         "2026-12-24",
+        "v1.4.20 · Alignement local des sous-titres",
+        "Après le téléchargement des sous-titres vérifiés, le client calcule le décalage à partir des mots de l’audio de la ligne. Les changements de programme, de publicité ou de piste relancent le calage et les observations continues cessent après verrouillage."
+      ],
+      [
+        "2026-12-24",
         "v1.4.19 · Continuité des sous-titres",
         "Conserve l’horloge des sous-titres lors d’une brève indisponibilité bornée du guide et la nettoie ensuite. L’échantillonnage audio continue d’identifier et de caler les dialogues lorsqu’ils sont présents."
       ],

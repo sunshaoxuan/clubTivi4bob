@@ -203,6 +203,11 @@
     "history": [
       [
         "2026-12-24",
+        "v1.4.20 · Local subtitle alignment",
+        "After verified subtitles are downloaded, the client calculates the offset from line-audio word timestamps. Programme, advert and track changes reacquire alignment, and continuous dialogue observation uploads stop after a unique lock."
+      ],
+      [
+        "2026-12-24",
         "v1.4.19 · Subtitle continuity fix",
         "Keeps the current subtitle clock during a brief, bounded programme-guide outage and clears it safely afterward. Line audio sampling continues to recognize and align dialogue when speech is present."
       ],

@@ -191,4 +191,38 @@ void main() {
       closeTo(9.0, .001),
     );
   });
+
+  test('local alignment supports unspaced CJK cue text', () {
+    final timeline = LiveSubtitleTimeline('s', 'route', [
+      {
+        'start': 0.0,
+        'end': 60.0,
+        'state': 'LOCKED',
+        'program': 'film',
+        'asset': 'asset',
+        'tracks': [
+          {
+            'language': 'zh-CN',
+            'variantId': 'zh',
+            'verified': true,
+            'cues': [
+              {'start': 20.0, 'end': 24.0, 'text': '我们现在走'},
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(
+      timeline.estimateLocalOffset(
+        [
+          {'word': '我们', 'start': 1.0},
+          {'word': '现在', 'start': 1.5},
+          {'word': '走', 'start': 2.0},
+        ],
+        15.0,
+        variantId: 'zh',
+      ),
+      closeTo(5.0, .001),
+    );
+  });
 }

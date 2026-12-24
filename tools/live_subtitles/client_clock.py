@@ -20,7 +20,7 @@ from resource_limits import DISCOVERY, DiscoveryDeferred, clock_event, workspace
 from subtitle_ai import CHINESE, TARGET_NAMES
 from subtitle_edition import (track_fingerprint, translation_fingerprint, rebase_translation,
                               source_language, source_track)
-from subtitle_catalog import discover, LANGUAGES
+from subtitle_catalog import discover, LANGUAGES, SOURCE_LANGUAGES
 from subtitle_variants import SubtitleVariants, UNCHANGED
 from service import reviewed_pilot_source
 from transport_clock import clock as source_clock, project as project_clock
@@ -1071,10 +1071,21 @@ class TextHub:
             covered={t['language'] for t in self.caption_tracks(reference,window['start'],window['end'],session['rate'],session['intercept'])} if reference and window and session.get('intercept') is not None else set()
             available=sorted(tag for tag in reference['tracks'] if tag in LANGUAGES and
                 not reference.get('provenance',{}).get(tag,{}).get('partial') or tag in covered) if reference else []
+            # Before acoustic matching there is no reference yet, but the
+            # provider may already have returned usable subtitle tracks. Keep
+            # those languages visible so the client can distinguish
+            # “resource found, clock pending” from “no resource found”.
+            discovered_languages=sorted({tag for candidate in self.candidates or []
+                                         for tag, cues in candidate.get('tracks', {}).items()
+                                         if tag in LANGUAGES and cues})
+            discovered_source_languages=sorted({tag for candidate in self.candidates or []
+                                                for tag, cues in candidate.get('tracks', {}).items()
+                                                if tag in SOURCE_LANGUAGES and cues})
             retry_after = max(0, math.ceil(getattr(self, 'deferred_until', 0) - time.monotonic()))
             status = dict(phase=phase, translation=translation, candidateCount=len(self.candidates or []),
                           searchingLanguages=sorted(searching) if valid else [],
-                          resourceLanguages=sorted({choice['language'] for choice in choices}),
+                          resourceLanguages=sorted({choice['language'] for choice in choices}) or discovered_languages,
+                          sourceLanguages=discovered_source_languages,
                           availableLanguages=available,
                           cacheHit=bool(self.candidates and all(candidate.get('cacheHit') for candidate in self.candidates)),
                           variantCandidates=choices, selectedVariantId=pinned, activeVariantId=active)

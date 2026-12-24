@@ -83,6 +83,41 @@ class LiveSubtitleTimeline {
     return null;
   }
 
+  /// Returns the verified track language that textAt would render at this position.
+  /// It intentionally shares the same fallback policy as textAt.
+  String? renderedLanguageAt(
+    double position,
+    String language, {
+    String? variantId,
+  }) {
+    final window = windowAt(position);
+    if (window == null ||
+        window['state'] != 'LOCKED' ||
+        (window['program'] as String? ?? '').isEmpty ||
+        (window['asset'] as String? ?? '').isEmpty) {
+      return null;
+    }
+    final tracks = (window['tracks'] as List? ?? const []).map(
+      (t) => Map<String, dynamic>.from(t as Map),
+    );
+    bool usable(Map<String, dynamic> track) =>
+        track['verified'] == true &&
+        (track['cues'] as List? ?? const []).isNotEmpty;
+    final track = variantId == null
+        ? selectSubtitle(
+            tracks,
+            language,
+            language: (track) => track['language'] as String?,
+            usable: usable,
+          )
+        : tracks
+              .where(
+                (track) => track['variantId'] == variantId && usable(track),
+              )
+              .firstOrNull;
+    return subtitleLanguage(track?['language'] as String?);
+  }
+
   /// Evaluated against decoded playback time, never against the network edge.
   /// Each interval must carry its own confirmed programme and source asset.
   String textAt(double position, String language, {String? variantId}) {

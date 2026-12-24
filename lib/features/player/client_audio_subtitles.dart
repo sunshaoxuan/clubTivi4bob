@@ -83,6 +83,8 @@ class ClientAudioSubtitles {
       _active = false;
   bool _attached = false, _workerFailed = false, _clockAvailable = true;
   bool _transportLocked = false;
+  double _localSubtitleOffset = 0;
+  bool _localAlignmentActive = false;
   bool _audioLanguageSupported = false;
   final _systemAsrRetry = <String, DateTime>{};
   bool _recoveryTimedOut = false;
@@ -650,7 +652,7 @@ class ClientAudioSubtitles {
       if (_active && player.state.playing && !player.state.buffering) {
         text =
             _timeline?.textAt(
-              position,
+              position + _localSubtitleOffset,
               SubtitlePreferences.instance.language.tag,
               variantId: _variants.pinnedId,
             ) ??
@@ -778,6 +780,8 @@ class ClientAudioSubtitles {
         _lastClockObservation = -1;
         _transportLocked = false;
         _timeline = null;
+        _localSubtitleOffset = 0;
+        _localAlignmentActive = false;
         text = '';
         AppDiagnostics.instance.log('client_subtitle_boundary', {
           'epoch': _epoch,
@@ -1178,6 +1182,19 @@ class ClientAudioSubtitles {
           audioLanguage,
         );
         if (observation.isEmpty || _ad != false || asset != _asset) return;
+        if (!_localAlignmentActive && _timeline != null) {
+          final offset = _timeline!.estimateLocalOffset(observation, start);
+          if (offset != null) {
+            _localSubtitleOffset = offset;
+            _localAlignmentActive = true;
+            AppDiagnostics.instance.log('client_local_subtitle_alignment', {
+              'offsetSeconds': offset,
+              'epoch': epoch,
+            });
+            render();
+          }
+        }
+        if (_localAlignmentActive) return;
 
         _lastSpeech = (
           start: start,

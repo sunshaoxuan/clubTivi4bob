@@ -135,4 +135,48 @@ class LiveSubtitleTimeline {
     }
     return '';
   }
+
+  /// Finds a local playback offset from ASR word timestamps and downloaded cues.
+  /// Returns null until one unique four-word anchor is available.
+  double? estimateLocalOffset(List<dynamic> words, double windowStart) {
+    final spoken = <String, double>{};
+    for (final raw in words) {
+      if (raw is! Map || raw['word'] is! String || raw['start'] is! num) {
+        continue;
+      }
+      final token = _tokens(raw['word'] as String);
+      if (token.length != 1) continue;
+      spoken[token.single] = windowStart + (raw['start'] as num).toDouble();
+    }
+    if (spoken.length < 4) return null;
+    final offsets = <double>[];
+    for (final window in windows.where((w) => w['state'] == 'LOCKED')) {
+      for (final track in (window['tracks'] as List? ?? const [])) {
+        for (final raw in (track['cues'] as List? ?? const [])) {
+          if (raw is! Map || raw['text'] is! String || raw['start'] is! num) {
+            continue;
+          }
+          final cueTokens = _tokens(raw['text'] as String);
+          if (cueTokens.length < 4) continue;
+          for (var i = 0; i <= cueTokens.length - 4; i++) {
+            final anchor = cueTokens.sublist(i, i + 4);
+            if (!anchor.every(spoken.containsKey)) continue;
+            final cueStart = (raw['start'] as num).toDouble();
+            final speechStart = anchor
+                .map((t) => spoken[t]!)
+                .reduce((a, b) => a < b ? a : b);
+            offsets.add(cueStart - speechStart);
+          }
+        }
+      }
+    }
+    if (offsets.length != 1) return null;
+    final offset = offsets.single;
+    return offset.isFinite && offset.abs() <= 12 ? offset : null;
+  }
+
+  static List<String> _tokens(String text) => RegExp(
+    r"[a-z0-9]+(?:'[a-z]+)?",
+    caseSensitive: false,
+  ).allMatches(text.toLowerCase()).map((m) => m.group(0)!).toList();
 }

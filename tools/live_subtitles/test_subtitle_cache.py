@@ -51,6 +51,31 @@ class SubtitleCacheTests(unittest.TestCase):
             self.assertEqual(set(index['editions'][0]['tracks']),set(LANGUAGES))
             self.assertIn('imdb:tt1234567',index['identity'])
 
+    def test_service_discovery_returns_verified_cache_before_provider_worker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = SubtitleCache(root / 'cache')
+            cache.get_or_discover(self.film, root / 'downloads',
+                                  lambda *args, **kwargs: [candidate(['en'])],
+                                  requested_language='en')
+            with patch('subtitle_cache.subprocess.run',
+                       side_effect=AssertionError('warm cache must not wait for provider')):
+                rows = cache.discover_for_service(self.film, requested_language='en')
+            self.assertEqual(len(rows), 1)
+            self.assertIn('en', rows[0]['tracks'])
+            self.assertTrue(rows[0]['cacheHit'])
+
+    def test_service_discovery_rejects_cached_prefix_match_before_returning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache = SubtitleCache(root / 'cache')
+            cache.get_or_discover(self.film, root / 'downloads',
+                                  lambda *args, **kwargs: [candidate(['en'])],
+                                  requested_language='en')
+            stale = dict(self.film, title='Different Film')
+            rows = cache._admitted_service_cache(stale)
+            self.assertEqual(rows, [])
+
     def test_old_provider_manifest_is_refreshed_once_and_keeps_valid_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             cache=SubtitleCache(Path(directory)/'cache');root=Path(directory)/'download'

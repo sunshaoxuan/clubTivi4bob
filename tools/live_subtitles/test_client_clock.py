@@ -109,6 +109,18 @@ class ClientClockTests(unittest.TestCase):
             with patch.object(h,'fetch_subtitles') as fetch:
                 h.ingest(token,self.observation(h,language='ja'))
                 fetch.assert_called_once_with('ja')
+
+    def test_discovered_tracks_are_reported_before_acoustic_reference_is_locked(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = self.hub(d)
+            h.candidates = [dict(page='provider', tracks=dict(it=[
+                dict(index=1, start=10., end=12., text='ciao mondo'),
+            ]))]
+            token = h.create(h.source, None, 'en', ['clientClockV1'])
+            status = h.response(token)['subtitleStatus']
+            self.assertEqual(status['candidateCount'], 1)
+            self.assertEqual(status['resourceLanguages'], [])
+            self.assertEqual(status['sourceLanguages'], ['it'])
     def test_all_requested_languages_queue_behind_inflight_cache_lookup(self):
         with tempfile.TemporaryDirectory() as d:
             h=self.hub(d);h.requested_languages=set();h.discovery_busy=False

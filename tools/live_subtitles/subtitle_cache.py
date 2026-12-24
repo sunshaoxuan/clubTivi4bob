@@ -574,6 +574,15 @@ class SubtitleCache:
         return False
 
     def discover_for_service(self, programme, **options):
+        # A verified cached edition must be visible while provider discovery
+        # is still running.  Waiting for a cold worker here made a warm
+        # subtitle cache look empty to the client.
+        requested_language = options.get('requested_language', 'en')
+        if not options.get('refresh'):
+            cached = self._admitted_service_cache(programme)
+            if cached and any(row.get('tracks', {}).get(requested_language)
+                              for row in cached):
+                return cached
         if not _PROVIDER_PROCESSES.acquire(blocking=False):
             raise DiscoveryDeferred('subtitle_provider_process_capacity')
         try:
@@ -593,10 +602,39 @@ class SubtitleCache:
                 raise DiscoveryDeferred('subtitle_provider_process_timeout') from None
             check_worker_status(result.returncode)
             programme = resolve_identity(programme, self.root)
-            with self.locked(self.identity(programme)) as folder:
-                return self.load(folder, lazy=True)[0]
+            return self._admitted_service_cache(programme)
         finally:
             _PROVIDER_PROCESSES.release()
+
+    def _admitted_service_cache(self, programme):
+        """Load only cache editions that pass the normal programme identity gate."""
+        try:
+            programme = resolve_identity(programme, self.root)
+            aliases = verified_release_aliases(programme)
+            with self.locked(self.identity(programme)) as folder:
+                cached, _ = self.load(folder, lazy=True)
+                manifest = read_index(folder/'index.json')
+                lookup_year = programme['year']
+                if manifest.get('subtitleYear', programme['year']) != programme['year']:
+                    verified_year = release_year(programme, self.root)
+                    if verified_year is not None:
+                        lookup_year = verified_year
+                def same_film(candidate):
+                    label = candidate.get('label', '')
+                    facts = source_facts(candidate)
+                    source_imdb = facts.get('imdbId')
+                    if source_imdb is not None and programme.get('imdbId') not in (None, source_imdb):
+                        return False
+                    return (any(matches_movie_title(label, name, lookup_year)
+                                for name in (programme['title'], *aliases)) or
+                            bool(source_imdb and source_imdb == programme.get('imdbId') and
+                                 (facts.get('aiIdentityReviewed') is True or any(
+                                     title_norm(label) == title_norm(name) for name in aliases))) or
+                            bool(source_imdb and source_imdb == programme.get('imdbId') and
+                                 title_norm(label) == title_norm(programme['title'])))
+                return [row for row in cached if same_film(row)]
+        except (OSError, ValueError, KeyError, TypeError):
+            return []
 
     def get_or_discover_for_playback(self, programme, download_root, discover, **options):
         return self.get_or_discover(programme, download_root, discover, lazy=True, **options)

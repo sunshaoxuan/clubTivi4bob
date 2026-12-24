@@ -221,6 +221,7 @@ class LocalSubtitleAlignment {
         _variant == variant) {
       return;
     }
+    final samePlayback = _scope == scope && _programme == programmeKey;
     _scope = scope;
     _programme = programmeKey;
     _language = language;
@@ -228,9 +229,11 @@ class LocalSubtitleAlignment {
     _editions = [];
     _winner = null;
     _speech.clear();
-    _epoch = null;
-    _asset = null;
-    _ad = true;
+    if (!samePlayback) {
+      _epoch = null;
+      _asset = null;
+      _ad = true;
+    }
   }
 
   void install(List<DownloadedSubtitleResource> resources) {

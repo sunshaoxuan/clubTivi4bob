@@ -34,6 +34,11 @@ String? resourceLanguage(String? value) {
   return _sourceLanguages.contains(base) ? base : null;
 }
 
+// Preserve the native recognizer's script-normalized Chinese language, while
+// retaining source-only languages that are not selectable display languages.
+String? resourceRecognitionLanguage(String? detected, String? normalized) =>
+    resourceLanguage(normalized) ?? resourceLanguage(detected);
+
 class SubtitleResourceDescriptor {
   const SubtitleResourceDescriptor({
     required this.id,

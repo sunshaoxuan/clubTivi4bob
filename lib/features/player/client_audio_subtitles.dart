@@ -94,6 +94,7 @@ class ClientAudioSubtitles {
       _recognizing = false,
       _active = false;
   bool _recognitionStarted = false;
+  int _workerGeneration = 0;
   bool _attached = false, _workerFailed = false, _clockAvailable = true;
   bool _transportLocked = false;
   double _localSubtitleOffset = 0;
@@ -243,9 +244,12 @@ class ClientAudioSubtitles {
       return;
     }
     _recognitionStarted = true;
+    final generation = _workerGeneration;
     try {
-      if (_clockAvailable) await _launchWorker();
-      if (_disposed) return;
+      if (_clockAvailable) await _launchWorker(generation);
+      if (_disposed || generation != _workerGeneration) return;
+      _workerFailed = false;
+      _recoveryTimedOut = false;
       _timer = Timer.periodic(
         const Duration(milliseconds: 100),
         (_) => unawaited(_tick()),
@@ -259,27 +263,30 @@ class ClientAudioSubtitles {
         'audioUploaded': false,
       });
     } catch (_) {
-      await _abortRecognitionStartup();
-      _recognitionStarted = false;
+      if (generation == _workerGeneration) await _abortRecognitionStartup();
       rethrow;
     }
   }
 
   Future<void> _abortRecognitionStartup() async {
+    _workerGeneration++;
+    _workerRetry?.cancel();
+    _workerRetry = null;
+    _recognitionStarted = false;
     _timer?.cancel();
     _timer = null;
-    final worker = _worker;
+    final worker = _worker, lines = _lines, directory = _directory;
     _worker = null;
-    worker?.kill();
-    await _lines?.cancel();
     _lines = null;
+    _directory = null;
+    worker?.kill();
+    await lines?.cancel();
     try {
       await worker?.exitCode.timeout(const Duration(seconds: 2));
     } catch (_) {}
     try {
-      await _directory?.delete(recursive: true);
+      await directory?.delete(recursive: true);
     } catch (_) {}
-    _directory = null;
   }
 
   Future<Map<String, dynamic>> _openSession(
@@ -308,13 +315,17 @@ class ClientAudioSubtitles {
     }
   }
 
-  Future<void> _launchWorker() async {
+  Future<void> _launchWorker([int? expectedGeneration]) async {
+    final generation = expectedGeneration ?? _workerGeneration;
     _coldRecognition = true;
-    _directory = await Directory.systemTemp.createTemp('bobtv-client-asr-');
-    if (_disposed) {
-      await _directory?.delete(recursive: true);
+    final directory = await Directory.systemTemp.createTemp(
+      'bobtv-client-asr-',
+    );
+    if (_disposed || generation != _workerGeneration) {
+      await directory.delete(recursive: true);
       return;
     }
+    _directory = directory;
     if (Platform.isIOS) {
       _workerModel = 'AppleOnDeviceSpeech';
       return;
@@ -323,8 +334,14 @@ class ClientAudioSubtitles {
     final worker = await Process.start(ClientSubtitleRuntime.asr!, [
       _modelPath!,
     ]);
-    if (_disposed) {
+    if (_disposed || generation != _workerGeneration) {
       worker.kill();
+      try {
+        await worker.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {}
+      try {
+        await directory.delete(recursive: true);
+      } catch (_) {}
       return;
     }
     _worker = worker;
@@ -381,6 +398,8 @@ class ClientAudioSubtitles {
     if (_disposed ||
         !_clockAvailable ||
         _session == null ||
+        (_resourceProtocol &&
+            (!_resourceAlignment.hasResources || _resourceSessionRejected)) ||
         _workerRetry?.isActive == true) {
       return;
     }
@@ -388,27 +407,30 @@ class ClientAudioSubtitles {
     AppDiagnostics.instance.log('client_asr_restart_scheduled', {
       'delaySeconds': delay,
     });
+    final generation = _workerGeneration;
     _workerRetry = Timer(Duration(seconds: delay), () async {
       _workerRetry = null;
-      if (_disposed || !_clockAvailable) return;
-      final previous = _worker;
+      if (_disposed || !_clockAvailable || generation != _workerGeneration) {
+        return;
+      }
+      final previous = _worker, lines = _lines, directory = _directory;
       _worker = null;
-      previous?.kill();
-      await _lines?.cancel();
       _lines = null;
+      _directory = null;
+      previous?.kill();
+      await lines?.cancel();
       try {
         await previous?.exitCode.timeout(const Duration(seconds: 2));
       } catch (_) {}
       try {
-        await _directory?.delete(recursive: true);
+        await directory?.delete(recursive: true);
       } catch (_) {}
-      _directory = null;
+      if (_disposed || generation != _workerGeneration) return;
       // Decoder capture has its own lifetime. A recognition timeout must not
       // discard dialogue captured while the ASR worker was restarting.
       try {
-        await _launchWorker();
-        if (_disposed || !_clockAvailable) {
-          _worker?.kill();
+        await _launchWorker(generation);
+        if (_disposed || !_clockAvailable || generation != _workerGeneration) {
           return;
         }
         _workerFailed = false;
@@ -635,6 +657,7 @@ class ClientAudioSubtitles {
       return;
     }
     if (_resourceProtocol &&
+        _resourceNegotiated &&
         _programme != null &&
         body['programme'] is Map &&
         (body['programme'] as Map)['key'] != _programme!['key']) {
@@ -1228,8 +1251,12 @@ class ClientAudioSubtitles {
       }
       _lastEnd = end;
       // Bound decoder work on mobile while retaining overlapping dialogue.
-      final reacquiring =
-          (_verifiedProgrammeClock || _variants.pending) && !_transportLocked;
+      final aligned = _resourceProtocol
+          ? _resourceAlignment.locked
+          : _transportLocked;
+      final reacquiring = _resourceProtocol
+          ? !aligned
+          : (_verifiedProgrammeClock || _variants.pending) && !aligned;
       // Try after six seconds, then grow the same PCM history naturally.
       // Fixed short recovery windows lose complete sentences and cue onsets.
       retainPcmContext(
@@ -1243,7 +1270,7 @@ class ClientAudioSubtitles {
       if (!_recognizing &&
           !_variants.awaitingRefresh &&
           duration >= (reacquiring ? 6 : 12) &&
-          (!(_transportLocked || phase == SubtitlePhase.unavailable) ||
+          (!(aligned || phase == SubtitlePhase.unavailable) ||
               end - _lastAnalysisEnd >= 30)) {
         if (Platform.isAndroid || Platform.isIOS) {
           final buffered = double.tryParse(
@@ -1272,7 +1299,7 @@ class ClientAudioSubtitles {
           _chunks,
           minimumSeconds: reacquiring ? 6 : 12,
           minimumNewSeconds: reacquiring ? 2 : 4,
-          followLive: _transportLocked,
+          followLive: aligned,
           maximumSeconds: 16,
           overlapSeconds: overlap,
         );
@@ -1574,8 +1601,9 @@ class ClientAudioSubtitles {
               end,
               epoch: epoch,
               asset: asset,
-              audioLanguage: resourceLanguage(
-                detected is String ? detected : audioLanguage,
+              audioLanguage: resourceRecognitionLanguage(
+                detected is String ? detected : null,
+                audioLanguage,
               ),
             );
             _resourceProofChanged();

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:clubtivi/features/player/client_audio_subtitles.dart';
+import 'package:clubtivi/features/player/client_subtitle_runtime.dart';
 import 'package:clubtivi/features/player/local_subtitle_resources.dart';
 import 'package:clubtivi/features/player/subtitle_variants.dart';
 import 'local_subtitle_alignment_test.dart' as data;
@@ -141,4 +142,183 @@ void main() {
       );
     });
   }
+  test(
+    'resource withdrawal stops an actual worker during asynchronous startup',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('subtitle-startup-');
+      final worker = File('${dir.path}/worker.py');
+      final pidFile = File('${dir.path}/worker.pid');
+      await worker.writeAsString(
+        "#!/usr/bin/env python3\nimport sys,os,time\nopen(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(2)\nprint('{\"ready\":true,\"model\":\"synthetic\"}', flush=True)\nfor line in sys.stdin: pass\n",
+      );
+      await Process.run('chmod', ['+x', worker.path]);
+      final previous = (ClientSubtitleRuntime.asr, ClientSubtitleRuntime.model);
+      ClientSubtitleRuntime.asr = worker.path;
+      ClientSubtitleRuntime.model = pidFile.path;
+      final f = data.fixture();
+      final options = ValueNotifier(const SubtitleVariantOptions());
+      var withdrawn = false;
+      final client = MockClient((request) async {
+        if (request.url.path.contains('/resources/')) {
+          return http.Response.bytes(f.raw, 200);
+        }
+        if (request.url.path.endsWith('/search')) {
+          withdrawn = true;
+          return http.Response('{}', 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'session': '2' * 32,
+            'source': 'https://media.example.org/movie.m3u8',
+            'programmeKey': 'programme',
+            'programme': {
+              'key': 'programme',
+              'imdbId': 'tt1416801',
+              'stopUtc': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
+            },
+            'resourceTimelineV1': true,
+            'windows': [],
+            'subtitleStatus': {
+              'phase': 'synchronizing',
+              'candidateCount': 1,
+              'resourceLanguages': ['en'],
+              'variantCandidates': [],
+            },
+            'resourceManifest': {
+              'programmeKey': 'programme',
+              'state': withdrawn ? 'unavailable' : 'available',
+              'resources': withdrawn
+                  ? []
+                  : [
+                      {
+                        'id': f.descriptor.id,
+                        'version': f.descriptor.version,
+                        'referenceVersion': f.descriptor.referenceVersion,
+                        'sourceLanguage': 'en',
+                        'bytes': f.raw.length,
+                        'variantIds': [data.variant],
+                        'identityVerified': true,
+                        'deliveryAllowed': true,
+                      },
+                    ],
+            },
+          }),
+          200,
+        );
+      });
+      final audio = ClientAudioSubtitles(
+        _Player(),
+        Uri.parse('https://bobtv.briconbric.com/api/v1/subtitles/client/'),
+        (_) => null,
+        client: client,
+        resourceCache: LocalSubtitleResourceCache(directory: () async => dir),
+        variantOptions: options,
+        onChanged: () {},
+      );
+      int? pid;
+      addTearDown(() async {
+        await audio.dispose();
+        options.dispose();
+        ClientSubtitleRuntime.asr = previous.$1;
+        ClientSubtitleRuntime.model = previous.$2;
+        if (pid != null) Process.killPid(pid);
+        await dir.delete(recursive: true);
+      });
+      await audio.start('https://media.example.org/movie.m3u8', null);
+      for (var i = 0; i < 60 && !await pidFile.exists(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(await pidFile.exists(), true);
+      pid = int.parse(await pidFile.readAsString());
+      expect(audio.recognitionStarted, true);
+      expect(await audio.retrySearch('en'), true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(audio.hasDownloadedSubtitleResources, false);
+      expect(audio.recognitionStarted, false);
+      // No late-ready message can resurrect the worker after the resource vanished.
+      await Future<void>.delayed(const Duration(milliseconds: 2100));
+      expect(audio.recognitionStarted, false);
+      expect((await Process.run('kill', ['-0', '$pid'])).exitCode, isNot(0));
+    },
+    skip: Platform.isWindows,
+  );
+  test('explicit replacement session admits the next programme once', () async {
+    final dir = await Directory.systemTemp.createTemp('subtitle-programme-');
+    final options = ValueNotifier(const SubtitleVariantOptions());
+    final cache = LocalSubtitleResourceCache(directory: () async => dir);
+    var switched = false, opens = 0;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/search')) {
+        switched = true;
+        return http.Response('{}', 200);
+      }
+      final key = switched ? 'replacement' : 'programme';
+      final f = data.fixture(programme: key);
+      if (request.url.path.contains('/resources/')) {
+        return http.Response.bytes(f.raw, 200);
+      }
+      if (request.method == 'POST') opens++;
+      return http.Response(
+        jsonEncode({
+          'session': request.method == 'GET'
+              ? request.url.pathSegments.last
+              : (switched ? '4' : '3') * 32,
+          'source': 'https://media.example.org/movie.m3u8',
+          'programmeKey': key,
+          'programme': {
+            'key': key,
+            'imdbId': 'tt1416801',
+            'stopUtc': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
+          },
+          'resourceTimelineV1': true,
+          'windows': [],
+          'subtitleStatus': {
+            'candidateCount': 1,
+            'resourceLanguages': ['en'],
+            'variantCandidates': [],
+          },
+          'resourceManifest': {
+            'programmeKey': key,
+            'state': 'available',
+            'resources': [
+              {
+                'id': f.descriptor.id,
+                'version': f.descriptor.version,
+                'referenceVersion': f.descriptor.referenceVersion,
+                'sourceLanguage': 'en',
+                'bytes': f.raw.length,
+                'variantIds': [data.variant],
+                'identityVerified': true,
+                'deliveryAllowed': true,
+              },
+            ],
+          },
+        }),
+        200,
+      );
+    });
+    final audio = ClientAudioSubtitles(
+      _Player(),
+      Uri.parse('https://bobtv.briconbric.com/api/v1/subtitles/client/'),
+      (_) => null,
+      client: client,
+      resourceCache: cache,
+      variantOptions: options,
+      onChanged: () {},
+    );
+    audio.clockUnavailable();
+    addTearDown(() async {
+      await audio.dispose();
+      options.dispose();
+      await dir.delete(recursive: true);
+    });
+    await audio.start('https://media.example.org/movie.m3u8', null);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(audio.hasDownloadedSubtitleResources, true);
+    await audio.retrySearch('en');
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(opens, 2);
+    expect(cache.downloads, 2);
+    expect(audio.hasDownloadedSubtitleResources, true);
+  });
 }

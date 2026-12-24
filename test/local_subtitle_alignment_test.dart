@@ -115,6 +115,28 @@ void hear(
 );
 
 void main() {
+  test('native script normalization is retained for Chinese speech', () {
+    expect(resourceRecognitionLanguage('zh', 'zh-CN'), 'zh-CN');
+    expect(resourceRecognitionLanguage('zh', 'zh-TW'), 'zh-TW');
+    expect(resourceRecognitionLanguage('de', null), 'de');
+    expect(resourceRecognitionLanguage('en', 'en'), 'en');
+    expect(resourceRecognitionLanguage('invalid', null), isNull);
+  });
+  test(
+    'language selection preserves same-media binding while clearing the clock',
+    () {
+      final value = model();
+      hear(value, 0, 0, 0);
+      hear(value, 1, 8, 2);
+      expect(value.locked, true);
+      value.configure('session:source', 'programme', 'ja', null);
+      value.install([fixture().resource]);
+      expect(value.locked, false);
+      hear(value, 0, 20, 0);
+      hear(value, 1, 28, 2);
+      expect(value.locked, true);
+    },
+  );
   test(
     'raw movie cues bootstrap independently of any server LOCKED window',
     () {

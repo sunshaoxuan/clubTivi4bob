@@ -337,7 +337,7 @@ class TextHub:
                 self.deferred_until = self.last_discovery + DISCOVERY_BACKPRESSURE_SECONDS
             self.event('subtitle_discovery_deferred', language=language, reason=str(error))
     def ensure_translation(self, session):
-        """Schedule outside playback/HTTP work, once the film clock is proven."""
+        """Schedule permitted translation from a verified reference, off HTTP work."""
         cache=getattr(self,'cache',None);ai=getattr(cache,'ai',None)
         language=session.get('language');reference=session.get('reference') or (session.get('resourceReference') if session.get('localResources') else None)
         identity=getattr(self,'resource_identity',None)
@@ -587,6 +587,12 @@ class TextHub:
                 result.append((*item, candidate))
             if len(result) == 3:
                 break
+        previous = session.get('resourceReference')
+        authorized = [row[2] for row in result]
+        if authorized:
+            session['resourceReference'] = next((row for row in authorized if row is previous), authorized[0])
+        else:
+            session.pop('resourceReference', None)
         return result
 
     def resource(self, token, resource_id, version):
@@ -1163,6 +1169,10 @@ class TextHub:
             current = valid and session['programmeKey'] == self.programme['key']
             translation=None
             if current:
+                if session.get('localResources'):
+                    # A cache hit performs no GET. Establish translation input
+                    # from the same independently authorized current manifest.
+                    self.resource_exports(session)
                 self.refresh_reference_languages(session)
                 translation=self.ensure_translation(session)
             catalog = self.variant_catalog()

@@ -46,6 +46,23 @@ class ClientResourceTests(unittest.TestCase):
             self.assertNotIn('source', data)
             self.assertNotIn('page', data)
 
+    def test_cached_resource_selection_establishes_translation_without_resource_get(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = self.hub(directory); token = self.create(hub)
+            self.assertIsNone(hub.sessions[token].get('resourceReference'))
+            seen = []
+            with patch.object(hub, 'ensure_translation', side_effect=lambda session: seen.append(session.get('resourceReference'))):
+                hub.response(token)
+            self.assertIs(seen[0], hub.candidates[0])
+            self.assertIsNone(hub.sessions[token]['reference'])
+            hub.set_language(token, 'ja')
+            with patch.object(hub, 'ensure_translation', side_effect=lambda session: seen.append(session.get('resourceReference'))):
+                hub.response(token)
+            self.assertIs(seen[-1], hub.candidates[0])
+            hub.candidates[0]['provenance']['en']['clientDeliveryAllowed'] = False
+            hub.response(token)
+            self.assertIsNone(hub.sessions[token].get('resourceReference'))
+
     def test_legacy_session_does_not_gain_resource_download(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = self.hub(directory)

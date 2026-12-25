@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2026-12-26",
+        "v1.4.21 · Calibración continua de subtítulos",
+        "El audio del flujo se muestrea después de recibir subtítulos verificados. Los silencios conservan el ajuste confirmado y los diálogos fiables posteriores lo afinan. Se corrigen el idioma preferido y la alternativa entre escrituras chinas, con reinicio al cambiar programa, publicidad o pista. La entrega del archivo completo requiere una autorización independiente; los servicios sin configurar mantienen la sincronización existente."
+      ],
+      [
         "2026-12-24",
         "v1.4.20 · Alineación local de subtítulos",
         "Tras descargar subtítulos verificados, el cliente calcula el desfase con las marcas de palabras del audio de la línea. Los cambios de programa, publicidad o pista vuelven a alinear y las observaciones continuas se detienen al fijar un ancla única."

@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.44.6'
           channel: stable
           cache: true
       - name: Fetch pinned historical test objects
@@ -52,6 +53,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.44.6'
           channel: stable
           cache: true
       - uses: actions/setup-python@v5
@@ -61,6 +63,18 @@ jobs:
         with:
           go-version: '1.23'
       - run: flutter pub get
+      - name: Verify actual native build architecture
+        env:
+          BOBTV_EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          python3 - <<'PYARCH'
+          import os, platform
+          expected = {'x64': 'x86_64', 'arm64': 'arm64'}[os.environ['BOBTV_EXPECTED_ARCH']]
+          if platform.machine() != expected:
+              raise SystemExit('A native runner for the requested architecture is required')
+          print('Native build architecture:', platform.machine())
+          PYARCH
+          git rev-parse HEAD
       - name: Test macOS render worker disposal ordering
         run: |
           swiftc third_party/media_kit_video/macos/Classes/plugin/common/Worker.swift tools/macos/test_video_worker.swift -o "$RUNNER_TEMP/video-worker-test"
@@ -90,6 +104,11 @@ jobs:
           bash tools/macos/build.sh "$RUNNER_TEMP/fpsap-source"
           codesign --verify --deep --strict build/macos/Build/Products/Release/BobTV.app
           plutil -lint build/macos/Build/Products/Release/BobTV.app/Contents/Info.plist
+          arch=$(uname -m)
+          app=build/macos/Build/Products/Release/BobTV.app
+          for file in MacOS/BobTV Resources/AirPlay/bobtv-airplay/bobtv-airplay Resources/AirPlay/bobtv-airplay/fpsap-auth Resources/ClientASR/bobtv-client-asr Resources/ClientASR/bobtv-client-remux Resources/Updater/BobTVUpdateProgress.app/Contents/MacOS/BobTVUpdateProgress; do
+            lipo "$app/Contents/$file" -verify_arch "$arch"
+          done
       - name: Test sustained native audio/video playback and PiP memory
         run: |
           app=build/macos/Build/Products/Release/BobTV.app
@@ -154,6 +173,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.44.6'
           channel: stable
           cache: true
       - uses: actions/setup-python@v5

@@ -40,5 +40,8 @@ jobs:
       - name: Resolve retained standalone media investigation package
         working-directory: third_party/media_kit
         run: dart pub get --enforce-lockfile
-      - run: flutter test --no-pub
+      - name: Test public-catalog fixtures
+        run: flutter test --no-pub --dart-define=BOBTV_USER_SOURCES_ONLY=false --exclude-tags private-default
+      - name: Test shipping private-source defaults
+        run: flutter test --no-pub test/default_source_policy_test.dart test/xtream_private_catalog_test.dart test/playlist_epg_discovery_test.dart
       - run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings

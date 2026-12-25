@@ -35,7 +35,7 @@ jobs:
         run: python website/deploy/prepare_subtitle_history.py --repository "$GITHUB_WORKSPACE" --output "$GITHUB_WORKSPACE/historical"
       - run: python -m pytest website/tests -q
       - name: Test real HTTP sync across independent clients
-        run: BOBTV_SYNC_E2E_PYTHON="$(command -v python)" flutter test test/shared_catalog_http_e2e_test.dart
+        run: BOBTV_SYNC_E2E_PYTHON="$(command -v python)" flutter test --dart-define=BOBTV_USER_SOURCES_ONLY=false test/shared_catalog_http_e2e_test.dart
   macos:
     if: inputs.platform != 'windows'
     name: macOS ${{ matrix.arch }}
@@ -82,7 +82,7 @@ jobs:
           swiftc third_party/media_kit_video/macos/Classes/plugin/common/VideoOutputManager.swift tools/macos/test_video_output_manager.swift -o "$RUNNER_TEMP/video-manager-test"
           "$RUNNER_TEMP/video-manager-test"
       - run: >-
-          flutter test test/website_channel_catalog_service_test.dart
+          flutter test --dart-define=BOBTV_USER_SOURCES_ONLY=false test/website_channel_catalog_service_test.dart
           test/channel_inventory_sync_service_test.dart test/manual_channel_category_test.dart test/update_manifest_test.dart
           test/shared_catalog_events_test.dart test/shared_sync_badge_test.dart
           test/manual_category_move_test.dart test/channel_category_picker_interaction_test.dart
@@ -194,7 +194,7 @@ jobs:
           & tools/airplay/build.ps1
       - run: flutter pub get
       - run: >-
-          flutter test test/website_channel_catalog_service_test.dart
+          flutter test --dart-define=BOBTV_USER_SOURCES_ONLY=false test/website_channel_catalog_service_test.dart
           test/channel_inventory_sync_service_test.dart test/manual_channel_category_test.dart test/update_manifest_test.dart
           test/shared_catalog_events_test.dart test/shared_sync_badge_test.dart
           test/manual_category_move_test.dart test/channel_category_picker_interaction_test.dart

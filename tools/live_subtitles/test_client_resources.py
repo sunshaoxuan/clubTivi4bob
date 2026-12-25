@@ -245,6 +245,35 @@ class ClientDeliveryPolicyTests(unittest.TestCase):
                 else: os.link(policy, policy.with_name('alias'))
                 self.assertFalse(cache.client_delivery_allowed(identity, candidate, 'en'))
 
+    def test_direct_permission_names_the_actual_target_provider(self):
+        from subtitle_edition import track_fingerprint
+        for provider, expected in [('OtherProvider', True), ('Synthetic', False)]:
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as directory:
+                cache, candidate, identity, row, policy, save = self.fixture(directory)
+                candidate['tracks']['ja']=[dict(c, text='合成字幕') for c in candidate['tracks']['en']]
+                candidate['provenance']['ja']=dict(provider='OtherProvider')
+                row.update(language='ja', provider=provider,
+                    trackSha256=track_fingerprint(candidate['tracks']['ja']))
+                save([row])
+                self.assertEqual(cache.client_delivery_allowed(identity,candidate,'ja'), expected)
+                candidate['provenance']['ja']['imdbId']='tt1234567'
+                self.assertFalse(cache.client_delivery_allowed(identity,candidate,'ja'))
+
+    def test_derived_permission_still_names_and_requires_the_source_provider(self):
+        from subtitle_edition import track_fingerprint
+        for provider, expected in [('Synthetic', True), ('OtherProvider', False)]:
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as directory:
+                cache, candidate, identity, row, policy, save = self.fixture(directory)
+                candidate['tracks']['ja']=[dict(c, text='合成翻译') for c in candidate['tracks']['en']]
+                candidate['provenance']['ja']=dict(provider='SyntheticAI',generated=True,
+                    translatedFrom='en',referenceFingerprint=track_fingerprint(candidate['tracks']['en']))
+                row.update(provider=provider,allowDerivedTranslations=True)
+                save([row])
+                with patch.object(cache.ai,'permits_translation',return_value=True):
+                    self.assertEqual(cache.client_delivery_allowed(identity,candidate,'ja'), expected)
+                with patch.object(cache.ai,'permits_translation',return_value=False):
+                    self.assertFalse(cache.client_delivery_allowed(identity,candidate,'ja'))
+
     def test_new_language_needs_separate_permission(self):
         with tempfile.TemporaryDirectory() as directory:
             cache, candidate, identity, row, policy, save = self.fixture(directory)

@@ -245,20 +245,24 @@ class SubtitleCache:
             if not base or not target:
                 return False
             target_facts = candidate.get('provenance', {}).get(language, {})
+            if target_facts.get('imdbId') not in (None, imdb):
+                return False
             base_hash, target_hash = track_fingerprint(base), track_fingerprint(target)
             for row in rows:
                 if (not isinstance(row, dict) or set(row) != {'imdbId', 'language', 'trackSha256',
                         'provider', 'scope', 'approvalId', 'expiresUtc', 'allowDerivedTranslations'}
                         or row['imdbId'] != imdb or row['scope'] != self.delivery_scope
-                        or row['provider'] != facts.get('provider')
+                        or not isinstance(row['provider'], str) or not 0 < len(row['provider']) <= 128
                         or not isinstance(row['approvalId'], str)
                         or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', row['approvalId'])
                         or type(row['expiresUtc']) is not int or row['expiresUtc'] <= self.clock()
                         or type(row['allowDerivedTranslations']) is not bool):
                     continue
-                if row['language'] == language and row['trackSha256'] == target_hash:
+                if (row['language'] == language and row['trackSha256'] == target_hash
+                        and row['provider'] == target_facts.get('provider')):
                     return True
-                if (row['allowDerivedTranslations'] and row['language'] == base_language
+                if (row['allowDerivedTranslations'] and row['provider'] == facts.get('provider')
+                        and row['language'] == base_language
                         and row['trackSha256'] == base_hash and target_facts.get('generated') is True
                         and target_facts.get('referenceFingerprint') == base_hash
                         and target_facts.get('translatedFrom') == base_language

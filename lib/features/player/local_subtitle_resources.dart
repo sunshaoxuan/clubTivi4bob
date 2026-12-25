@@ -39,6 +39,11 @@ String? resourceLanguage(String? value) {
 String? resourceRecognitionLanguage(String? detected, String? normalized) =>
     resourceLanguage(normalized) ?? resourceLanguage(detected);
 
+/// The initiating playback scope ended; another current scope may fetch afresh.
+class SubtitleResourceFetchCancelled implements Exception {
+  const SubtitleResourceFetchCancelled();
+}
+
 class SubtitleResourceDescriptor {
   const SubtitleResourceDescriptor({
     required this.id,
@@ -264,7 +269,15 @@ class LocalSubtitleResourceCache {
     String programmeKey,
     Future<Uint8List> Function() fetch,
   ) async {
-    final key = '${descriptor.version}:$programmeKey';
+    final key = jsonEncode([
+      descriptor.id,
+      descriptor.version,
+      programmeKey,
+      descriptor.referenceVersion,
+      descriptor.sourceLanguage,
+      descriptor.bytes,
+      descriptor.variantIds,
+    ]);
     final known = _memory.remove(key);
     if (known != null &&
         known.descriptor.id == descriptor.id &&
@@ -278,7 +291,16 @@ class LocalSubtitleResourceCache {
       return known;
     }
     final pending = _pending[key];
-    if (pending != null) return pending;
+    if (pending != null) {
+      try {
+        return await pending;
+      } on SubtitleResourceFetchCancelled {
+        // Only an inherited playback cancellation may start a new request.
+        // HTTP refusals and invalid files never become automatic retries.
+        if (identical(_pending[key], pending)) _pending.remove(key);
+        return load(descriptor, programmeKey, fetch);
+      }
+    }
     final future = _load(descriptor, programmeKey, fetch);
     _pending[key] = future;
     try {
@@ -289,7 +311,7 @@ class LocalSubtitleResourceCache {
       }
       return result;
     } finally {
-      _pending.remove(key);
+      if (identical(_pending[key], future)) _pending.remove(key);
     }
   }
 

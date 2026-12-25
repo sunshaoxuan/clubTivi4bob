@@ -890,6 +890,11 @@ class ClientAudioSubtitles {
           DownloadedSubtitleResource resource;
           try {
             resource = await _resourceCache.load(descriptor, key, () async {
+              if (_disposed ||
+                  generation != _resourceGeneration ||
+                  session != _session) {
+                throw const SubtitleResourceFetchCancelled();
+              }
               final uri = endpoint.resolve(
                 'sessions/$session/resources/${descriptor.id}/${descriptor.version}',
               );
@@ -915,12 +920,11 @@ class ClientAudioSubtitles {
               await for (final chunk in response.stream.timeout(
                 const Duration(seconds: 8),
               )) {
-                if (_disposed ||
-                    generation != _resourceGeneration ||
-                    bytes.length + chunk.length > descriptor.bytes) {
-                  throw const FormatException(
-                    'Cancelled or oversized subtitle resource',
-                  );
+                if (_disposed || generation != _resourceGeneration) {
+                  throw const SubtitleResourceFetchCancelled();
+                }
+                if (bytes.length + chunk.length > descriptor.bytes) {
+                  throw const FormatException('Oversized subtitle resource');
                 }
                 bytes.add(chunk);
               }

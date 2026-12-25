@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
@@ -118,6 +119,47 @@ void hear(
 );
 
 void main() {
+  for (final canceled in [true, false]) {
+    test(
+      'pending cache fetch cancellation is scoped; canceled=$canceled',
+      () async {
+        final dir = await Directory.systemTemp.createTemp(
+          'subtitle-cache-generation-',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+        final cache = LocalSubtitleResourceCache(directory: () async => dir),
+            f = fixture();
+        final old = Completer<Uint8List>(), entered = Completer<void>();
+        var freshFetches = 0;
+        final first = cache.load(f.descriptor, 'programme', () {
+          entered.complete();
+          return old.future;
+        });
+        final firstFailure = expectLater(first, throwsA(isA<Exception>()));
+        await entered.future;
+        final current = cache.load(f.descriptor, 'programme', () async {
+          freshFetches++;
+          return f.raw;
+        });
+        final currentFailure = canceled
+            ? null
+            : expectLater(current, throwsA(isA<HttpException>()));
+        old.completeError(
+          canceled
+              ? const SubtitleResourceFetchCancelled()
+              : const HttpException('synthetic 403'),
+        );
+        await firstFailure;
+        if (canceled) {
+          expect((await current).programmeKey, 'programme');
+          expect(freshFetches, 1);
+        } else {
+          await currentFailure;
+          expect(freshFetches, 0);
+        }
+      },
+    );
+  }
   for (final generated in [false, true]) {
     test(
       'spoken Japanese uses its permitted acoustic track, generated=$generated',

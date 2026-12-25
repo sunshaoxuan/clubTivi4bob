@@ -21,7 +21,14 @@ class _Player extends Fake implements Player {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  for (final mode in ['valid', 'pending', 'cancel', 'denied', 'secondary']) {
+  for (final mode in [
+    'valid',
+    'pending',
+    'cancel',
+    'denied',
+    'secondary',
+    'handoff_cancel',
+  ]) {
     test('real session resource-first delivery: $mode', () async {
       final dir = await Directory.systemTemp.createTemp(
         'subtitle-client-test-',
@@ -41,7 +48,7 @@ void main() {
         'identityVerified': true,
         'deliveryAllowed': true,
       };
-      final client = MockClient((request) async {
+      Future<http.Response> respond(http.Request request) async {
         if (request.method == 'POST' &&
             request.url.path.endsWith('/sessions')) {
           expect(
@@ -88,13 +95,16 @@ void main() {
         }
         if (request.url.path.endsWith('/observations')) observations++;
         return http.Response('{}', 200);
-      });
+      }
+
+      final client = MockClient(respond);
+      final cache = LocalSubtitleResourceCache(directory: () async => dir);
       final audio = ClientAudioSubtitles(
         _Player(),
         Uri.parse('https://bobtv.briconbric.com/api/v1/subtitles/client/'),
         (_) => null,
         client: client,
-        resourceCache: LocalSubtitleResourceCache(directory: () async => dir),
+        resourceCache: cache,
         variantOptions: variants,
         onChanged: () {},
       );
@@ -116,7 +126,25 @@ void main() {
         release.complete(http.Response.bytes(f.raw, 200));
       } else {
         expect(gets, 1);
-        if (mode == 'cancel') {
+        if (mode == 'handoff_cancel') {
+          final options = ValueNotifier(const SubtitleVariantOptions());
+          final next = ClientAudioSubtitles(
+            _Player(),
+            Uri.parse('https://bobtv.briconbric.com/api/v1/subtitles/client/'),
+            (_) => null,
+            client: MockClient(respond),
+            resourceCache: cache,
+            variantOptions: options,
+            onChanged: () {},
+          );
+          next.clockUnavailable();
+          await next.start('https://media.example.org/movie.m3u8', null);
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          expect(gets, 1);
+          await next.dispose();
+          options.dispose();
+        }
+        if (mode == 'cancel' || mode == 'handoff_cancel') {
           await audio.dispose();
           disposed = true;
         }

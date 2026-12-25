@@ -581,12 +581,23 @@ class TextHub:
             pinned = session.get('variantId')
             if pinned and not catalog.supports(candidate, pinned):
                 continue
+            languages = tuple(language for language in LANGUAGES if
+                (catalog.track(candidate, language) or {}).get('id') == pinned) if pinned else (session['language'], 'en')
             item = export_resource(self.programme['key'], identity, candidate,
-                                   (session['language'], 'en'), catalog, permitted)
-            if item and item[0]['id'] not in {row[0]['id'] for row in result}:
+                                   languages, catalog, permitted)
+            if not item:
+                continue
+            existing = next((i for i, row in enumerate(result) if row[0]['id'] == item[0]['id']), None)
+            def rank(descriptor):
+                return (bool(pinned and pinned in descriptor['variantIds']),
+                        session['language'] in descriptor['languages'], len(descriptor['languages']))
+            if existing is not None:
+                # Identical source cues are one edition. Keep its richer,
+                # separately permitted display tracks instead of first-wins.
+                if rank(item[0]) > rank(result[existing][0]):
+                    result[existing] = (*item, candidate)
+            elif len(result) < 3:
                 result.append((*item, candidate))
-            if len(result) == 3:
-                break
         previous = session.get('resourceReference')
         authorized = [row[2] for row in result]
         if authorized:

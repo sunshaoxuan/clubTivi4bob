@@ -63,6 +63,38 @@ class ClientResourceTests(unittest.TestCase):
             hub.response(token)
             self.assertIsNone(hub.sessions[token].get('resourceReference'))
 
+    def multilingual_candidates(self, hub):
+        english = hub.candidates[0]
+        japanese = [dict(cue, text='合成字幕 '+str(cue['index'])) for cue in english['tracks']['en']]
+        richer = {**english, 'page': 'synthetic-second-provider',
+            'tracks': {**english['tracks'], 'ja': japanese},
+            'provenance': {**english['provenance'], 'ja': dict(
+                provider='SubDL', imdbId='tt1416801', clientDeliveryAllowed=True)}}
+        hub.candidates = [english, richer]
+        return richer
+
+    def test_same_reference_prefers_authorized_requested_language(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = self.hub(directory); self.multilingual_candidates(hub)
+            token = hub.create(hub.source, None, 'ja', ['clientClockV1', RESOURCE_TIMELINE_FEATURE])
+            response = hub.response(token); items = response['resourceManifest']['resources']
+            self.assertEqual(len(items), 1)
+            self.assertIn('ja', items[0]['languages'])
+            data = json.loads(hub.resource(token, items[0]['id'], items[0]['version']))
+            self.assertEqual({track['language'] for track in data['tracks']}, {'en', 'ja'})
+
+    def test_pin_exports_its_actual_language_independently_of_preference(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = self.hub(directory); richer = self.multilingual_candidates(hub)
+            token = self.create(hub)
+            variant = hub.variant_catalog().track(richer, 'ja')['id']
+            hub.set_language(token, 'en', variant=variant)
+            response = hub.response(token); items = response['resourceManifest']['resources']
+            self.assertEqual(response['subtitleStatus']['activeVariantId'], variant)
+            self.assertIn(variant, items[0]['variantIds'])
+            data = json.loads(hub.resource(token, items[0]['id'], items[0]['version']))
+            self.assertIn('ja', {track['language'] for track in data['tracks']})
+
     def test_legacy_session_does_not_gain_resource_download(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = self.hub(directory)

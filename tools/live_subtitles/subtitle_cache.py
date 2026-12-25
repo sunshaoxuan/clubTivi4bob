@@ -202,6 +202,30 @@ class SubtitleCache:
         self.delivery_scope = delivery_scope
         self._delivery_policy_cache = None
 
+    def client_delivery_configured(self):
+        """Only a provably absent policy negotiates the legacy window protocol.
+
+        An unreadable, replaced or invalid policy is not an absence of the
+        feature. Its file-delivery checks must continue to fail closed.
+        """
+        try:
+            fd = os.open(self.delivery_policy_path.parent,
+                         os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                parent = os.fstat(fd)
+                if parent.st_uid != self.delivery_policy_owner or parent.st_mode & 0o022:
+                    return True
+                try:
+                    os.stat(self.delivery_policy_path.name, dir_fd=fd,
+                            follow_symlinks=False)
+                except FileNotFoundError:
+                    return False
+                return True
+            finally:
+                os.close(fd)
+        except OSError:
+            return True
+
     def client_delivery_allowed(self, programme, candidate, language):
         """A provider/cache record cannot grant its own redistribution rights."""
         imdb = programme.get('imdbId') if isinstance(programme, dict) else None

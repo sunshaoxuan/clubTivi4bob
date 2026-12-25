@@ -68,3 +68,12 @@ def test_ci_prepares_pin_and_keeps_existing_dependencies():
     assert 'python website/deploy/prepare_subtitle_history.py --repository "$GITHUB_WORKSPACE" --output "$GITHUB_WORKSPACE/historical"' in workflow
     assert workflow.index('Prepare verified old subtitle recovery fixtures')<workflow.index('Test website, EPG, snapshot delivery and backup retention')
     assert 'git fetch --no-tags --depth=1 origin '+history.PIN+' ||' not in workflow
+
+
+def test_website_ci_prepares_pinned_history_before_all_website_tests():
+    workflow=(history.ROOT/'.github/workflows/website-tests.yml').read_text()
+    assert 'run: git fetch --no-tags --depth=1 origin '+history.PIN in workflow
+    assert '19f358a2eed4222f03264efd60ea30ec85181b7e ccf92380c82edb083fe820eb6b614b15755c5e63' in workflow
+    assert workflow.index('Prepare verified old subtitle recovery fixtures') < workflow.index('Test website and API')
+    assert 'python -m pytest website/tests -q' in workflow
+    assert 'git fetch --no-tags --depth=1 origin '+history.PIN+' ||' not in workflow

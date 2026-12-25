@@ -370,7 +370,7 @@ class TextHub:
         # Resource viewing/derived-output rights do not authorize spending. This
         # anonymous protocol has no trusted caller quota or server playback proof.
         # Existing, separately permitted translated files still export normally.
-        if session.get('localResources'):
+        if session.get('resourceTimelineRequested', session.get('localResources')):
             return None
         cache=getattr(self,'cache',None);ai=getattr(cache,'ai',None)
         language=session.get('language');reference=session.get('reference')
@@ -401,7 +401,8 @@ class TextHub:
         programme=dict(identity)
         jobs[key]=dict(running=True,finished=0)
         def needs_translation(viewer):
-            if (viewer.get('language')!=language or viewer.get('programmeKey')!=key[0]
+            if (viewer.get('resourceTimelineRequested', viewer.get('localResources'))
+                    or viewer.get('language')!=language or viewer.get('programmeKey')!=key[0]
                     or viewer.get('lastAccess',0)<=time.time()-120):return False
             current=viewer.get('reference') or viewer.get('lastMatchedReference')
             if not current or translation_fingerprint(source_track(current) or [])!=fingerprint:return False
@@ -415,7 +416,8 @@ class TextHub:
         last_priority=[session.get('rate',1)*(session.get('lastWindow') or {}).get('end',0)+(session.get('intercept') or 0)]
         def priority():
             latest=next((viewer for viewer in self.sessions.copy().values()
-                         if viewer.get('language')==language and not viewer.get('ad')
+                         if not viewer.get('resourceTimelineRequested', viewer.get('localResources'))
+                         and viewer.get('language')==language and not viewer.get('ad')
                          and viewer.get('reference') and translation_fingerprint(source_track(viewer['reference']) or [])==fingerprint
                          and viewer.get('intercept') is not None),None)
             if latest is not None:
@@ -597,7 +599,12 @@ class TextHub:
             if 'clientClockV1' not in features or not self.valid_context(source,context) or language not in LANGUAGES:raise ValueError('client_clock_required')
             if len(self.sessions)>=32:raise RuntimeError('pilot_capacity')
             token=uuid.uuid4().hex
-            self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=RESOURCE_TIMELINE_FEATURE in features)
+            requested=RESOURCE_TIMELINE_FEATURE in features
+            configured=getattr(getattr(self,'cache',None),'client_delivery_configured',None)
+            # Negotiate once. Explicit denial, revocation or a later missing
+            # policy never downgrades an already-created raw-resource session.
+            resources=requested and (not callable(configured) or configured() is not False)
+            self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=resources,resourceTimelineRequested=requested)
             if hasattr(self,'requested_languages'):self.fetch_subtitles(language)
             return token
     def resource_exports(self, session):
@@ -1311,6 +1318,9 @@ class TextHub:
                     status['activeVariantId'] = pinned if any(
                         pinned in item[0]['variantIds'] for item in exported) else None
                 response['windows'] = []
+            elif session.get('resourceTimelineRequested'):
+                response['resourceTimelineV1'] = False
+                response['resourceTimelineStatus'] = 'not_configured'
             return response
 
     def guide_failed(self,error):

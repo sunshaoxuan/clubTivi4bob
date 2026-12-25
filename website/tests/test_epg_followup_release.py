@@ -156,7 +156,7 @@ def test_followup_only_pauses_its_source_search_and_restores_timer(tmp_path):
 
 def test_pipeline_followup_scope_is_explicit_and_pr_candidate_has_no_production_access():
     text = (Path(__file__).parents[2] / '.github/workflows/resource-lifecycle-backend.yml').read_text()
-    assert 'options: [all, epg_followup, route_recovery]' in text and 'default: all' in text
+    assert 'options: [all, epg_followup, route_recovery, subtitle_resources]' in text and 'default: all' in text
     assert '[[ "$BOBTV_BACKEND_SCOPE" == all ]]' in text
     candidate = text.split('  followup-candidate:', 1)[1].split('  stage:', 1)[0]
     assert "github.event_name == 'pull_request'" in candidate

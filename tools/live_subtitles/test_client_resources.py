@@ -572,3 +572,75 @@ class ResourceHttpTests(unittest.TestCase):
                     self.assertEqual(error.exception.read(), b'{"error":"subtitle_resource_unavailable"}')
                 finally:
                     server.shutdown(); server.server_close(); thread.join(3)
+
+
+class ResourceNegotiationCompatibilityTests(unittest.TestCase):
+    def fixture(self, directory):
+        cache, _, _, row, policy, save = ClientDeliveryPolicyTests().fixture(directory)
+        hub = ClientResourceTests().hub(directory)
+        hub.cache = cache
+        return hub, cache, row, policy, save
+
+    def test_missing_trusted_policy_preserves_legacy_windows_without_raw_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, cache, _, _, _ = self.fixture(directory)
+            self.assertFalse(cache.client_delivery_configured())
+            token = ClientResourceTests().create(hub)
+            response = hub.response(token)
+            self.assertFalse(response['resourceTimelineV1'])
+            self.assertEqual(response['resourceTimelineStatus'], 'not_configured')
+            self.assertEqual(response['subtitleStatus']['candidateCount'], 1)
+            helper = clock_fixture.ClientClockTests()
+            words = [dict(word=cue['text'], start=i*3, end=i*3+1, probability=.99)
+                     for i, cue in enumerate(hub.candidates[0]['tracks']['en'][:3], 1)]
+            hub.ingest(token, helper.observation(hub, words=words))
+            self.assertTrue(hub.response(token)['windows'])
+            self.assertNotIn('resourceManifest', hub.response(token))
+            with self.assertRaises(KeyError):
+                hub.resource(token, 'a'*64, 'b'*64)
+
+    def test_existing_denied_invalid_or_unknown_policy_never_downgrades(self):
+        for fault in ('denied', 'expired', 'malformed', 'symlink', 'owner', 'parent', 'missing_parent'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                hub, cache, row, policy, save = self.fixture(directory)
+                save([] if fault == 'denied' else [dict(row, expiresUtc=1000)])
+                if fault == 'malformed': policy.write_text('{invalid')
+                elif fault == 'symlink':
+                    actual = policy.with_name('actual'); policy.rename(actual); policy.symlink_to(actual)
+                elif fault == 'owner': cache.delivery_policy_owner += 1
+                elif fault == 'parent': policy.parent.chmod(0o777)
+                elif fault == 'missing_parent': cache.delivery_policy_path = policy.parent/'absent'/'policy.json'
+                self.assertTrue(cache.client_delivery_configured())
+                token = ClientResourceTests().create(hub)
+                response = hub.response(token)
+                self.assertTrue(response['resourceTimelineV1'])
+                self.assertEqual(response['resourceManifest']['resources'], [])
+                self.assertEqual(response['windows'], [])
+
+    def test_policy_removal_does_not_downgrade_existing_raw_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, cache, _, policy, save = self.fixture(directory)
+            save([])
+            token = ClientResourceTests().create(hub)
+            policy.unlink()
+            self.assertFalse(cache.client_delivery_configured())
+            response = hub.response(token)
+            self.assertTrue(response['resourceTimelineV1'])
+            self.assertEqual(response['resourceManifest']['resources'], [])
+            self.assertEqual(response['windows'], [])
+
+    def test_unconfigured_feature_does_not_grant_paid_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, token, _, _ = AnonymousResourceTranslationTests().hub(directory)
+            hub.cache.delivery_policy_path.unlink()
+            token = hub.create(hub.source, None, 'ja', ['clientClockV1', RESOURCE_TIMELINE_FEATURE])
+            session = hub.sessions[token]
+            session.update(reference=hub.candidates[0], intercept=100.)
+            self.assertFalse(session['localResources'])
+            self.assertTrue(session['resourceTimelineRequested'])
+            with patch('client_clock.threading.Thread', side_effect=AssertionError('paid worker forbidden')), \
+                 patch.object(hub.cache, 'with_ai_translation', side_effect=AssertionError('paid job forbidden')):
+                for _ in range(5):
+                    self.assertIsNone(hub.ensure_translation(session))
+                    self.assertIsNone(hub.response(token)['subtitleStatus']['translation'])
+            self.assertFalse(getattr(hub, 'translation_jobs', {}))

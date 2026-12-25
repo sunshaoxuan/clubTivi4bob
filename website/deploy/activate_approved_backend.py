@@ -931,6 +931,9 @@ def activate(archive, plan, roots, *, control=systemctl, jobs=JOBS, consumers=CO
         # Leave website, subtitle playback and all unrelated timers untouched.
         jobs = tuple(job for job in jobs if job == 'bobtv-epg-source-discovery')
         consumers = ()
+    # Validate the candidate before consulting any unrelated recovery state.
+    # Repeat under the barrier before writing to detect changes while waiting.
+    prepare(archive, plan, roots)
     with subtitle_history_barrier(plan, roots, consumers):
         if not prepare(archive, plan, roots) and not recover:
             return

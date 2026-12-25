@@ -23,6 +23,15 @@ are not created or installed by this change. Production rollout requires separat
 review of the exact runtime files and delivery authorization. An `internal-qa`
 policy used in isolated tests is not a production redistribution approval.
 
+At session creation only, a provably absent policy inside the trusted configured
+directory negotiates the existing bounded-window protocol and reports
+`resourceTimelineV1: false` with `not_configured`. This preserves installed-service
+compatibility without exporting a full file or inventing an approval. An existing,
+invalid, unreadable, expired or explicitly denying policy never triggers a downgrade.
+An already-negotiated resource session also never downgrades after policy removal.
+The original resource request remains recorded, so this compatibility path cannot
+create paid work or keep another viewer's paid translation job alive.
+
 This anonymous resource protocol cannot create paid translation jobs. Viewing
 and derived-output delivery rights do not grant spending authority, and a client
 claim of playback/alignment or quota is not trusted. Existing independently
@@ -34,9 +43,12 @@ No quota, connection setting or production policy is introduced here.
 After a valid file arrives, the client starts its existing decoded-audio tap and
 offline recognizer. It retains bounded timestamped speech while files load and
 matches unique ordered four-word cue prefixes inside each edition's original
-spoken-language track. Two distinct cues from independent recognition windows
-must agree before a local clock is used. Overlapping repetitions cannot confirm
-one another. Neither catching up to the live edge nor a server clock is required.
+spoken-language track. Two distinct uniquely identified cue onsets must agree before a local clock is
+used; a single clear recognition window can supply them. Silence, missing dialogue
+or a weak window does not invalidate an established clock. Fresh reliable onsets
+can make bounded incremental corrections without interrupting captions. Repeated
+recognition of the same cue cannot repeatedly nudge the offset; explicit conflicting
+placements still invalidate it. Neither catching up to the live edge nor a server clock is required.
 Only timing-compatible verified tracks from the same edition may render.
 
 New-mode sessions make no dialogue-observation requests, before or after lock.

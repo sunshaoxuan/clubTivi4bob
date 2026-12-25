@@ -597,7 +597,26 @@ class TextHub:
             return token
     def resource_exports(self, session):
         identity = getattr(self, 'resource_identity', None)
+        previous = session.pop('resourceReference', None)
+        # A public route and a resolved movie title do not prove what is airing.
+        # Only the server guide's current record can authorize a full file.
+        # Player EPG hints still seed discovery through their legacy path.
+        authoritative = (isinstance(identity, dict)
+            and self.programme.get('contextKind') is None
+            and identity.get('contextKind') is None
+            and not self.programme['key'].startswith('player-epg:')
+            and identity.get('key') == self.programme['key']
+            and all(isinstance(self.programme.get(field), str)
+                    and 0 < len(self.programme[field]) <= 256
+                    and identity.get(field) == self.programme[field]
+                    for field in ('catalogChannelId', 'programmeSourceId'))
+            and all(type(self.programme.get(field)) in (int, float)
+                    and math.isfinite(self.programme[field])
+                    and identity.get(field) == self.programme[field]
+                    for field in ('startUtc', 'stopUtc'))
+            and self.programme['startUtc'] <= time.time() < self.programme['stopUtc'])
         if (not session.get('localResources') or session['programmeKey'] != self.programme['key']
+                or not authoritative
                 or not self.valid_context(session['source'], None)
                 or getattr(self, 'resource_identity_programme', None) != self.programme['key']):
             return []
@@ -630,7 +649,6 @@ class TextHub:
                     result[existing] = (*item, candidate)
             elif len(result) < 3:
                 result.append((*item, candidate))
-        previous = session.get('resourceReference')
         authorized = [row[2] for row in result]
         if authorized:
             session['resourceReference'] = next((row for row in authorized if row is previous), authorized[0])

@@ -6,6 +6,11 @@ translation. It exports an immutable original timeline independently of acoustic
 `LOCKED` windows. Legacy clients retain their existing protocol.
 
 A resource descriptor and its exact hash authorize a session-scoped download.
+Full files require the current server-guide programme, with its matching channel,
+source, event key and time interval. Player-supplied EPG can still seed discovery,
+but its movie-title resolution or an unkeyed programme key does not establish
+what is airing and cannot authorize full-file delivery. This check never requires
+a server acoustic lock.
 The endpoint never accepts an arbitrary provider URL. A changed programme,
 missing identity or revoked delivery permission invalidates the download. Source
 addresses, account data, speech and playback offsets are absent from cached files.

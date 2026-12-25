@@ -1,6 +1,7 @@
 import hashlib
 import json
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -11,7 +12,10 @@ import test_client_clock as clock_fixture
 class ClientResourceTests(unittest.TestCase):
     def hub(self, directory):
         hub = clock_fixture.ClientClockTests().hub(directory)
-        hub.resource_identity = dict(title='Film', year=2011, imdbId='tt1416801',
+        hub.programme.update(catalogChannelId='synthetic-public-channel',
+                             programmeSourceId='synthetic-reviewed-source',
+                             startUtc=int(time.time())-60)
+        hub.resource_identity = dict(hub.programme, title='Film', year=2011, imdbId='tt1416801',
                                      identityEvidence='official_movie_record')
         hub.resource_identity_programme = hub.programme['key']
         hub.candidates[0]['provenance'] = dict(en=dict(provider='SubDL', imdbId='tt1416801',
@@ -62,6 +66,65 @@ class ClientResourceTests(unittest.TestCase):
             hub.candidates[0]['provenance']['en']['clientDeliveryAllowed'] = False
             hub.response(token)
             self.assertIsNone(hub.sessions[token].get('resourceReference'))
+
+    def test_player_hint_can_seed_search_but_cannot_authorize_full_file(self):
+        import hashlib
+        from programme_guide import ProgrammeGuide
+        with tempfile.TemporaryDirectory() as directory:
+            hub=self.hub(directory); guide=ProgrammeGuide()
+            start=int(time.time())-30; stop=start+3600
+            material=json.dumps(['synthetic-public-channel','Film',start,stop],
+                                ensure_ascii=False,separators=(',',':'))
+            context=dict(contextKind='player-epg-v1',catalogChannelId='synthetic-public-channel',
+                         title='Film',startUtc=start,stopUtc=stop,
+                         key='player-epg:'+hashlib.sha256(material.encode()).hexdigest(),
+                         programmeSourceId='synthetic-reviewed-source',
+                         identityEvidence='official_movie_record',imdbId='tt1416801')
+            with patch.object(guide,'channel',return_value=dict(id='synthetic-public-channel')):
+                _,(_,hub.programme)=guide.resolve(hub.source,context)
+            with patch('programme_guide.film_alias',return_value=dict(
+                    title='Film',year=2011,imdbId='tt1416801',
+                    identityEvidence='reviewed_localized_title_pending_audio_verification')):
+                hub.resource_identity=guide.player_search_identity(hub.programme)
+            self.assertTrue(hub.resource_identity['searchable'])
+            self.assertNotIn('programmeSourceId',hub.resource_identity)
+            hub.resource_identity_programme=hub.programme['key']
+            token=hub.create(hub.source,context,'en',['clientClockV1',RESOURCE_TIMELINE_FEATURE])
+            self.assertEqual(hub.response(token)['resourceManifest']['resources'],[])
+            with self.assertRaises(KeyError):hub.resource(token,'a'*64,'b'*64)
+
+    def test_export_requires_current_server_programme_provenance(self):
+        for fault in ('missing_source','missing_channel','missing_start','future_start',
+                      'different_source','different_channel','different_start','different_stop',
+                      'identity_key','unknown_context','player_context'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                hub=self.hub(directory); token=self.create(hub)
+                item=hub.response(token)['resourceManifest']['resources'][0]
+                self.assertIsNotNone(hub.sessions[token].get('resourceReference'))
+                if fault=='missing_source':hub.programme.pop('programmeSourceId')
+                elif fault=='missing_channel':hub.programme.pop('catalogChannelId')
+                elif fault=='missing_start':hub.programme.pop('startUtc')
+                elif fault=='future_start':
+                    hub.programme['startUtc']=hub.resource_identity['startUtc']=int(time.time())+60
+                elif fault=='identity_key':hub.resource_identity['key']='other'
+                elif fault=='unknown_context':hub.resource_identity['contextKind']='unknown'
+                elif fault=='player_context':hub.programme['contextKind']='player-epg-v1'
+                else:
+                    field={'different_source':'programmeSourceId','different_channel':'catalogChannelId',
+                           'different_start':'startUtc','different_stop':'stopUtc'}[fault]
+                    value=hub.resource_identity[field]
+                    hub.resource_identity[field]=value+1 if isinstance(value,(int,float)) else 'other'
+                self.assertEqual(hub.response(token)['resourceManifest']['resources'],[])
+                self.assertIsNone(hub.sessions[token].get('resourceReference'))
+                with self.assertRaises(KeyError):hub.resource(token,item['id'],item['version'])
+
+    def test_server_guide_title_resolution_is_independent_of_acoustic_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub=self.hub(directory); token=self.create(hub)
+            hub.resource_identity['identityEvidence']='exact_unique_title_metadata_pending_audio_verification'
+            self.assertEqual(len(hub.response(token)['resourceManifest']['resources']),1)
+            self.assertEqual(hub.sessions[token]['windows'],[])
+            self.assertIsNone(hub.sessions[token]['intercept'])
 
     def multilingual_candidates(self, hub):
         english = hub.candidates[0]
@@ -237,6 +300,7 @@ class ClientResourceTests(unittest.TestCase):
             for number in range(20):
                 hub.programme = {**hub.programme, 'key': 'p' + str(number)}
                 hub.resource_identity_programme = hub.programme['key']
+                hub.resource_identity['key'] = hub.programme['key']
                 self.create(hub)
                 hub.response(next(reversed(hub.sessions)))
             self.assertLessEqual(len(_RESOURCE_EXPORTS), 8)

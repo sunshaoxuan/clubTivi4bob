@@ -23,6 +23,14 @@ are not created or installed by this change. Production rollout requires separat
 review of the exact runtime files and delivery authorization. An `internal-qa`
 policy used in isolated tests is not a production redistribution approval.
 
+This anonymous resource protocol cannot create paid translation jobs. Viewing
+and derived-output delivery rights do not grant spending authority, and a client
+claim of playback/alignment or quota is not trusted. Existing independently
+permitted translated files remain deliverable. Paid translation stays on the
+existing server-verified legacy playback path; a future resource-mode spending
+path would require a separately reviewed trusted caller quota or playback proof.
+No quota, connection setting or production policy is introduced here.
+
 After a valid file arrives, the client starts its existing decoded-audio tap and
 offline recognizer. It retains bounded timestamped speech while files load and
 matches unique ordered four-word cue prefixes inside each edition's original

@@ -366,9 +366,14 @@ class TextHub:
                 self.deferred_until = self.last_discovery + DISCOVERY_BACKPRESSURE_SECONDS
             self.event('subtitle_discovery_deferred', language=language, reason=str(error))
     def ensure_translation(self, session):
-        """Schedule permitted translation from a verified reference, off HTTP work."""
+        """Keep paid work behind the existing server-verified playback path."""
+        # Resource viewing/derived-output rights do not authorize spending. This
+        # anonymous protocol has no trusted caller quota or server playback proof.
+        # Existing, separately permitted translated files still export normally.
+        if session.get('localResources'):
+            return None
         cache=getattr(self,'cache',None);ai=getattr(cache,'ai',None)
-        language=session.get('language');reference=session.get('reference') or (session.get('resourceReference') if session.get('localResources') else None)
+        language=session.get('language');reference=session.get('reference')
         identity=getattr(self,'resource_identity',None)
         if (not ai or not ai.enabled or language not in TARGET_NAMES or not reference or
                 reference['tracks'].get(language) and not reference.get('provenance',{}).get(language,{}).get('partial')
@@ -398,7 +403,7 @@ class TextHub:
         def needs_translation(viewer):
             if (viewer.get('language')!=language or viewer.get('programmeKey')!=key[0]
                     or viewer.get('lastAccess',0)<=time.time()-120):return False
-            current=viewer.get('reference') or viewer.get('lastMatchedReference') or (viewer.get('resourceReference') if viewer.get('localResources') else None)
+            current=viewer.get('reference') or viewer.get('lastMatchedReference')
             if not current or translation_fingerprint(source_track(current) or [])!=fingerprint:return False
             return not any(source_track(row)==source_track(current)
                 and row['tracks'].get(language) and not self.ai_track(row,language)
@@ -673,8 +678,8 @@ class TextHub:
             for descriptor, body, candidate in self.resource_exports(session):
                 if descriptor['id'] == resource_id and descriptor['version'] == version:
                     session['lastAccess'] = time.time()
-                    # Selecting a file can permit an already-authorized
-                    # translation. It never proves a playback clock.
+                    # Retain the authorized file identity. Neither downloading
+                    # nor selecting it grants paid work or proves playback.
                     session['resourceReference'] = candidate
                     return body
             raise KeyError('subtitle_resource_unavailable')
@@ -1242,8 +1247,8 @@ class TextHub:
             translation=None
             if current:
                 if session.get('localResources'):
-                    # A cache hit performs no GET. Establish translation input
-                    # from the same independently authorized current manifest.
+                    # A cache hit performs no GET. Retain its independently
+                    # authorized file identity, without paid-work authority.
                     self.resource_exports(session)
                 self.refresh_reference_languages(session)
                 translation=self.ensure_translation(session)

@@ -50,7 +50,7 @@ class ClientResourceTests(unittest.TestCase):
             self.assertNotIn('source', data)
             self.assertNotIn('page', data)
 
-    def test_cached_resource_selection_establishes_translation_without_resource_get(self):
+    def test_cached_resource_selection_retains_authorized_reference_without_get(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = self.hub(directory); token = self.create(hub)
             self.assertIsNone(hub.sessions[token].get('resourceReference'))
@@ -407,7 +407,133 @@ class ClientDeliveryPolicyTests(unittest.TestCase):
             self.assertTrue(cache.client_delivery_allowed(identity, candidate, 'en'))
 
 
+class AnonymousResourceTranslationTests(unittest.TestCase):
+    def hub(self, directory, *, derived=False):
+        import threading
+        from subtitle_ai import SubtitleAI
+        cache,candidate,_,row,_,save=ClientDeliveryPolicyTests().fixture(directory)
+        cache.delivery_scope='session-viewing'
+        row.update(scope='session-viewing',allowDerivedTranslations=derived)
+        save([row]);candidate['page']='synthetic-approved-original'
+        hub=ClientResourceTests().hub(directory)
+        hub.cache=cache;hub.candidates=[candidate];hub.discovery_generation=0
+        hub.stop_event=threading.Event();hub.resource_identity['searchable']=True
+        def forbidden(*args,**kwargs):raise AssertionError('paid transport forbidden in resource mode')
+        cache.ai=SubtitleAI(cache.root/'.ai',forbidden)
+        token=hub.create(hub.source,None,'ja',['clientClockV1',RESOURCE_TIMELINE_FEATURE])
+        return hub,token,row,save
+
+    def test_source_grant_or_derived_grant_never_creates_anonymous_paid_job(self):
+        import threading
+        for derived in (False,True):
+            with self.subTest(derived=derived), tempfile.TemporaryDirectory() as directory:
+                hub,token,_,_=self.hub(directory,derived=derived)
+                with patch('client_clock.TRANSLATION_SLOTS',threading.BoundedSemaphore(2)), \
+                     patch('client_clock.threading.Thread',side_effect=AssertionError('no paid worker')), \
+                     patch.object(hub.cache,'with_ai_translation',side_effect=AssertionError('no paid job')):
+                    response=hub.response(token)
+                    self.assertEqual(len(response['resourceManifest']['resources']),1)
+                    self.assertIsNone(response['subtitleStatus'].get('translation'))
+                    self.assertFalse(getattr(hub,'translation_jobs',{}))
+                    self.assertEqual(hub.sessions[token]['windows'],[])
+                    self.assertIsNone(hub.sessions[token]['reference'])
+
+    def test_poll_retries_and_client_claims_cannot_acquire_paid_authority(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as directory:
+            hub,token,_,_=self.hub(directory,derived=True)
+            observation=clock_fixture.ClientClockTests().observation(hub,
+                playbackVerified=True,callerQuota=100,alignmentLocked=True)
+            hub.ingest(token,observation)
+            with patch.object(hub.cache,'with_ai_translation',return_value=hub.candidates) as paid:
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    responses=list(pool.map(lambda _:hub.response(token),range(32)))
+                for language in ('zh-CN','ko','ja','zh-TW','ja'):
+                    hub.set_language(token,language);hub.response(token)
+                self.assertTrue(all(len(r['resourceManifest']['resources'])==1 for r in responses))
+                self.assertFalse(getattr(hub,'translation_jobs',{}))
+                paid.assert_not_called()
+            self.assertIsNone(hub.sessions[token]['reference'])
+
+    def test_existing_permitted_translation_can_render_without_scheduling(self):
+        from subtitle_edition import track_fingerprint
+        for derived in (False,True):
+            with self.subTest(derived=derived), tempfile.TemporaryDirectory() as directory:
+                hub,token,_,_=self.hub(directory,derived=derived)
+                candidate=hub.candidates[0];english=candidate['tracks']['en']
+                candidate['tracks']['ja']=[dict(c,text='私たちは駅に向かいます。') for c in english]
+                candidate['provenance']['ja']=dict(provider='SyntheticAI',generated=True,
+                    translatedFrom='en',referenceFingerprint=track_fingerprint(english))
+                with patch.object(hub.cache,'with_ai_translation',side_effect=AssertionError('no new translation')):
+                    item=hub.response(token)['resourceManifest']['resources'][0]
+                    body=json.loads(hub.resource(token,item['id'],item['version']))
+                    self.assertEqual('ja' in {track['language'] for track in body['tracks']},derived)
+                    self.assertFalse(getattr(hub,'translation_jobs',{}))
+
+    def test_legacy_verified_playback_keeps_existing_translation_path(self):
+        from subtitle_ai import SubtitleAI
+        with tempfile.TemporaryDirectory() as directory:
+            hub,_,_,_=self.hub(directory)
+            helper=clock_fixture.ClientClockTests();candidate=helper.hub(directory).candidates[0]
+            candidate['provenance']=dict(en=dict(provider='SubDL',imdbId='tt1416801'))
+            hub.candidates=[candidate]
+            calls=[]
+            def transport(instruction,data):
+                calls.append(instruction)
+                return {'rows':[dict(id=c['id'],text='私たちは駅に向かいます。') for c in data['cues']]}
+            hub.cache.ai=SubtitleAI(hub.cache.root/'.ai',transport)
+            token=hub.create(hub.source,None,'ja',['clientClockV1'])
+            words=[dict(word=cue['text'],start=i*3,end=i*3+1,probability=.99)
+                   for i,cue in enumerate(candidate['tracks']['en'][:3],1)]
+            hub.ingest(token,helper.observation(hub,words=words))
+            self.assertIs(hub.sessions[token]['reference'],candidate)
+            self.assertEqual(hub.sessions[token]['intercept'],100.)
+            hub.response(token)
+            deadline=time.monotonic()+4
+            while time.monotonic()<deadline and not ('ja' in hub.candidates[0]['tracks']
+                    and all(not row['running'] for row in getattr(hub,'translation_jobs',{}).values())):
+                time.sleep(.01)
+            self.assertIn('ja',hub.candidates[0]['tracks'])
+            self.assertEqual(len(calls),2)
+            hub.response(token)
+            self.assertIsNone(hub.ensure_translation(hub.sessions[token]))
+            self.assertEqual(len(calls),2)
+
+
 class ResourceHttpTests(unittest.TestCase):
+    def test_anonymous_session_and_language_http_entry_cannot_schedule_paid_work(self):
+        import threading
+        import urllib.request
+        import service
+        with tempfile.TemporaryDirectory() as directory:
+            hub,_,row,save=AnonymousResourceTranslationTests().hub(directory)
+            ready=threading.Event();servers=[];original=service.BoundedHTTPServer
+            def factory(*args,**kwargs):
+                server=original(*args,**kwargs);servers.append(server);ready.set();return server
+            with patch.object(service,'BoundedHTTPServer',side_effect=factory), \
+                 patch.object(hub.cache,'with_ai_translation',side_effect=AssertionError('no paid work')):
+                thread=threading.Thread(target=service.serve,args=(hub,'127.0.0.1',0),daemon=True)
+                thread.start();self.assertTrue(ready.wait(3));server=servers[0]
+                base='http://127.0.0.1:%s'%server.server_address[1]
+                try:
+                    body=json.dumps(dict(source=hub.source,language='ja',
+                        features=['clientClockV1',RESOURCE_TIMELINE_FEATURE])).encode()
+                    request=urllib.request.Request(base+'/sessions',data=body,
+                        headers={'Content-Type':'application/json'})
+                    with urllib.request.urlopen(request,timeout=2) as response:
+                        created=json.load(response);self.assertEqual(response.status,200)
+                    token=created['session'];self.assertEqual(len(created['resourceManifest']['resources']),1)
+                    self.assertIsNone(created['subtitleStatus']['translation'])
+                    for derived,expiry,expected in [(False,1100,1),(True,1100,1),(True,999,0),(True,1200,1)]:
+                        row.update(allowDerivedTranslations=derived,expiresUtc=expiry);save([row])
+                        with urllib.request.urlopen(base+'/sessions/'+token+'?language=zh-CN',timeout=2) as response:
+                            data=json.load(response)
+                        self.assertEqual(len(data['resourceManifest']['resources']),expected)
+                        self.assertIsNone(data['subtitleStatus']['translation'])
+                        self.assertFalse(getattr(hub,'translation_jobs',{}))
+                finally:
+                    server.shutdown();server.server_close();thread.join(3)
+
     def test_real_get_route_preserves_exact_content_and_refuses_revoked_version(self):
         import threading
         import urllib.request

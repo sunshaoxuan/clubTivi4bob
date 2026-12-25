@@ -46,7 +46,12 @@ SUBTITLES = {
 SUBTITLE_RESOURCE_FILES = frozenset({
     'tools/live_subtitles/client_clock.py', 'tools/live_subtitles/subtitle_cache.py',
 })
+SUBTITLE_LOCAL_RESOURCE_FILES = SUBTITLE_RESOURCE_FILES | {
+    'tools/live_subtitles/multi_client_clock.py', 'tools/live_subtitles/service.py',
+}
+SUBTITLE_RESOURCE_GROUPS = (SUBTITLE_RESOURCE_FILES, SUBTITLE_LOCAL_RESOURCE_FILES)
 SUBTITLE_SERVICE = 'bobtv-client-subtitles.service'
+SUBTITLE_JOURNAL_ROOT = Path('/var/lib/bobtv-backend')
 CONSUMERS = ('bobtv.service', 'bobtv-epg-api.service', 'bobtv-client-subtitles.service')
 JOBS = (
     'bobtv-data-backup', 'bobtv-prune', 'bobtv-catalog', 'bobtv-catalog-taxonomy',
@@ -525,7 +530,7 @@ def subtitle_exec_digest(value):
 
 
 class SubtitleResourceRelease:
-    """Opt-in two-file transaction. Native proof and per-SHA approval required."""
+    """Exact opt-in resource transaction; legacy two-file recovery stays readable."""
     states = frozenset({'prepared', 'stopped', 'installed_0', 'installed_1',
                         'verified', 'committed', 'rolled_back', 'recovery_required'})
     finished = frozenset({'committed', 'rolled_back'})
@@ -536,6 +541,9 @@ class SubtitleResourceRelease:
                  health=_subtitle_health, pause=time.sleep):
         keys = {'commit', 'archiveSha256', 'unitSha256', 'execStartSha256',
                 'preState', 'recoveryAllowed', 'dropIns'}
+        four_files = set(plan) == SUBTITLE_LOCAL_RESOURCE_FILES
+        if four_files:
+            keys |= {'group', 'expiresUtc', 'workflowRunId'}
         if (not isinstance(commit, str) or not SHA.fullmatch(commit)
                 or not isinstance(policy, dict) or set(policy) != keys
                 or policy['commit'] != commit
@@ -544,7 +552,10 @@ class SubtitleResourceRelease:
                 or policy['preState'] not in ('active', 'inactive')
                 or policy['recoveryAllowed'] is not True
                 or not isinstance(policy['dropIns'], dict) or len(policy['dropIns']) > 8
-                or set(plan) != SUBTITLE_RESOURCE_FILES):
+                or frozenset(plan) not in SUBTITLE_RESOURCE_GROUPS
+                or four_files and (policy['group'] != 'subtitle-local-resources-v1'
+                    or type(policy['expiresUtc']) is not int or policy['expiresUtc'] <= 0
+                    or type(policy['workflowRunId']) is not int or policy['workflowRunId'] <= 0)):
             raise ValueError('exact_subtitle_policy_required')
         for approval in plan.values():
             if (not isinstance(approval, dict) or set(approval) != {'before', 'after'}
@@ -564,7 +575,9 @@ class SubtitleResourceRelease:
                     or not isinstance(value, str) or not DIGEST.fullmatch(value)):
                 raise ValueError('subtitle_dropin_approval_invalid')
         self.health, self.pause = health, pause
-        self.names = sorted(SUBTITLE_RESOURCE_FILES)
+        self.names = sorted(plan)
+        self.schema = 2 if four_files else 1
+        self.states = type(self).states | ({'installed_2', 'installed_3'} if four_files else set())
         self.directory = self.protected / ('subtitle-resources-' + commit)
 
     @staticmethod
@@ -672,7 +685,7 @@ class SubtitleResourceRelease:
 
     def load(self):
         self.trusted_directory(self.directory, private=True)
-        expected = {'record.json', '0.before', '1.before', 'candidate.tar.gz'}
+        expected = {'record.json', 'candidate.tar.gz', *(f'{i}.before' for i in range(len(self.names)))}
         members = list(islice(self.directory.iterdir(), 16))
         if len(members) > 15 or not expected <= {p.name for p in members}:
             raise ValueError('incomplete_subtitle_journal')
@@ -687,13 +700,13 @@ class SubtitleResourceRelease:
         record = json.loads(_route_read(self.directory / 'record.json', 65536))
         if (not isinstance(record, dict) or set(record) != {
                 'schema', 'commit', 'policy', 'binding', 'entries', 'state', 'events'}
-                or record['schema'] != 1 or record['commit'] != self.commit
+                or record['schema'] != self.schema or record['commit'] != self.commit
                 or record['policy'] != self.policy or record['binding'] != self.binding()
                 or record['state'] not in self.states
                 or not isinstance(record['events'], list) or not 1 <= len(record['events']) <= 128
                 or record['events'][0] != 'prepared' or record['events'][-1] != record['state']
                 or any(s not in self.states for s in record['events'])
-                or not isinstance(record['entries'], list) or len(record['entries']) != 2):
+                or not isinstance(record['entries'], list) or len(record['entries']) != len(self.names)):
             raise ValueError('invalid_subtitle_journal')
         archive = self.directory / 'candidate.tar.gz'
         if digest(_route_read(archive, MAX_FILE * 4)) != self.policy['archiveSha256']:
@@ -750,7 +763,7 @@ class SubtitleResourceRelease:
         # Validate every file before stopping or changing anything.
         self.validate_live(record)
         self.stop()
-        for i in reversed(range(2)):
+        for i in reversed(range(len(self.names))):
             self.validate_live(record)
             if self.check_unit() != 'inactive':
                 raise RuntimeError('subtitle_exclusion_lost')
@@ -773,8 +786,13 @@ class SubtitleResourceRelease:
             raise
         return True
 
+    def forward_approval(self):
+        if self.schema == 2 and self.policy['expiresUtc'] <= time.time():
+            raise ValueError('subtitle_approval_expired')
+
     def run(self, archive, *, recover=False, checkpoint=lambda phase: None):
         with self.locked():
+            if not recover: self.forward_approval()
             self.check_unit(allow_failed=recover)
             # Another incomplete transaction blocks a new release, even if its
             # SHA differs. Unknown records remain protected for formal review.
@@ -820,7 +838,7 @@ class SubtitleResourceRelease:
                     os.fchmod(out.fileno(), 0o600); out.write(data); out.flush(); os.fsync(out.fileno())
             with (temporary / 'candidate.tar.gz').open('xb') as out:
                 os.fchmod(out.fileno(), 0o600); out.write(raw); out.flush(); os.fsync(out.fileno())
-            record = dict(schema=1, commit=self.commit, policy=self.policy, binding=self.binding(), entries=entries)
+            record = dict(schema=self.schema, commit=self.commit, policy=self.policy, binding=self.binding(), entries=entries)
             _route_record(temporary, record, 'prepared')
             self.sync(temporary)
             os.rename(temporary, self.directory); self.sync(self.protected)
@@ -829,19 +847,24 @@ class SubtitleResourceRelease:
             try:
                 checkpoint('prepared')
                 self.validate_live(record)
+                self.forward_approval()
                 if self.check_unit() != self.policy['preState']:
                     raise ValueError('subtitle_prestate_changed')
                 stopping_started = True
                 self.stop(); self.state(record, 'stopped'); checkpoint('stopped')
                 candidates = read_candidate(self.directory / 'candidate.tar.gz', self.plan)
                 for i, entry in enumerate(record['entries']):
+                    self.forward_approval()
                     self.validate_live(record)
                     if self.check_unit() != 'inactive': raise RuntimeError('subtitle_exclusion_lost')
                     path, before, _, _ = self.live(entry['name'])
                     _route_replace(Change(path, before, candidates[entry['name']], tuple(entry['owner']), entry['mode']), candidates[entry['name']])
                     self.state(record, 'installed_' + str(i)); checkpoint('installed_' + str(i))
+                self.forward_approval()
                 self.verify(record, 'after'); self.state(record, 'verified'); checkpoint('verified')
+                self.forward_approval()
                 self.resume(record, 'after'); checkpoint('resumed')
+                self.forward_approval()
                 self.state(record, 'committed')
             except BaseException:
                 if not stopping_started:
@@ -859,11 +882,44 @@ def activate_subtitle_resources(archive, plan, roots, commit, policy, *, recover
     return SubtitleResourceRelease(commit, policy, plan, roots).run(archive, recover=recover)
 
 
+@contextmanager
+def subtitle_history_barrier(plan, roots, consumers):
+    """Keep other approved writers/consumers out of unfinished subtitle recovery."""
+    if (SUBTITLE_SERVICE not in consumers
+            and not any(name.startswith('tools/live_subtitles/') for name in plan)):
+        yield
+        return
+    # This probe grants no policy or write authority. Reuse the exact trusted
+    # journal-directory and mutex checks, then hold the lock through completion.
+    probe = SubtitleResourceRelease.__new__(SubtitleResourceRelease)
+    probe.protected = SUBTITLE_JOURNAL_ROOT
+    with probe.locked():
+        directories = list(islice(probe.protected.glob('subtitle-resources-*'), 129))
+        if len(directories) > 128:
+            raise ValueError('subtitle_journal_scan_limit')
+        for directory in directories:
+            try:
+                probe.trusted_directory(directory, private=True)
+                record = json.loads(_route_read(directory / 'record.json', 65536))
+                plan_before = {entry['name']: {'before': [entry['before']], 'after': entry['after']}
+                               for entry in record['entries']}
+                prior = SubtitleResourceRelease(record['commit'], record['policy'], plan_before,
+                    roots, protected=probe.protected)
+                if prior.directory != directory:
+                    raise ValueError('subtitle_journal_name_mismatch')
+                record = prior.load()
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                raise ValueError('subtitle_transaction_state_unknown') from None
+            if record['state'] not in prior.finished:
+                raise ValueError('subtitle_unreconciled_transaction')
+        yield
+
+
 def activate(archive, plan, roots, *, control=systemctl, jobs=JOBS, consumers=CONSUMERS,
              recover=False, subtitle_policy=None, release_sha=None):
-    if subtitle_policy is not None and set(plan) != SUBTITLE_RESOURCE_FILES:
+    if subtitle_policy is not None and frozenset(plan) not in SUBTITLE_RESOURCE_GROUPS:
         raise ValueError('exact_subtitle_group_required')
-    if set(plan) == SUBTITLE_RESOURCE_FILES:
+    if frozenset(plan) in SUBTITLE_RESOURCE_GROUPS:
         return activate_subtitle_resources(archive, plan, roots, release_sha,
                                           subtitle_policy, recover=recover)
     if ROUTE_RECOVERY_FILES.intersection(plan):
@@ -875,50 +931,51 @@ def activate(archive, plan, roots, *, control=systemctl, jobs=JOBS, consumers=CO
         # Leave website, subtitle playback and all unrelated timers untouched.
         jobs = tuple(job for job in jobs if job == 'bobtv-epg-source-discovery')
         consumers = ()
-    if not prepare(archive, plan, roots) and not recover:
-        return
-    timers = [name + '.timer' for name in jobs]
-    workers = [name + '.service' for name in jobs]
-    running = {unit for unit in [*timers, *consumers]
-               if control('show', '--property=ActiveState', '--value', unit) in ('active', 'activating', 'reloading')}
-    restart = [unit for unit in consumers if recover or unit in running]
-    resume = [unit for unit in timers if unit in running or (
-        recover and control('show', '--property=UnitFileState', '--value', unit) in ('enabled', 'enabled-runtime')
-    )]
-    installed = []
+    with subtitle_history_barrier(plan, roots, consumers):
+        if not prepare(archive, plan, roots) and not recover:
+            return
+        timers = [name + '.timer' for name in jobs]
+        workers = [name + '.service' for name in jobs]
+        running = {unit for unit in [*timers, *consumers]
+                   if control('show', '--property=ActiveState', '--value', unit) in ('active', 'activating', 'reloading')}
+        restart = [unit for unit in consumers if recover or unit in running]
+        resume = [unit for unit in timers if unit in running or (
+            recover and control('show', '--property=UnitFileState', '--value', unit) in ('enabled', 'enabled-runtime')
+        )]
+        installed = []
 
-    def units(action, selected):
-        if selected:
-            control(action, *selected)
+        def units(action, selected):
+            if selected:
+                control(action, *selected)
 
-    try:
-        units('stop', timers)
-        units('stop', workers)
-        units('stop', consumers)
-        for change in prepare(archive, plan, roots):
-            installed.append(change)
-            replace(change, change.replacement)
-            with change.path.open('rb') as file:
-                if read_bounded(file) != change.replacement:
-                    raise ValueError('installed_file_verification_failed')
-        units('start', restart)
-        for unit in restart:
-            units('is-active', [unit])
-        units('start', resume)
-    except BaseException as failure:
         try:
             units('stop', timers)
             units('stop', workers)
             units('stop', consumers)
-            for change in reversed(installed):
-                replace(change, change.previous)
+            for change in prepare(archive, plan, roots):
+                installed.append(change)
+                replace(change, change.replacement)
+                with change.path.open('rb') as file:
+                    if read_bounded(file) != change.replacement:
+                        raise ValueError('installed_file_verification_failed')
             units('start', restart)
             for unit in restart:
                 units('is-active', [unit])
             units('start', resume)
-        except BaseException as recovery:
-            raise RuntimeError('backend_recovery_failed_redeploy_approved_sha') from recovery
-        raise failure
+        except BaseException as failure:
+            try:
+                units('stop', timers)
+                units('stop', workers)
+                units('stop', consumers)
+                for change in reversed(installed):
+                    replace(change, change.previous)
+                units('start', restart)
+                for unit in restart:
+                    units('is-active', [unit])
+                units('start', resume)
+            except BaseException as recovery:
+                raise RuntimeError('backend_recovery_failed_redeploy_approved_sha') from recovery
+            raise failure
 
 
 

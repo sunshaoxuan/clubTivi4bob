@@ -8,6 +8,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / 'deploy'))
 from activate_approved_backend import DIGEST, EPG_OBSERVATION_FILES, JOBS, SITE, activate, digest
+import activate_approved_backend as backend
+
+
+@pytest.fixture(autouse=True)
+def isolated_native_journal_root(tmp_path, monkeypatch):
+    protected = tmp_path / 'protected-subtitle-history'
+    protected.mkdir(mode=0o700)
+    monkeypatch.setattr(backend, 'SUBTITLE_JOURNAL_ROOT', protected)
 
 SITE_FILE = 'website/epg_store.py'
 SUBTITLE_FILE = 'tools/live_subtitles/discovery_worker.py'

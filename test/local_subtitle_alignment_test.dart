@@ -510,7 +510,7 @@ void main() {
     hear(value, 1, 8, 2);
     expect(value.locked, false);
   });
-  test('multiple cues in only one speech window cannot confirm a lock', () {
+  test('inconsistent cues in one speech window cannot confirm a lock', () {
     final value = model();
     value.observe(
       [...words(0), ...words(1, at: 8)],
@@ -521,6 +521,117 @@ void main() {
       audioLanguage: 'en',
     );
     expect(value.locked, false);
+  });
+  test('one speech window can locate two distinct consistent cue onsets', () {
+    final value = model();
+    value.observe(
+      [...words(0), ...words(1, at: 10)],
+      0,
+      14,
+      epoch: 1,
+      asset: 'asset',
+      audioLanguage: 'en',
+    );
+    expect(value.locked, true);
+    expect(value.proof!.windows, 1);
+    expect(value.proof!.anchors, 2);
+    expect(value.proof!.rate, 1);
+    expect(value.textAt(10.5), phrases[1]);
+  });
+  test(
+    'a later single cue refines a verified offset without dropping text',
+    () {
+      final value = model();
+      value.observe(
+        [...words(0), ...words(1, at: 10)],
+        0,
+        14,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+      final before = value.proof!;
+      // A new, uniquely matched onset measures a 240 ms correction. Keep the
+      // established unit-rate clock and apply a quarter of that correction.
+      hear(value, 2, 18, 1.76);
+      expect(value.locked, true);
+      expect(value.proof!.rate, before.rate);
+      expect(value.proof!.offset, closeTo(before.offset + .06, .000001));
+      expect(value.textAt(20.5), phrases[2]);
+      // Re-decoding the same cue cannot repeatedly nudge the clock.
+      final corrected = value.proof!;
+      hear(value, 2, 19, .76);
+      expect(value.proof, same(corrected));
+    },
+  );
+  test('silent, unmatched and uncertain windows preserve verified onsets', () {
+    final value = model();
+    hear(value, 0, 0, 0);
+    hear(value, 1, 8, 2);
+    final verified = value.proof!;
+    for (var i = 0; i < 20; i++) {
+      final start = 50.0 + i * 60;
+      value.observe(
+        i.isEven
+            ? []
+            : [
+                {
+                  'word': 'unmatched synthetic dialogue',
+                  'start': 0.0,
+                  'probability': .99,
+                },
+              ],
+        start,
+        start + 12,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+      hear(value, 2, start + 20, 0, confidence: .2);
+      expect(value.proof, same(verified));
+    }
+    expect(value.textAt(20.5), phrases[2]);
+  });
+  test('one imprecise onset neither clears nor shifts a verified clock', () {
+    final resource = fixture(
+      edit: (body) {
+        final cues = (body['tracks'] as List).single['cues'] as List;
+        for (var i = 0; i < cues.length; i++) {
+          cues[i]['start'] = 1200.0 + i * 2;
+          cues[i]['end'] = 1200.8 + i * 2;
+        }
+      },
+    ).resource;
+    final value = model(resource: resource);
+    hear(value, 0, 0, 0);
+    hear(value, 1, 1, 1);
+    final verified = value.proof!;
+    // Outside the fitting tolerance but short of contradictory scene timing.
+    hear(value, 2, 3, .4);
+    expect(value.proof, same(verified));
+    expect(value.textAt(4.5), phrases[2]);
+    hear(value, 3, 5, 1);
+    expect(value.locked, true);
+    expect(value.textAt(6.5), phrases[3]);
+  });
+  test('a verified clock has no maximum gap between reliable dialogue', () {
+    final resource = fixture(
+      edit: (body) {
+        final cues = (body['tracks'] as List).single['cues'] as List;
+        cues[2]['start'] = 1800.0;
+        cues[2]['end'] = 1804.0;
+        cues[3]['start'] = 1810.0;
+        cues[3]['end'] = 1814.0;
+      },
+    ).resource;
+    final value = model(resource: resource);
+    hear(value, 0, 0, 0);
+    hear(value, 1, 8, 2);
+    value.observe([], 300, 312, epoch: 1, asset: 'asset', audioLanguage: 'en');
+    hear(value, 2, 598, 2);
+    expect(value.locked, true);
+    expect(value.textAt(600.5), phrases[2]);
+    expect(value.proof!.offset, closeTo(1200, .000001));
   });
   test('low confidence, wrong language and repeated cue text never lock', () {
     for (final low in [true, false]) {

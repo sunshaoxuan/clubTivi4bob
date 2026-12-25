@@ -147,9 +147,9 @@ class _EditionClock {
       var group = points
           .where((p) => (p.subtitle - rate * p.media - offset).abs() <= .35)
           .toList();
-      if (group.length < 2 || group.map((p) => p.window).toSet().length < 2) {
-        return;
-      }
+      // Distinct, unique cue onsets can agree inside one sample. Sparse
+      // dialogue need not produce a fixed number or cadence of windows.
+      if (group.length < 2) return;
       var span = group.last.media - group.first.media;
       if (span < 1) return;
       // Excluding any inconsistent onset requires stronger support. A fitted
@@ -213,8 +213,22 @@ class _EditionClock {
         propose(rate, a.subtitle - rate * a.media);
       }
     }
+    final previous = proof;
     proof = null;
-    if (proposals.isEmpty) return;
+    if (proposals.isEmpty) {
+      // An imprecise onset alone cannot invalidate an established clock.
+      // Explicit timing contradictions must still suspend captions.
+      if (previous != null &&
+          fresh.every(
+            (p) =>
+                (p.subtitle - previous.rate * p.media - previous.offset)
+                    .abs() <=
+                .8,
+          )) {
+        proof = previous;
+      }
+      return;
+    }
     proposals.sort((a, b) {
       final support = b.anchors.compareTo(a.anchors);
       return support != 0 ? support : a.residual.compareTo(b.residual);
@@ -240,6 +254,39 @@ class _EditionClock {
       (p) => (p.subtitle - best.rate * p.media - best.offset).abs() > .8,
     )) {
       return;
+    }
+    if (previous != null &&
+        previous.rate == 1 &&
+        best.rate == 1 &&
+        fresh.every(
+          (p) => (p.subtitle - p.media - previous.offset).abs() <= .35,
+        )) {
+      // Once located, a new unique cue can gently correct the existing clock.
+      // Silence, unmatched words and overlap repetitions never reach this
+      // branch and therefore cannot erase or repeatedly nudge a valid offset.
+      final corrections =
+          fresh.map((p) => p.subtitle - p.media - previous.offset).toList()
+            ..sort();
+      final offset = previous.offset + corrections[corrections.length ~/ 2] / 4;
+      final support = points.where(
+        (p) => (p.subtitle - best.rate * p.media - best.offset).abs() <= .35,
+      );
+      final residual = support
+          .map((p) => (p.subtitle - p.media - offset).abs())
+          .reduce(math.max);
+      if (residual <= .35) {
+        proof = LocalAlignmentProof(
+          best.resourceId,
+          best.version,
+          1,
+          offset,
+          best.anchors,
+          best.windows,
+          best.span,
+          residual,
+        );
+        return;
+      }
     }
     proof = best;
   }

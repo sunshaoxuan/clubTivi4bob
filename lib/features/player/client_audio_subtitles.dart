@@ -103,7 +103,7 @@ class ClientAudioSubtitles {
   bool _resourceLoading = false, _resourceRenewing = false;
   bool _resourceSessionRejected = false;
   int _resourceGeneration = 0;
-  String? _resourceSignature, _resourceProofSignature;
+  String? _resourceSignature, _resourceProofSignature, _resourceAudioLanguage;
   String _resourceState = 'pending';
   final _resourceAlignment = LocalSubtitleAlignment();
   final LocalSubtitleResourceCache _resourceCache;
@@ -571,7 +571,13 @@ class ClientAudioSubtitles {
           .get(
             endpoint
                 .resolve('sessions/$session')
-                .replace(queryParameters: request.query),
+                .replace(
+                  queryParameters: {
+                    ...request.query,
+                    if (_resourceProtocol && _resourceAudioLanguage != null)
+                      'audioLanguage': _resourceAudioLanguage!,
+                  },
+                ),
           )
           .timeout(const Duration(seconds: 5));
       downloadedBytes += response.bodyBytes.length;
@@ -628,6 +634,7 @@ class ClientAudioSubtitles {
     _session = body['session'] as String;
     _resourceGeneration++;
     _resourceNegotiated = false;
+    _resourceAudioLanguage = null;
     _resourceSignature = null;
     _resourceAlignment.reject();
     _downloadedResources = [];
@@ -1624,6 +1631,22 @@ class ClientAudioSubtitles {
         final end = start + bytes.length / 32000;
         if (_resourceProtocol) {
           if (_ad == false && asset == _asset) {
+            final spoken = resourceRecognitionLanguage(
+              detected is String ? detected : null,
+              audioLanguage,
+            );
+            if (spoken != null &&
+                spoken != _resourceAudioLanguage &&
+                dialogue.length >= 4) {
+              _resourceAudioLanguage = spoken;
+              final present = _downloadedResources.any(
+                (r) =>
+                    r.tracks.any((t) => t.language == spoken && !t.generated),
+              );
+              // Only a supported language enum is requested. No speech, PCM,
+              // offsets or session observation is sent to obtain a missing track.
+              if (!present) unawaited(_refresh());
+            }
             _resourceAlignment.observe(
               words,
               start,

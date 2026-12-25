@@ -35,3 +35,10 @@ Validation separates synthetic protocol and lifecycle tests from genuine muted
 Mac playback. A passing unit test, downloaded English file or local numeric anchor
 alone does not establish visible synchronized captions. New production changes,
 client merge and release remain gated on review and actual QA evidence.
+
+The edition's reference language names its immutable timeline, not the film's
+spoken audio. Local matching indexes independently authorized non-generated
+tracks in their actual language. If a detected spoken-language track is absent,
+metadata GETs may request that supported language enum; words, PCM and alignment
+observations remain local. The hint grants no identity or resource rights, does
+not create a discovery job, and cannot authorize a generated acoustic track.

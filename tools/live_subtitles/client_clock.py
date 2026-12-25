@@ -63,7 +63,8 @@ def export_resource(programme_key, identity, candidate, languages, catalog, perm
     for language in languages:
         cues = candidate.get('tracks', {}).get(language)
         policy = candidate.get('provenance', {}).get(language, {})
-        if (cues and permitted(identity, candidate, language)
+        if (cues and (language in selected or len(selected) < 3)
+                and permitted(identity, candidate, language)
                 and (language == spoken or timing_evidence(original, cues, facts, policy))):
             selected[language] = cues
     fingerprints = {tag: track_fingerprint(cues) for tag, cues in selected.items()}
@@ -583,6 +584,8 @@ class TextHub:
                 continue
             languages = tuple(language for language in LANGUAGES if
                 (catalog.track(candidate, language) or {}).get('id') == pinned) if pinned else (session['language'], 'en')
+            hint = session.get('resourceAudioLanguage')
+            languages = ((hint,) if hint else ()) + languages
             item = export_resource(self.programme['key'], identity, candidate,
                                    languages, catalog, permitted)
             if not item:
@@ -605,6 +608,17 @@ class TextHub:
         else:
             session.pop('resourceReference', None)
         return result
+
+    def set_audio_language(self, token, language):
+        if language not in SOURCE_LANGUAGES:
+            raise ValueError('unsupported_audio_language')
+        with self.lock:
+            session = self.sessions[token]
+            if not session.get('localResources'):
+                raise ValueError('resource_protocol_required')
+            # A language hint changes requested metadata only. It never grants
+            # identity, download/translation rights, or a playback clock.
+            session['resourceAudioLanguage'] = language
 
     def resource(self, token, resource_id, version):
         with self.lock:

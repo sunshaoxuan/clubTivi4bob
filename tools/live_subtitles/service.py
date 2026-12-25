@@ -666,6 +666,9 @@ def serve(hub, host, port, legacy_port=None):
                     language=query.get('language',[None])[0]
                     if language is not None and getattr(hub,'client_only',False):
                         hub.set_language(match[1],language,variant=query.get('variant',[None])[0])
+                    acoustic=query.get('audioLanguage',[None])[0]
+                    if acoustic is not None and getattr(hub,'client_only',False):
+                        hub.set_audio_language(match[1], acoustic)
                     position=query.get('position',[None])[0]
                     position=float(position) if position is not None else None
                     return self.send(json.dumps(hub.response(match[1], position), ensure_ascii=False).encode())

@@ -61,14 +61,18 @@ class LocalAlignmentProof {
 
 class _EditionClock {
   _EditionClock(this.resource) {
-    for (final cue in resource.reference.cues) {
-      final words = subtitleAnchorTokens(cue.text);
-      if (words.length < 4) continue;
-      prefixes.putIfAbsent(words.take(4).join(' '), () => []).add(cue);
+    for (final track in resource.tracks.where((t) => !t.generated)) {
+      final index = <String, List<LocalSubtitleCue>>{};
+      for (final cue in track.cues) {
+        final words = subtitleAnchorTokens(cue.text);
+        if (words.length < 4) continue;
+        index.putIfAbsent(words.take(4).join(' '), () => []).add(cue);
+      }
+      prefixes[track.language] = index;
     }
   }
   final DownloadedSubtitleResource resource;
-  final prefixes = <String, List<LocalSubtitleCue>>{};
+  final prefixes = <String, Map<String, List<LocalSubtitleCue>>>{};
   final points = <_Anchor>[];
   LocalAlignmentProof? proof;
 
@@ -78,7 +82,8 @@ class _EditionClock {
   }
 
   void accept(_Speech speech) {
-    if (speech.language != resource.descriptor.sourceLanguage) return;
+    final acoustic = prefixes[speech.language];
+    if (acoustic == null) return;
     final tokens = <_Token>[];
     for (final row in speech.words) {
       if (row is! Map ||
@@ -114,7 +119,7 @@ class _EditionClock {
           group.last.at - group.first.at > 8) {
         continue;
       }
-      final choices = prefixes[group.map((t) => t.text).join(' ')];
+      final choices = acoustic[group.map((t) => t.text).join(' ')];
       if (choices == null || choices.length != 1) continue;
       final cue = choices.single;
       found.add((

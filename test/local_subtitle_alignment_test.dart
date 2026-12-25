@@ -118,6 +118,61 @@ void hear(
 );
 
 void main() {
+  for (final generated in [false, true]) {
+    test(
+      'spoken Japanese uses its permitted acoustic track, generated=$generated',
+      () {
+        const lines = [
+          '東京駅まで歩いて行きましょう',
+          '今夜は雪になるかもしれません',
+          '窓の外には星が見えています',
+          '私たちは明日ここを出発します',
+        ];
+        final resource = fixture(
+          edit: (body) {
+            final english = (body['tracks'] as List).single as Map;
+            body['tracks'] = [
+              english,
+              <String, dynamic>{
+                'language': 'ja',
+                'variantId': 'd' * 64,
+                'version': 'e' * 64,
+                'alignmentReference': false,
+                'generated': generated,
+                'cues': List.generate(
+                  4,
+                  (i) => {
+                    'index': i,
+                    'start': 1200.0 + i * 10,
+                    'end': 1204.0 + i * 10,
+                    'text': lines[i],
+                  },
+                ),
+              },
+            ];
+          },
+        ).resource;
+        final value = model(resource: resource);
+        for (var i = 0; i < 2; i++) {
+          value.observe(
+            [
+              {'word': lines[i], 'start': 0.0, 'end': 1.0, 'probability': .99},
+            ],
+            i * 10.0,
+            i * 10.0 + 6,
+            epoch: 1,
+            asset: 'asset',
+            audioLanguage: 'ja',
+          );
+        }
+        expect(value.locked, !generated);
+        if (!generated) {
+          expect(value.displayLanguage, 'en');
+          expect(value.textAt(10.5), phrases[1]);
+        }
+      },
+    );
+  }
   test(
     'English fallback retains its actual display language after local lock',
     () {

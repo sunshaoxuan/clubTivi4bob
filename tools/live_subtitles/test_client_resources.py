@@ -95,6 +95,22 @@ class ClientResourceTests(unittest.TestCase):
             data = json.loads(hub.resource(token, items[0]['id'], items[0]['version']))
             self.assertIn('ja', {track['language'] for track in data['tracks']})
 
+    def test_acoustic_language_can_request_only_an_independently_permitted_track(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub=self.hub(directory); richer=self.multilingual_candidates(hub)
+            token=self.create(hub)
+            hub.set_audio_language(token, 'ja')
+            item=hub.response(token)['resourceManifest']['resources'][0]
+            self.assertIn('ja', item['languages'])
+            self.assertEqual(hub.sessions[token]['language'], 'en')
+            self.assertIsNone(hub.sessions[token]['intercept'])
+            richer['provenance']['ja']['clientDeliveryAllowed']=False
+            items=hub.response(token)['resourceManifest']['resources']
+            self.assertTrue(all('ja' not in item['languages'] for item in items))
+            with self.assertRaises(ValueError):hub.set_audio_language(token, 'private-unknown')
+            legacy=hub.create(hub.source,None,'en',['clientClockV1'])
+            with self.assertRaises(ValueError):hub.set_audio_language(legacy, 'ja')
+
     def test_legacy_session_does_not_gain_resource_download(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = self.hub(directory)
@@ -262,6 +278,13 @@ class ResourceHttpTests(unittest.TestCase):
                         raw = response.read(); self.assertEqual(response.status, 200)
                         self.assertEqual(response.headers['Cache-Control'], 'no-store')
                     self.assertEqual(hashlib.sha256(raw).hexdigest(), item['version'])
+                    ClientResourceTests().multilingual_candidates(hub)
+                    metadata = 'http://127.0.0.1:%s/sessions/%s?language=en&audioLanguage=ja' % (server.server_address[1], token)
+                    with urllib.request.urlopen(metadata, timeout=2) as response:
+                        adapted = json.load(response)
+                    self.assertEqual(hub.sessions[token]['resourceAudioLanguage'], 'ja')
+                    self.assertIn('ja', adapted['resourceManifest']['resources'][0]['languages'])
+                    self.assertEqual(adapted['windows'], [])
                     hub.candidates[0]['provenance']['en']['clientDeliveryAllowed'] = False
                     with self.assertRaises(urllib.error.HTTPError) as error:
                         urllib.request.urlopen(url, timeout=2)

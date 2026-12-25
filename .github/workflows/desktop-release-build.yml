@@ -10,7 +10,7 @@ on:
         description: Desktop platforms to build
         default: all
         type: choice
-        options: [all, windows, macos]
+        options: [all, windows, macos, checks]
 
 jobs:
   shared-sync:
@@ -37,7 +37,7 @@ jobs:
       - name: Test real HTTP sync across independent clients
         run: PYTHONPATH="$GITHUB_WORKSPACE" BOBTV_SYNC_E2E_PYTHON="$(command -v python)" flutter test --dart-define=BOBTV_USER_SOURCES_ONLY=false test/shared_catalog_http_e2e_test.dart
   macos:
-    if: inputs.platform != 'windows'
+    if: inputs.platform != 'windows' && inputs.platform != 'checks'
     name: macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -165,7 +165,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    if: inputs.platform != 'macos'
+    if: inputs.platform != 'macos' && inputs.platform != 'checks'
     name: Windows x64
     runs-on: windows-latest
     timeout-minutes: 90

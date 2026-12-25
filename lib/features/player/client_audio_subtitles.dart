@@ -112,6 +112,7 @@ class ClientAudioSubtitles {
   Timer? _resourceAdmissionRetry;
   String? _resourceAdmissionSignature;
   int _resourceAdmissionRetries = 0;
+  final _terminalResourceVersions = <String>{};
   String _resourceState = 'pending';
   final _resourceAlignment = LocalSubtitleAlignment();
   final LocalSubtitleResourceCache _resourceCache;
@@ -869,6 +870,7 @@ class ClientAudioSubtitles {
     if (signature != _resourceAdmissionSignature) {
       _resourceAdmissionSignature = signature;
       _resourceAdmissionRetries = 0;
+      _terminalResourceVersions.clear();
     }
     final descriptors = <SubtitleResourceDescriptor>[];
     try {
@@ -908,6 +910,8 @@ class ClientAudioSubtitles {
         int? deferredSeconds;
         for (final descriptor in descriptors) {
           if (_disposed || generation != _resourceGeneration) return;
+          final resourceVersion = '${descriptor.id}:${descriptor.version}';
+          if (_terminalResourceVersions.contains(resourceVersion)) continue;
           DownloadedSubtitleResource resource;
           try {
             resource = await _resourceCache.load(descriptor, key, () async {
@@ -985,6 +989,13 @@ class ClientAudioSubtitles {
             if (_resourceSessionRejected) rethrow;
             if (error is _ResourceAdmissionDeferred) {
               deferredSeconds = math.max(deferredSeconds ?? 0, error.seconds);
+            } else if (error is! SubtitleResourceFetchCancelled &&
+                !_disposed &&
+                generation == _resourceGeneration &&
+                session == _session) {
+              // A manifest-scoped terminal result must not be replayed when
+              // another version receives a temporary admission response.
+              _terminalResourceVersions.add(resourceVersion);
             }
             // One unavailable edition does not revoke another file explicitly
             // authorized by this same current manifest. Never retry here.
@@ -1062,6 +1073,7 @@ class ClientAudioSubtitles {
     _resourceAdmissionRetry = null;
     _resourceAdmissionSignature = null;
     _resourceAdmissionRetries = 0;
+    _terminalResourceVersions.clear();
   }
 
   Future<void> _startResourceRecognition() async {

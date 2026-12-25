@@ -29,6 +29,8 @@ void main() {
     'unknown',
     'invalid_body',
     'secondary_busy',
+    'mixed_invalid_busy',
+    'mixed_unknown_busy',
   ]) {
     test('resource admission backoff: $mode', () async {
       final directory = await Directory.systemTemp.createTemp(
@@ -37,6 +39,8 @@ void main() {
       final variants = ValueNotifier(const SubtitleVariantOptions());
       final f = data.fixture();
       var gets = 0, observations = 0, metadata = 0, secondaryGets = 0;
+      var terminalGets = 0;
+      final mixed = mode.startsWith('mixed_');
       var everReady = false, droppedAfterReady = false;
       Map<String, Object?> payload({bool absent = false}) => {
         'session': '1' * 32,
@@ -71,7 +75,7 @@ void main() {
                     'identityVerified': true,
                     'deliveryAllowed': true,
                   },
-                  if (mode == 'secondary_busy')
+                  if (mode == 'secondary_busy' || mixed)
                     {
                       'id': 'd' * 64,
                       'version': 'e' * 64,
@@ -88,6 +92,20 @@ void main() {
       final client = MockClient((request) async {
         if (request.url.path.contains('/resources/')) {
           gets++;
+          if (mixed) {
+            if (!request.url.path.contains('/${'d' * 64}/')) {
+              terminalGets++;
+              return mode == 'mixed_invalid_busy'
+                  ? http.Response.bytes(List.filled(f.raw.length, 0), 200)
+                  : http.Response(jsonEncode({'error': 'unrecognized'}), 429);
+            }
+            secondaryGets++;
+            return http.Response(
+              jsonEncode({'error': 'subtitle_download_limit'}),
+              429,
+              headers: {'retry-after': '1'},
+            );
+          }
           if (mode == 'secondary_busy') {
             if (!request.url.path.contains('/${'d' * 64}/'))
               return http.Response.bytes(f.raw, 200);
@@ -147,7 +165,7 @@ void main() {
       audio.clockUnavailable();
       await audio.start('https://media.example.org/movie.m3u8', null);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(gets, mode == 'secondary_busy' ? 2 : 1);
+      expect(gets, mode == 'secondary_busy' || mixed ? 2 : 1);
       expect(audio.hasDownloadedSubtitleResources, mode == 'secondary_busy');
       if (mode == 'dispose') {
         await audio.dispose();
@@ -155,7 +173,7 @@ void main() {
       }
       await Future<void>.delayed(
         Duration(
-          milliseconds: mode == 'busy_forever'
+          milliseconds: mode == 'busy_forever' || mixed
               ? 5700
               : mode == 'denied' || mode == 'secondary_busy'
               ? 3500
@@ -164,7 +182,7 @@ void main() {
       );
       expect(
         gets,
-        mode == 'secondary_busy'
+        mode == 'secondary_busy' || mixed
             ? 4
             : mode == 'busy_valid' || mode == 'denied'
             ? 2
@@ -177,6 +195,10 @@ void main() {
         mode == 'busy_valid' || mode == 'secondary_busy',
       );
       if (mode == 'secondary_busy') expect(droppedAfterReady, false);
+      if (mixed) {
+        expect(terminalGets, 1, reason: 'A terminal file is never retried');
+        expect(secondaryGets, 3, reason: 'Only the deferred file is retried');
+      }
       expect(observations, 0);
       if (mode == 'busy_valid' || mode == 'withdrawal')
         expect(metadata, greaterThanOrEqualTo(1));

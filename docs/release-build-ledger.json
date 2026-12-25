@@ -410,6 +410,22 @@
     {
       "version": "1.4.21+27",
       "displayVersion": "1.4.21",
+      "status": "consumed-unpublished",
+      "date": "2026-12-26",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Resource-first subtitles, sparse-dialogue incremental clocks, compatible service negotiation and bounded downloads. Attempt blocked by the internal application-version mismatch; signed Android outputs retained as non-published evidence."
+    },
+    {
+      "version": "1.4.21+28",
+      "displayVersion": "1.4.21",
       "status": "allocated",
       "date": "2026-12-26",
       "platforms": [
@@ -421,7 +437,7 @@
         "android-arm64",
         "android-x64"
       ],
-      "scope": "Resource-first subtitles, sparse-dialogue incremental clocks, compatible service negotiation and bounded downloads."
+      "scope": "Complete source/version alignment, full fixture/default-mode gates and resource-first incremental subtitle release."
     }
   ]
 }

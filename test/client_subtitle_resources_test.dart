@@ -19,6 +19,18 @@ class _Player extends Fake implements Player {
   PlayerState get state => const PlayerState();
 }
 
+// Filesystem completion is asynchronous and CI load can exceed a fixed50ms
+// sleep. Wait for the actual protocol event with a strict fixture deadline.
+Future<void> _awaitFixture(bool Function() complete) async {
+  final deadline = Stopwatch()..start();
+  while (!complete()) {
+    if (deadline.elapsed > const Duration(seconds: 3)) {
+      throw TestFailure('Subtitle fixture did not complete within3seconds');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
 void main() {
   for (final mode in [
     'busy_valid',
@@ -164,7 +176,9 @@ void main() {
       });
       audio.clockUnavailable();
       await audio.start('https://media.example.org/movie.m3u8', null);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await _awaitFixture(
+        () => gets >= (mode == 'secondary_busy' || mixed ? 2 : 1),
+      );
       expect(gets, mode == 'secondary_busy' || mixed ? 2 : 1);
       expect(audio.hasDownloadedSubtitleResources, mode == 'secondary_busy');
       if (mode == 'dispose') {
@@ -282,7 +296,15 @@ void main() {
       }
 
       final client = MockClient(respond);
-      final cache = LocalSubtitleResourceCache(directory: () async => dir);
+      final cache = LocalSubtitleResourceCache(
+        directory: () async {
+          if (mode == 'secondary') {
+            // Deterministic slow storage, including a cold directory lookup.
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+          }
+          return dir;
+        },
+      );
       final audio = ClientAudioSubtitles(
         _Player(),
         Uri.parse('https://bobtv.briconbric.com/api/v1/subtitles/client/'),
@@ -301,7 +323,7 @@ void main() {
       // No native worker is launched in this isolated protocol test.
       audio.clockUnavailable();
       await audio.start('https://media.example.org/movie.m3u8', null);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      if (mode != 'pending') await _awaitFixture(() => gets == 1);
       expect(audio.usesLocalResourceTimeline, true);
       expect(audio.recognitionStarted, false);
       expect(audio.hasDownloadedSubtitleResources, false);
@@ -338,8 +360,17 @@ void main() {
               : http.Response.bytes(f.raw, 200),
         );
       }
-      await Future<void>.delayed(const Duration(milliseconds: 80));
       final valid = mode == 'valid' || mode == 'secondary';
+      if (valid) {
+        await _awaitFixture(
+          () =>
+              audio.hasDownloadedSubtitleResources &&
+              audio.recognitionStarted &&
+              (mode != 'secondary' || gets == 2),
+        );
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
       expect(audio.hasDownloadedSubtitleResources, valid);
       expect(audio.recognitionStarted, valid);
       expect(audio.localResourceAlignmentProof, isNull);

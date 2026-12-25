@@ -1,3 +1,8 @@
+// This suite exercises shipping private-source admission, including waiting
+// for the first locally playable channel. Public-catalog fixtures run separately.
+@Tags(['private-default'])
+library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

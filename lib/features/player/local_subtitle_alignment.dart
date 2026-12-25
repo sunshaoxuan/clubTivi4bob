@@ -420,14 +420,27 @@ class LocalSubtitleAlignment {
   }
 
   void _choose() {
-    if (_winner?.proof != null) return;
-    _winner = _editions.where((e) => e.proof != null).firstOrNull;
+    final proven = _editions.where((e) => e.proof != null).toList();
+    // A language preference never lends one edition's clock to another cut.
+    // Rank only independently proven editions, retaining a current winner
+    // when its usable language has the same priority.
+    final current = _winner;
+    final ordered = [
+      if (current != null && proven.contains(current)) current,
+      ...proven.where((e) => !identical(e, current)),
+    ];
+    _winner = _variant == null
+        ? selectSubtitle(
+                ordered,
+                _language,
+                language: (e) => _displayTrackFor(e)?.language,
+              ) ??
+              ordered.firstOrNull
+        : ordered.where((e) => _displayTrackFor(e) != null).firstOrNull;
   }
 
-  LocalSubtitleTrack? get _displayTrack {
-    final winner = _winner;
-    if (winner == null) return null;
-    final available = winner.resource.tracks
+  LocalSubtitleTrack? _displayTrackFor(_EditionClock edition) {
+    final available = edition.resource.tracks
         .where(
           (track) =>
               !track.reference || subtitleLanguage(track.language) != null,
@@ -442,6 +455,9 @@ class LocalSubtitleAlignment {
           )
         : available.where((t) => t.variantId == _variant).firstOrNull;
   }
+
+  LocalSubtitleTrack? get _displayTrack =>
+      _winner == null ? null : _displayTrackFor(_winner!);
 
   String? get displayLanguage => _displayTrack?.language;
 

@@ -641,8 +641,10 @@ class TextHub:
             pinned = session.get('variantId')
             if pinned and not catalog.supports(candidate, pinned):
                 continue
+            alternate = {'zh-CN': 'zh-TW', 'zh-TW': 'zh-CN'}.get(session['language'])
             languages = tuple(language for language in LANGUAGES if
-                (catalog.track(candidate, language) or {}).get('id') == pinned) if pinned else (session['language'], 'en')
+                (catalog.track(candidate, language) or {}).get('id') == pinned) if pinned else (
+                    (session['language'],) + ((alternate,) if alternate else ()) + ('en',))
             hint = session.get('resourceAudioLanguage')
             languages = ((hint,) if hint else ()) + languages
             item = export_resource(self.programme['key'], identity, candidate,

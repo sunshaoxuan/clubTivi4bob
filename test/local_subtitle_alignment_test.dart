@@ -58,7 +58,7 @@ fixture({
   final descriptor = SubtitleResourceDescriptor.parse({
     'id': id,
     'version': sha256.convert(raw).toString(),
-    'referenceVersion': reference,
+    'referenceVersion': body['referenceVersion'],
     'sourceLanguage': body['sourceLanguage'],
     'bytes': raw.length,
     'variantIds': [
@@ -119,6 +119,59 @@ void hear(
 );
 
 void main() {
+  test('a separately proven preferred edition replaces an English fallback', () {
+    final original = fixture().resource;
+    final preferred = fixture(
+      edit: (body) {
+        body['referenceVersion'] = 'd' * 64;
+        final english = (body['tracks'] as List).single as Map<String, dynamic>;
+        english['version'] = 'd' * 64;
+        english['variantId'] = '1' * 64;
+        for (final cue in english['cues'] as List) {
+          cue['start'] = (cue['start'] as num) + 100;
+          cue['end'] = (cue['end'] as num) + 100;
+          if ((cue['index'] as int) < 2)
+            cue['text'] = 'Different unobserved cue ${cue['index']}';
+        }
+        (body['tracks'] as List).add({
+          'language': 'ja',
+          'variantId': 'f' * 64,
+          'version': 'e' * 64,
+          'alignmentReference': false,
+          'generated': false,
+          'cues': [
+            for (final cue in english['cues'] as List)
+              {...cue as Map<String, dynamic>, 'text': '合成字幕 ${cue['index']}'},
+          ],
+        });
+      },
+    ).resource;
+    final value = model(installed: false)
+      ..configure('session:source', 'programme', 'ja', null)
+      ..install([original]);
+    hear(value, 0, 0, 0);
+    hear(value, 1, 8, 2);
+    expect(value.displayLanguage, 'en');
+    value.install([original, preferred]);
+    // Merely downloading the requested language cannot inherit another cut's clock.
+    expect(value.displayLanguage, 'en');
+    expect(value.proof!.version, original.descriptor.version);
+    hear(value, 2, 20, 0);
+    expect(value.displayLanguage, 'en');
+    hear(value, 3, 28, 2);
+    expect(value.displayLanguage, 'ja');
+    expect(value.proof!.version, preferred.descriptor.version);
+    expect(value.textAt(30.5), '合成字幕 3');
+    // Explicit selection still excludes a different independently proven edition.
+    value.configure('session:source', 'programme', 'ja', variant);
+    value.install([original, preferred]);
+    hear(value, 0, 0, 0);
+    hear(value, 1, 8, 2);
+    hear(value, 2, 20, 0);
+    hear(value, 3, 28, 2);
+    expect(value.proof!.version, original.descriptor.version);
+    expect(value.displayLanguage, 'en');
+  });
   test(
     'manual generated display keeps an independent original acoustic track',
     () {

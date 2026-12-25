@@ -146,6 +146,31 @@ class ClientResourceTests(unittest.TestCase):
             data = json.loads(hub.resource(token, items[0]['id'], items[0]['version']))
             self.assertEqual({track['language'] for track in data['tracks']}, {'en', 'ja'})
 
+    def test_alternate_chinese_script_preserves_per_track_permissions_and_edition(self):
+        for requested, alternate in [('zh-CN', 'zh-TW'), ('zh-TW', 'zh-CN')]:
+            for fault in ('none', 'denied', 'different_edition'):
+                with self.subTest(requested=requested, fault=fault), tempfile.TemporaryDirectory() as directory:
+                    hub = self.hub(directory)
+                    original = hub.candidates[0]
+                    translated = [dict(c, text='合成中文字幕 '+str(c['index'])) for c in original['tracks']['en']]
+                    other = {**original, 'page':'synthetic-chinese-provider',
+                        'tracks':{**original['tracks'], alternate: translated},
+                        'provenance':{**original['provenance'], alternate:dict(
+                            provider='SyntheticChinese', clientDeliveryAllowed=fault != 'denied')}}
+                    if fault == 'different_edition':
+                        other['tracks']['en'] = [dict(c, start=c['start']+20, end=c['end']+20) for c in original['tracks']['en']]
+                    hub.candidates = [original, other]
+                    token = hub.create(hub.source, None, requested, ['clientClockV1', RESOURCE_TIMELINE_FEATURE])
+                    items = hub.response(token)['resourceManifest']['resources']
+                    from subtitle_edition import track_fingerprint
+                    original_hash = track_fingerprint(original['tracks']['en'])
+                    item = next(row for row in items if row['referenceVersion'] == original_hash)
+                    self.assertEqual(alternate in item['languages'], fault == 'none')
+                    self.assertIn('en', item['languages'])
+                    body = json.loads(hub.resource(token, item['id'], item['version']))
+                    self.assertLessEqual(len(body['tracks']), 3)
+                    self.assertEqual(alternate in {t['language'] for t in body['tracks']}, fault == 'none')
+
     def test_pin_exports_its_actual_language_independently_of_preference(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = self.hub(directory); richer = self.multilingual_candidates(hub)

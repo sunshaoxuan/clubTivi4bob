@@ -10,7 +10,7 @@
   <meta name="theme-color" content="#0d101e">
   <link rel="icon" type="image/png" href="/assets/favicon.png?v=2">
   <link rel="stylesheet" href="/assets/site.css?v=22">
-  <link rel="alternate" hreflang="en" href="/release-notes?lang=en"><link rel="alternate" hreflang="zh-CN" href="/release-notes?lang=zh-CN"><link rel="alternate" hreflang="zh-TW" href="/release-notes?lang=zh-TW"><link rel="alternate" hreflang="ja" href="/release-notes?lang=ja"><link rel="alternate" hreflang="fr" href="/release-notes?lang=fr"><link rel="alternate" hreflang="es" href="/release-notes?lang=es"><link rel="alternate" hreflang="ko" href="/release-notes?lang=ko">
+  <link rel="alternate" hreflang="zh-CN" href="/release-notes?lang=zh-CN"><link rel="alternate" hreflang="zh-TW" href="/release-notes?lang=zh-TW"><link rel="alternate" hreflang="en" href="/release-notes?lang=en"><link rel="alternate" hreflang="ja" href="/release-notes?lang=ja"><link rel="alternate" hreflang="fr" href="/release-notes?lang=fr"><link rel="alternate" hreflang="es" href="/release-notes?lang=es"><link rel="alternate" hreflang="ko" href="/release-notes?lang=ko">
   <link rel="alternate" hreflang="x-default" href="/release-notes?lang=en">
 </head>
 <body id="top" data-site-root="" class="release-notes-page">
@@ -27,11 +27,13 @@
     <form class="language-form" action="/release-notes" method="get">
       <label class="visually-hidden" for="language">语言</label>
       <select id="language" name="lang" aria-label="语言">
-        <option value="en">English</option><option value="zh-CN" selected>简体中文</option><option value="zh-TW">繁體中文</option><option value="ja">日本語</option><option value="fr">Français</option><option value="es">Español</option><option value="ko">한국어</option>
+        <option value="zh-CN" selected>简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option><option value="ja">日本語</option><option value="fr">Français</option><option value="es">Español</option><option value="ko">한국어</option>
       </select>
       <noscript><button type="submit">语言</button></noscript>
     </form>
   </div></header>
+
+
 
 <main class="history-band" aria-labelledby="history-title">
   <div class="container history-layout">
@@ -41,19 +43,33 @@
       <a class="button secondary" href="/downloads">下载 BobTV <span aria-hidden="true">→</span></a>
     </div>
     <div class="history-list">
+
+      <div><time datetime="2026-12-26">2026-12-26</time><strong>v1.4.21 · 字幕连续校准</strong><p>在验证过的字幕资源到达后采样线路音频。稀疏对白和静音片段保留已确认偏移，后续可靠对白继续校正。修复目标语言与简繁回退，节目、广告和轨道切换会清理旧状态。原始字幕下发需独立许可；未配置时保留原有同步方式。</p></div>
+
       <div><time datetime="2026-12-24">2026-12-24</time><strong>v1.4.20 · 本地字幕校准</strong><p>下载到已验证字幕后，客户端从线路音频词级时间戳计算偏移。节目、广告和字幕轨道变化会重新校准，锁定后停止持续上传对白观测。</p></div>
+
       <div><time datetime="2026-12-24">2026-12-24</time><strong>v1.4.19 · 字幕连续性修复</strong><p>短暂节目单读取失败时保留当前字幕时钟，并在有界宽限期后安全清除。线路采音在有对白时继续识别和对齐。</p></div>
+
       <div><time datetime="2026-12-24">2026-12-24</time><strong>v1.4.18 · 字幕识别与校准</strong><p>保留带时间戳的历史对白用于字幕对齐，根据识别耗时调整采音窗口重叠。原生识别采用单轮处理；已验证字幕时钟的偏移变化需要新的跨窗口证据。 Intel Mac 在硬件和系统能力核验后启用加速识别，保留兼容程序。多次可靠的英语识别可提供短期语言提示，明确的音轨语言始终优先。</p></div>
+
       <div><time datetime="2026-12-23">2026-12-23</time><strong>v1.4.17 · 线路恢复维护</strong><p>服务器可在频道目录身份恢复后重新处理仍然失效的线路。新候选继续经过频道版别、分发许可和播放验证。本版同步重建全部七个平台，保留现有播放与字幕行为。</p></div>
+
       <div><time datetime="2026-12-22">2026-12-22</time><strong>v1.4.16 · 退出与 Windows 更新</strong><p>修复退出时节目单仍在刷新的问题。Windows 更新获得授权后会自动关闭旧版。如果旧版在 30 秒内未退出，更新助手会强制关闭它，未保存的进度可能丢失。</p></div>
+
       <div><time datetime="2026-12-22">2026-12-22</time><strong>v1.4.15 · 英文字幕同步</strong><p>搜索字幕期间识别到的英文对白也能用于同步。对白断断续续时，播放器可以结合多段对白的时间戳校准字幕。</p></div>
+
       <div><time datetime="2026-12-20">2026-12-20</time><strong>v1.4.14 · 节目表同步提示</strong><p>节目表下载时显示同步中，下载失败时会提示并自动重试，也可以立即重试，完成后提示自动消失。首次加载频道后会马上同步节目表。节目表加载更快。修复了部分线路因节目编号不匹配而无法查找字幕的问题，并改进了字幕会话失效后的自动重连。</p></div>
+
       <div><time datetime="2026-12-15">2026-12-15</time><strong>v1.4.13 · Xtream 私有目录支持</strong><p>改进 Xtream 来源的电影和剧集目录支持。本机缓存按来源隔离，账号变更或删除来源后清理对应目录，私有信息保持在设备内。</p></div>
+
       <div><time datetime="2026-12-11">2026-12-11</time><strong>v1.4.12 · 字幕自动恢复</strong><p>直播字幕时钟中断后，BobTV 会在后台重新匹配对白。新字幕对齐后自动恢复显示。</p></div>
 
       <div><time datetime="2026-12-05">2026-12-05</time><strong>v1.4.11 · 字幕连续采音与对齐</strong><p>识别忙碌或重启时继续保留播放音频，通过重叠窗口处理后续对白。增加可信台词筛选，减少空识别和音效引起的无效字幕匹配。</p></div>
+
       <div><time datetime="2026-12-04">2026-12-04</time><strong>v1.4.10 · 修复播放线路误删</strong><p>倒计时或静止画面不会再导致正常线路被删除或自动切换。播放实际停滞时仍会尝试恢复。</p></div>
+
       <div><time datetime="2026-12-01">2026-12-01</time><strong>v1.4.9 · 节目表同步与资源包导入</strong><p>恢复已添加频道的节目表同步，有效缓存可继续查看。可通过应用内快捷键打开资源包导入。</p></div>
+
       <div><time datetime="2026-11-26">2026-11-26</time><strong>v1.4.8 · 自带直播源与自动节目单</strong><p>新安装从空播放器开始。添加 M3U 或 Xtream 源后，自动读取来源的节目单并按频道 ID 显示当前和下一档节目。</p></div>
 
       <div><time datetime="2026-11-26">2026-11-26</time><strong>v1.4.7 · 修复 Mac 自动更新</strong><p>修正更新包内辅助程序的版本信息，解决旧版下载完成后拒绝安装的问题。保留启动修复和投屏诊断功能。</p></div>

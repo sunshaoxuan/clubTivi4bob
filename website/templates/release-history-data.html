@@ -2,52 +2,51 @@
 {% set entries = {
   "zh-CN": [
     [
-      "2026-12-24",
-      "v1.4.20 · 本地字幕校准",
-      "下载到已验证字幕后，客户端从线路音频词级时间戳计算偏移。节目、广告和字幕轨道变化会重新校准，锁定后停止持续上传对白观测。"
-    ],
+      "2026-12-26",
+      "v1.4.21 · 字幕连续校准",
+      "在验证过的字幕资源到达后采样线路音频。稀疏对白和静音片段保留已确认偏移，后续可靠对白继续校正。修复目标语言与简繁回退，节目、广告和轨道切换会清理旧状态。原始字幕下发需独立许可；未配置时保留原有同步方式。"
+    ]
   ],
   "zh-TW": [
     [
-      "2026-12-24",
-      "v1.4.20 · 本地字幕校準",
-      "下載到已驗證字幕後，客戶端從線路音訊詞級時間戳計算偏移。節目、廣告和字幕軌道變化會重新校準，鎖定後停止持續上傳對白觀測。"
-    ],
+      "2026-12-26",
+      "v1.4.21 · 字幕持續校準",
+      "驗證過的字幕資源到達後才取樣線路音訊。稀疏對白與靜音片段保留已確認偏移，後續可靠對白持續校正。修正目標語言與簡繁回退，節目、廣告與軌道切換會清理舊狀態。原始字幕下發須獨立許可；未設定時保留原同步方式。"
+    ]
   ],
   "en": [
     [
-      "2026-12-24",
-      "v1.4.20 · Local subtitle alignment",
-      "After verified subtitles are downloaded, the client calculates the offset from line-audio word timestamps. Programme, advert and track changes reacquire alignment, and continuous dialogue observation uploads stop after a unique lock."
-    ],
+      "2026-12-26",
+      "v1.4.21 · Continuous subtitle calibration",
+      "Sample stream audio after verified subtitle resources arrive. Sparse dialogue and silence preserve a confirmed clock while later reliable dialogue refines it. Fixes preferred-language and Chinese-script fallback, with resets for programme, advert and track changes. Full-file delivery requires separate approval; unconfigured services retain existing synchronization."
+    ]
   ],
   "ja": [
     [
-      "2026-12-24",
-      "v1.4.20 · ローカル字幕同期",
-      "検証済み字幕のダウンロード後、回線音声の単語時刻からクライアントがずれを計算します。番組、広告、字幕トラックの変更時は再同期し、一意に固定した後は継続的な台詞観測のアップロードを停止します。"
-    ],
+      "2026-12-26",
+      "v1.4.21 · 字幕の継続的な時刻補正",
+      "検証済み字幕リソースの到着後に回線音声を取得します。台詞が少ない場面や無音でも確認済みのずれを保持し、その後の信頼できる台詞で補正します。優先言語と中国語の字体切替を修正し、番組・広告・トラックの変更時は古い状態を消去します。字幕ファイル全体の配信には別途許可が必要で、未設定のサービスでは従来の同期を維持します。"
+    ]
   ],
   "fr": [
     [
-      "2026-12-24",
-      "v1.4.20 · Alignement local des sous-titres",
-      "Après le téléchargement des sous-titres vérifiés, le client calcule le décalage à partir des mots de l’audio de la ligne. Les changements de programme, de publicité ou de piste relancent le calage et les observations continues cessent après verrouillage."
-    ],
+      "2026-12-26",
+      "v1.4.21 · Calage continu des sous-titres",
+      "L’audio du flux est échantillonné après réception de sous-titres vérifiés. Les silences conservent le calage confirmé, affiné par les dialogues fiables suivants. Correction de la langue préférée et du repli entre écritures chinoises, avec réinitialisation lors des changements de programme, publicité ou piste. La livraison du fichier complet exige une autorisation distincte ; les services non configurés conservent la synchronisation existante."
+    ]
   ],
   "es": [
     [
-      "2026-12-24",
-      "v1.4.20 · Alineación local de subtítulos",
-      "Tras descargar subtítulos verificados, el cliente calcula el desfase con las marcas de palabras del audio de la línea. Los cambios de programa, publicidad o pista vuelven a alinear y las observaciones continuas se detienen al fijar un ancla única."
-    ],
+      "2026-12-26",
+      "v1.4.21 · Calibración continua de subtítulos",
+      "El audio del flujo se muestrea después de recibir subtítulos verificados. Los silencios conservan el ajuste confirmado y los diálogos fiables posteriores lo afinan. Se corrigen el idioma preferido y la alternativa entre escrituras chinas, con reinicio al cambiar programa, publicidad o pista. La entrega del archivo completo requiere una autorización independiente; los servicios sin configurar mantienen la sincronización existente."
+    ]
   ],
   "ko": [
     [
-      "2026-12-24",
-      "v1.4.20 · 로컬 자막 정렬",
-      "검증된 자막을 다운로드한 뒤 클라이언트가 회선 오디오 단어 시각으로 오프셋을 계산합니다. 프로그램, 광고, 트랙이 바뀌면 다시 정렬하고 고정 후 지속적인 대사 관측 업로드를 멈춥니다."
-    ],
-  ],
-
+      "2026-12-26",
+      "v1.4.21 · 자막 시간의 지속적인 보정",
+      "검증된 자막 리소스를 받은 뒤 스트림 오디오를 수집합니다. 대사가 적거나 조용한 구간에서도 확인된 오프셋을 유지하며 이후 신뢰할 수 있는 대사로 보정합니다. 기본 언어 및 중국어 문자 대체를 수정하고 프로그램, 광고, 트랙 변경 시 이전 상태를 지웁니다. 전체 자막 파일 전송에는 별도 허가가 필요하며 미설정 서비스는 기존 동기화를 유지합니다."
+    ]
+  ]
 } %}

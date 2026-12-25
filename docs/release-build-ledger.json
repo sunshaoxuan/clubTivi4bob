@@ -377,6 +377,51 @@
         "android-x64"
       ],
       "scope": "Subtitle continuity recovery during bounded guide outages and continued dialogue recognition"
+    },
+    {
+      "version": "1.4.20+25",
+      "displayVersion": "1.4.20",
+      "status": "published-partial",
+      "date": "2026-12-24",
+      "platforms": [
+        "macos-x64"
+      ],
+      "sourceCommit": "86f0cf0c07cdbac32d8390a04f79a0fb2c64331c",
+      "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.20",
+      "scope": "Historical Intel-only publication; other platforms were not published."
+    },
+    {
+      "version": "1.4.21+26",
+      "displayVersion": "1.4.21",
+      "status": "consumed-unpublished",
+      "date": "2026-12-24",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "sourceCommit": "e8a26820f2224d1632bd1ee1f93cb2e58d49726f",
+      "scope": "Earlier PR106 version reservation, superseded before this complete release; never reuse its counter."
+    },
+    {
+      "version": "1.4.21+27",
+      "displayVersion": "1.4.21",
+      "status": "allocated",
+      "date": "2026-12-26",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Resource-first subtitles, sparse-dialogue incremental clocks, compatible service negotiation and bounded downloads."
     }
   ]
 }

@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-26",
+        "v1.4.21 · Continuous subtitle calibration",
+        "Sample stream audio after verified subtitle resources arrive. Sparse dialogue and silence preserve a confirmed clock while later reliable dialogue refines it. Fixes preferred-language and Chinese-script fallback, with resets for programme, advert and track changes. Full-file delivery requires separate approval; unconfigured services retain existing synchronization."
+      ],
+      [
         "2026-12-24",
         "v1.4.20 · Local subtitle alignment",
         "After verified subtitles are downloaded, the client calculates the offset from line-audio word timestamps. Programme, advert and track changes reacquire alignment, and continuous dialogue observation uploads stop after a unique lock."

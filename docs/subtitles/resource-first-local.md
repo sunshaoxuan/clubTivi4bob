@@ -75,3 +75,14 @@ The bounded export keeps the reference, actual non-generated acoustic language
 and selected display track. A generated display and original acoustic track may
 share a language; duplicate original tracks in that language are rejected.
 Generated flags and variant identities participate in immutable export caching.
+
+
+Full-file transport retains at most two attempts for each immutable version and
+at most eight attempts per viewer. Failed global admission does not consume that
+viewer's retry. The HTTP service reserves separate full-file slots (at most four
+of the existing 32 general slots) through the complete write, and a process-wide
+8 MiB burst / 32 MiB-per-minute byte budget also covers rotating session tokens.
+Health, metadata and old subtitle/media paths do not spend those budgets. Busy
+or exhausted downloads return a fixed 429 with a bounded retry hint; no IP table,
+user content, proxy change or new configuration is involved. Existing expiry,
+identity and per-track permission checks run before any download can succeed.

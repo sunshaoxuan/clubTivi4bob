@@ -681,11 +681,20 @@ class TextHub:
             # identity, download/translation rights, or a playback clock.
             session['resourceAudioLanguage'] = language
 
-    def resource(self, token, resource_id, version):
+    def resource(self, token, resource_id, version, *, admit=None):
         with self.lock:
             session = self.sessions[token]
             for descriptor, body, candidate in self.resource_exports(session):
                 if descriptor['id'] == resource_id and descriptor['version'] == version:
+                    downloads = session.setdefault('resourceDownloads', {})
+                    key = (resource_id, version)
+                    # One normal fetch and one interrupted-transfer retry.
+                    # Keep the whole viewer's immutable-version history bounded.
+                    if downloads.get(key, 0) >= 2 or sum(downloads.values()) >= 8:
+                        raise BlockingIOError('subtitle_download_limit')
+                    if admit is not None and not admit(len(body)):
+                        raise BlockingIOError('subtitle_download_limit')
+                    downloads[key] = downloads.get(key, 0) + 1
                     session['lastAccess'] = time.time()
                     # Retain the authorized file identity. Neither downloading
                     # nor selecting it grants paid work or proves playback.

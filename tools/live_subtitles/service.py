@@ -537,7 +537,27 @@ class BoundedHTTPServer(ThreadingHTTPServer):
     """Backpressure requests before spawning a thread, leaving capacity for I/O."""
     def __init__(self,*args,max_requests=32,**kwargs):
         self.request_slots=threading.BoundedSemaphore(max_requests)
+        # Full-file writes may block on a receiver. They cannot occupy every
+        # general slot needed by health, discovery and existing subtitle windows.
+        self.resource_slots=threading.BoundedSemaphore(min(4,max_requests//4))
+        self.resource_budget_lock=threading.Lock()
+        self.resource_budget_at=time.monotonic()
+        self.resource_budget_bytes=8*1024*1024.
         super().__init__(*args,**kwargs)
+
+    def claim_resource_bytes(self,size,*,now=None):
+        # A process-wide budget also bounds callers rotating session tokens.
+        # No address, user identity or request content is retained here.
+        if type(size) is not int or not 0<size<=8*1024*1024:return False
+        now=time.monotonic() if now is None else now
+        with self.resource_budget_lock:
+            if now<self.resource_budget_at:return False
+            self.resource_budget_bytes=min(8*1024*1024.,self.resource_budget_bytes+
+                (now-self.resource_budget_at)*(32*1024*1024/60))
+            self.resource_budget_at=now
+            if size>self.resource_budget_bytes:return False
+            self.resource_budget_bytes-=size
+            return True
 
     def process_request(self,request,client_address):
         if not self.request_slots.acquire(blocking=False):
@@ -568,10 +588,11 @@ def serve(hub, host, port, legacy_port=None):
             self.send_response(status); self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'public,max-age=60' if cache else 'no-store')
+            if status==429:self.send_header('Retry-After','5')
             self.end_headers()
             try:
                 self.wfile.write(data)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
                 pass
 
         def body(self):
@@ -656,10 +677,17 @@ def serve(hub, host, port, legacy_port=None):
                                                      clockRateVerified=bool(getattr(getattr(hub,'engine',None),'rate_verified',False)))).encode())
                 resource = re.fullmatch(r'/sessions/([a-f0-9]{32})/resources/([a-f0-9]{64})/([a-f0-9]{64})', path)
                 if resource and getattr(hub, 'client_only', False):
+                    if not self.server.resource_slots.acquire(blocking=False):
+                        return self.send(b'{"error":"subtitle_download_limit"}',status=429)
                     try:
-                        return self.send(hub.resource(*resource.groups()))
+                        return self.send(hub.resource(*resource.groups(),
+                            admit=self.server.claim_resource_bytes))
+                    except BlockingIOError:
+                        return self.send(b'{"error":"subtitle_download_limit"}',status=429)
                     except (KeyError, ValueError):
                         return self.send(b'{"error":"subtitle_resource_unavailable"}', status=404)
+                    finally:
+                        self.server.resource_slots.release()
                 match = re.fullmatch(r'/sessions/([a-f0-9]{32})', path)
                 if match:
                     query=parse_qs(urlsplit(self.path).query)

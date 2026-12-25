@@ -669,3 +669,116 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
                     self.assertIsNone(hub.ensure_translation(session))
                     self.assertIsNone(hub.response(token)['subtitleStatus']['translation'])
             self.assertFalse(getattr(hub, 'translation_jobs', {}))
+
+
+class ResourceDownloadBudgetTests(unittest.TestCase):
+    def test_same_immutable_file_allows_one_retry_then_rejects_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub=ClientResourceTests().hub(directory); token=ClientResourceTests().create(hub)
+            item=hub.response(token)['resourceManifest']['resources'][0]
+            first=hub.resource(token,item['id'],item['version'])
+            self.assertEqual(hub.resource(token,item['id'],item['version']),first)
+            with self.assertRaises(BlockingIOError):hub.resource(token,item['id'],item['version'])
+            self.assertEqual(hub.response(token)['subtitleStatus']['candidateCount'],1)
+            another=ClientResourceTests().create(hub)
+            self.assertEqual(hub.resource(another,item['id'],item['version']),first)
+
+    def test_parallel_same_file_never_exceeds_two_downloads(self):
+        import concurrent.futures
+        with tempfile.TemporaryDirectory() as directory:
+            hub=ClientResourceTests().hub(directory);token=ClientResourceTests().create(hub)
+            item=hub.response(token)['resourceManifest']['resources'][0]
+            def fetch(_):
+                try:hub.resource(token,item['id'],item['version']);return True
+                except BlockingIOError:return False
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                self.assertEqual(sum(pool.map(fetch,range(16))),2)
+
+    def test_global_budget_rejection_does_not_spend_the_viewers_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub=ClientResourceTests().hub(directory);token=ClientResourceTests().create(hub)
+            item=hub.response(token)['resourceManifest']['resources'][0]
+            with self.assertRaises(BlockingIOError):
+                hub.resource(token,item['id'],item['version'],admit=lambda size:False)
+            for _ in range(2):
+                self.assertTrue(hub.resource(token,item['id'],item['version'],admit=lambda size:True))
+
+    def test_global_byte_budget_is_bounded_and_refills_without_an_ip_table(self):
+        from service import BoundedHTTPServer
+        from http.server import BaseHTTPRequestHandler
+        server=BoundedHTTPServer(('127.0.0.1',0),BaseHTTPRequestHandler)
+        try:
+            start=server.resource_budget_at
+            self.assertTrue(server.claim_resource_bytes(8*1024*1024,now=start))
+            self.assertFalse(server.claim_resource_bytes(1,now=start))
+            self.assertTrue(server.claim_resource_bytes(2*1024*1024,now=start+4))
+            self.assertFalse(server.claim_resource_bytes(9*1024*1024,now=start+600))
+            self.assertTrue(server.claim_resource_bytes(8*1024*1024,now=start+601))
+            self.assertFalse(hasattr(server,'client_ips'))
+        finally:server.server_close()
+
+    def test_resource_slots_preserve_general_health_capacity(self):
+        from service import BoundedHTTPServer
+        from http.server import BaseHTTPRequestHandler
+        server=BoundedHTTPServer(('127.0.0.1',0),BaseHTTPRequestHandler,max_requests=8)
+        try:
+            acquired=0
+            while server.resource_slots.acquire(blocking=False):acquired+=1
+            self.assertGreater(acquired,0)
+            self.assertLess(acquired,8)
+            self.assertTrue(server.request_slots.acquire(blocking=False))
+            server.request_slots.release()
+            for _ in range(acquired):server.resource_slots.release()
+        finally:server.server_close()
+
+
+    def test_real_http_held_file_writes_leave_health_and_metadata_available(self):
+        import concurrent.futures
+        import threading
+        import urllib.request
+        import urllib.error
+        import service
+        with tempfile.TemporaryDirectory() as directory:
+            hub=ClientResourceTests().hub(directory)
+            first=ClientResourceTests().create(hub);second=ClientResourceTests().create(hub)
+            item=hub.response(first)['resourceManifest']['resources'][0]
+            ready=threading.Event();release=threading.Event();entered=threading.Condition()
+            held=[];servers=[];original=service.BoundedHTTPServer
+            def factory(address,handler):
+                send=handler.send
+                def held_send(self,data,*args,**kwargs):
+                    if '/resources/' in self.path and kwargs.get('status',200)==200:
+                        with entered:held.append(True);entered.notify_all()
+                        if not release.wait(5):raise AssertionError('fixture release timeout')
+                    return send(self,data,*args,**kwargs)
+                handler.send=held_send
+                server=original(address,handler,max_requests=8)
+                servers.append(server);ready.set();return server
+            with patch.object(service,'BoundedHTTPServer',side_effect=factory):
+                thread=threading.Thread(target=service.serve,args=(hub,'127.0.0.1',0),daemon=True)
+                thread.start();self.assertTrue(ready.wait(3));server=servers[0]
+                base='http://127.0.0.1:%s'%server.server_address[1]
+                def fetch(token):
+                    url=base+'/sessions/'+token+'/resources/'+item['id']+'/'+item['version']
+                    with urllib.request.urlopen(url,timeout=4) as response:return response.read()
+                try:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                        jobs=[pool.submit(fetch,token) for token in (first,second)]
+                        try:
+                            with entered:self.assertTrue(entered.wait_for(lambda:len(held)==2,timeout=3))
+                            with urllib.request.urlopen(base+'/health',timeout=1) as response:
+                                self.assertEqual(response.status,200)
+                            with urllib.request.urlopen(base+'/sessions/'+first,timeout=1) as response:
+                                self.assertEqual(json.load(response)['subtitleStatus']['candidateCount'],1)
+                            with self.assertRaises(urllib.error.HTTPError) as error:fetch(second)
+                            self.assertEqual(error.exception.code,429)
+                            self.assertEqual(error.exception.headers['Retry-After'],'5')
+                            self.assertEqual(error.exception.read(),b'{"error":"subtitle_download_limit"}')
+                        finally:release.set()
+                        for job in jobs:self.assertEqual(hashlib.sha256(job.result(3)).hexdigest(),item['version'])
+                    # A concurrency rejection did not spend the normal retry.
+                    self.assertEqual(hashlib.sha256(fetch(first)).hexdigest(),item['version'])
+                    with self.assertRaises(urllib.error.HTTPError) as error:fetch(first)
+                    self.assertEqual(error.exception.code,429)
+                finally:
+                    release.set();server.shutdown();server.server_close();thread.join(3)

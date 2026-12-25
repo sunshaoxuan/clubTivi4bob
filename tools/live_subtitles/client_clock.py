@@ -4,7 +4,9 @@ All observations are scoped to one viewer clock. The shared film cache contains
 subtitle resources only. A new asset/epoch always needs fresh acoustic evidence.
 """
 from concurrent.futures import CancelledError, TimeoutError
+from collections import OrderedDict
 import hashlib
+import json
 import math
 import re
 from pathlib import Path
@@ -19,7 +21,7 @@ from subtitle_cache import CachedCues, RETRY_TTL
 from resource_limits import DISCOVERY, DiscoveryDeferred, clock_event, workspace
 from subtitle_ai import CHINESE, TARGET_NAMES
 from subtitle_edition import (track_fingerprint, translation_fingerprint, rebase_translation,
-                              source_language, source_track)
+                              source_language, source_track, timing_evidence)
 from subtitle_catalog import discover, LANGUAGES, SOURCE_LANGUAGES
 from subtitle_variants import SubtitleVariants, UNCHANGED
 from service import reviewed_pilot_source
@@ -36,6 +38,109 @@ def finite(value, low, high):
 TRANSLATION_SLOTS = threading.BoundedSemaphore(2)
 DISCOVERY_BACKPRESSURE_SECONDS = 5
 FILM_PROGRESS = .81
+RESOURCE_TIMELINE_FEATURE = 'resourceTimelineV1'
+RESOURCE_EXPORT_LIMIT = 2 * 1024 * 1024
+_RESOURCE_EXPORTS = OrderedDict()
+_RESOURCE_EXPORT_LOCK = threading.RLock()
+
+
+def export_resource(programme_key, identity, candidate, languages, catalog, permitted,
+                    *, related=(), acoustic_language=None, pinned=None):
+    """Export an explicitly delivery-approved file, never a playback clock.
+
+    The permission belongs to the admitted resource, not its public URL or a
+    successful acoustic match. No provider, origin URL or account data is sent.
+    """
+    spoken = source_language(candidate)
+    original = source_track(candidate)
+    facts = candidate.get('provenance', {}).get(spoken, {})
+    imdb = identity.get('imdbId') if isinstance(identity, dict) else None
+    if (not original or not re.fullmatch(r'tt[0-9]{7,10}', imdb or '')
+            or not identity.get('identityEvidence')
+            or not permitted(identity, candidate, spoken)
+            or facts.get('generated') or facts.get('imdbId') not in (None, imdb)):
+        return None
+    reference = track_fingerprint(original)
+    selected = [(spoken, original, candidate)]
+    pool = related or (candidate,)
+    def choose(language, acoustic=False):
+        options = []
+        for owner in pool:
+            base = source_track(owner)
+            source = owner.get('provenance', {}).get(spoken, {})
+            cues = owner.get('tracks', {}).get(language)
+            policy = owner.get('provenance', {}).get(language, {})
+            if (source_language(owner) != spoken or not base or source.get('generated')
+                    or source.get('imdbId') not in (None, imdb)
+                    or track_fingerprint(base) != reference or not cues
+                    or policy.get('imdbId') not in (None, imdb)
+                    or acoustic and policy.get('generated')
+                    or not permitted(identity, owner, language)
+                    or language != spoken and not timing_evidence(base, cues, source, policy)):
+                continue
+            choice = catalog.track(owner, language)
+            options.append((bool(pinned and choice and choice['id'] == pinned),
+                            not bool(policy.get('generated')), cues, owner))
+        if not options:
+            return
+        _, _, cues, owner = max(options, key=lambda row: row[:2])
+        generated = bool(owner.get('provenance', {}).get(language, {}).get('generated'))
+        if any(tag == language and bool(row.get('provenance', {}).get(tag, {}).get('generated')) == generated
+               for tag, _, row in selected):
+            return
+        if len(selected) < 3:
+            selected.append((language, cues, owner))
+    if acoustic_language:
+        choose(acoustic_language, acoustic=True)
+    for language in languages:
+        choose(language)
+    metadata = []
+    for language, cues, owner in selected:
+        choice = catalog.track(owner, language)
+        metadata.append((language, track_fingerprint(cues), choice['id'] if choice else None,
+                         bool(owner.get('provenance', {}).get(language, {}).get('generated'))))
+    resource_id = hashlib.sha256(json.dumps([programme_key, imdb, spoken, reference]).encode()).hexdigest()
+    cache_key = (resource_id, tuple(metadata))
+    with _RESOURCE_EXPORT_LOCK:
+        existing = _RESOURCE_EXPORTS.get(cache_key)
+        if existing is not None:
+            _RESOURCE_EXPORTS.move_to_end(cache_key)
+            return existing
+    tracks = []
+    for (language, cues, owner), (_, fingerprint, variant, generated) in zip(selected, metadata):
+        if not 3 <= len(cues) <= 20000:
+            return None
+        rows = []
+        previous = -1
+        for cue in cues:
+            start, end, text = cue['start'], cue['end'], cue['text']
+            if (not isinstance(text, str) or not 0 < len(text) <= 8192
+                    or any(ord(c) < 32 and c not in '\n\t' for c in text)
+                    or isinstance(start, bool) or isinstance(end, bool)
+                    or not isinstance(start, (int, float)) or not isinstance(end, (int, float))
+                    or not math.isfinite(start) or not math.isfinite(end)
+                    or not 0 <= start < end <= 43200 or start < previous):
+                return None
+            previous = start
+            rows.append(dict(index=cue['index'], start=start, end=end, text=text))
+        tracks.append(dict(language=language, variantId=variant,
+            version=fingerprint, alignmentReference=owner is candidate and language == spoken and len(tracks) == 0,
+            generated=generated, cues=rows))
+    body = json.dumps(dict(schemaVersion=1, programmeKey=programme_key, imdbId=imdb,
+        id=resource_id, sourceLanguage=spoken, referenceVersion=reference, tracks=tracks),
+        ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+    if len(body) > RESOURCE_EXPORT_LIMIT:
+        return None
+    descriptor = dict(id=resource_id, version=hashlib.sha256(body).hexdigest(),
+        sourceLanguage=spoken, referenceVersion=reference, bytes=len(body),
+        variantIds=[track['variantId'] for track in tracks if track['variantId']],
+        languages=list(dict.fromkeys(tag for tag, _, _ in selected)), identityVerified=True, deliveryAllowed=True)
+    result = (descriptor, body)
+    with _RESOURCE_EXPORT_LOCK:
+        _RESOURCE_EXPORTS[cache_key] = result
+        while len(_RESOURCE_EXPORTS) > 8 or sum(len(value[1]) for value in _RESOURCE_EXPORTS.values()) > 8 * 1024 * 1024:
+            _RESOURCE_EXPORTS.popitem(last=False)
+    return result
 
 
 def accumulate_fragments(session, candidate, cues, fragments, end, rate):
@@ -261,7 +366,12 @@ class TextHub:
                 self.deferred_until = self.last_discovery + DISCOVERY_BACKPRESSURE_SECONDS
             self.event('subtitle_discovery_deferred', language=language, reason=str(error))
     def ensure_translation(self, session):
-        """Schedule outside playback/HTTP work, once the film clock is proven."""
+        """Keep paid work behind the existing server-verified playback path."""
+        # Resource viewing/derived-output rights do not authorize spending. This
+        # anonymous protocol has no trusted caller quota or server playback proof.
+        # Existing, separately permitted translated files still export normally.
+        if session.get('resourceTimelineRequested', session.get('localResources')):
+            return None
         cache=getattr(self,'cache',None);ai=getattr(cache,'ai',None)
         language=session.get('language');reference=session.get('reference')
         identity=getattr(self,'resource_identity',None)
@@ -291,7 +401,8 @@ class TextHub:
         programme=dict(identity)
         jobs[key]=dict(running=True,finished=0)
         def needs_translation(viewer):
-            if (viewer.get('language')!=language or viewer.get('programmeKey')!=key[0]
+            if (viewer.get('resourceTimelineRequested', viewer.get('localResources'))
+                    or viewer.get('language')!=language or viewer.get('programmeKey')!=key[0]
                     or viewer.get('lastAccess',0)<=time.time()-120):return False
             current=viewer.get('reference') or viewer.get('lastMatchedReference')
             if not current or translation_fingerprint(source_track(current) or [])!=fingerprint:return False
@@ -305,7 +416,8 @@ class TextHub:
         last_priority=[session.get('rate',1)*(session.get('lastWindow') or {}).get('end',0)+(session.get('intercept') or 0)]
         def priority():
             latest=next((viewer for viewer in self.sessions.copy().values()
-                         if viewer.get('language')==language and not viewer.get('ad')
+                         if not viewer.get('resourceTimelineRequested', viewer.get('localResources'))
+                         and viewer.get('language')==language and not viewer.get('ad')
                          and viewer.get('reference') and translation_fingerprint(source_track(viewer['reference']) or [])==fingerprint
                          and viewer.get('intercept') is not None),None)
             if latest is not None:
@@ -487,9 +599,108 @@ class TextHub:
             if 'clientClockV1' not in features or not self.valid_context(source,context) or language not in LANGUAGES:raise ValueError('client_clock_required')
             if len(self.sessions)>=32:raise RuntimeError('pilot_capacity')
             token=uuid.uuid4().hex
-            self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={})
+            requested=RESOURCE_TIMELINE_FEATURE in features
+            configured=getattr(getattr(self,'cache',None),'client_delivery_configured',None)
+            # Negotiate once. Explicit denial, revocation or a later missing
+            # policy never downgrades an already-created raw-resource session.
+            resources=requested and (not callable(configured) or configured() is not False)
+            self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=resources,resourceTimelineRequested=requested)
             if hasattr(self,'requested_languages'):self.fetch_subtitles(language)
             return token
+    def resource_exports(self, session):
+        identity = getattr(self, 'resource_identity', None)
+        previous = session.pop('resourceReference', None)
+        # A public route and a resolved movie title do not prove what is airing.
+        # Only the server guide's current record can authorize a full file.
+        # Player EPG hints still seed discovery through their legacy path.
+        authoritative = (isinstance(identity, dict)
+            and self.programme.get('contextKind') is None
+            and identity.get('contextKind') is None
+            and not self.programme['key'].startswith('player-epg:')
+            and identity.get('key') == self.programme['key']
+            and all(isinstance(self.programme.get(field), str)
+                    and 0 < len(self.programme[field]) <= 256
+                    and identity.get(field) == self.programme[field]
+                    for field in ('catalogChannelId', 'programmeSourceId'))
+            and all(type(self.programme.get(field)) in (int, float)
+                    and math.isfinite(self.programme[field])
+                    and identity.get(field) == self.programme[field]
+                    for field in ('startUtc', 'stopUtc'))
+            and self.programme['startUtc'] <= time.time() < self.programme['stopUtc'])
+        if (not session.get('localResources') or session['programmeKey'] != self.programme['key']
+                or not authoritative
+                or not self.valid_context(session['source'], None)
+                or getattr(self, 'resource_identity_programme', None) != self.programme['key']):
+            return []
+        result = []
+        permitted = getattr(getattr(self, 'cache', None), 'client_delivery_allowed', None)
+        if not callable(permitted):
+            return []
+        catalog = self.variant_catalog()
+        for candidate in self.candidates or []:
+            pinned = session.get('variantId')
+            if pinned and not catalog.supports(candidate, pinned):
+                continue
+            alternate = {'zh-CN': 'zh-TW', 'zh-TW': 'zh-CN'}.get(session['language'])
+            languages = tuple(language for language in LANGUAGES if
+                (catalog.track(candidate, language) or {}).get('id') == pinned) if pinned else (
+                    (session['language'],) + ((alternate,) if alternate else ()) + ('en',))
+            hint = session.get('resourceAudioLanguage')
+            languages = ((hint,) if hint else ()) + languages
+            item = export_resource(self.programme['key'], identity, candidate,
+                                   languages, catalog, permitted,
+                                   related=self.candidates, acoustic_language=hint, pinned=pinned)
+            if not item:
+                continue
+            existing = next((i for i, row in enumerate(result) if row[0]['id'] == item[0]['id']), None)
+            def rank(descriptor):
+                return (bool(pinned and pinned in descriptor['variantIds']),
+                        session['language'] in descriptor['languages'], len(descriptor['languages']))
+            if existing is not None:
+                # Identical source cues are one edition. Keep its richer,
+                # separately permitted display tracks instead of first-wins.
+                if rank(item[0]) > rank(result[existing][0]):
+                    result[existing] = (*item, candidate)
+            elif len(result) < 3:
+                result.append((*item, candidate))
+        authorized = [row[2] for row in result]
+        if authorized:
+            session['resourceReference'] = next((row for row in authorized if row is previous), authorized[0])
+        else:
+            session.pop('resourceReference', None)
+        return result
+
+    def set_audio_language(self, token, language):
+        if language not in SOURCE_LANGUAGES:
+            raise ValueError('unsupported_audio_language')
+        with self.lock:
+            session = self.sessions[token]
+            if not session.get('localResources'):
+                raise ValueError('resource_protocol_required')
+            # A language hint changes requested metadata only. It never grants
+            # identity, download/translation rights, or a playback clock.
+            session['resourceAudioLanguage'] = language
+
+    def resource(self, token, resource_id, version, *, admit=None):
+        with self.lock:
+            session = self.sessions[token]
+            for descriptor, body, candidate in self.resource_exports(session):
+                if descriptor['id'] == resource_id and descriptor['version'] == version:
+                    downloads = session.setdefault('resourceDownloads', {})
+                    key = (resource_id, version)
+                    # One normal fetch and one interrupted-transfer retry.
+                    # Keep the whole viewer's immutable-version history bounded.
+                    if downloads.get(key, 0) >= 2 or sum(downloads.values()) >= 8:
+                        raise BlockingIOError('subtitle_download_limit')
+                    if admit is not None and not admit(len(body)):
+                        raise BlockingIOError('subtitle_download_limit')
+                    downloads[key] = downloads.get(key, 0) + 1
+                    session['lastAccess'] = time.time()
+                    # Retain the authorized file identity. Neither downloading
+                    # nor selecting it grants paid work or proves playback.
+                    session['resourceReference'] = candidate
+                    return body
+            raise KeyError('subtitle_resource_unavailable')
     def variant_catalog(self):
         catalog = getattr(self, 'variants', None)
         if catalog is None or catalog.candidates is not self.candidates:
@@ -583,6 +794,10 @@ class TextHub:
         with self.lock:
             session=self.sessions[token]
             if not self.valid_context(data.get('source'),data.get('programme')) or data.get('programmeKey')!=self.programme['key']:raise ValueError('stale_programme')
+            if session.get('localResources'):
+                if data.get('words'):
+                    raise ValueError('local_alignment_required')
+                return
             epoch=data.get('epoch');asset=data.get('asset');ad=data.get('ad')
             if not isinstance(epoch,int) or isinstance(epoch,bool) or not 0<=epoch<1e9 or not isinstance(asset,str) or not 1<=len(asset)<=512 or not isinstance(ad,bool):raise ValueError('invalid_epoch')
             start=finite(data.get('start'),0,86400*14);end=finite(data.get('end'),start,start+40)
@@ -950,6 +1165,7 @@ class TextHub:
                 # A delayed audio request cannot undo the picker selection.
                 return
             if language != session['language']:
+                session.pop('resourceReference', None)
                 session['language'] = language
                 if hasattr(self, 'requested_languages'):
                     self.fetch_subtitles(language)
@@ -963,6 +1179,7 @@ class TextHub:
                 variant = None
             if variant == session.get('variantId'):
                 return
+            session.pop('resourceReference', None)
             session['variantId'] = variant
             if not variant:
                 return
@@ -1047,6 +1264,10 @@ class TextHub:
             current = valid and session['programmeKey'] == self.programme['key']
             translation=None
             if current:
+                if session.get('localResources'):
+                    # A cache hit performs no GET. Retain its independently
+                    # authorized file identity, without paid-work authority.
+                    self.resource_exports(session)
                 self.refresh_reference_languages(session)
                 translation=self.ensure_translation(session)
             catalog = self.variant_catalog()
@@ -1092,12 +1313,26 @@ class TextHub:
             if valid and retry_after:
                 status['discoveryDeferred'] = True
                 status['retryAfterSeconds'] = retry_after
-            return dict(audioLanguageV1=True,
+            response = dict(audioLanguageV1=True,
                         transportClockVerified=bool(session.get('transportAt') and time.time()-session['transportAt']<=15
                                                     and reference and not session.get('ad')),
                         session=token, source=session['source'], clientClock=True, playbackReady=False,
                         playbackUrl=session['source'], programmeKey=self.programme['key'], programme=self.programme,
                         mediaClockOrigin=0, subtitleStatus=status, windows=self.visible_windows(session) if current else [])
+            if session.get('localResources'):
+                exported = self.resource_exports(session) if current else []
+                response['resourceTimelineV1'] = True
+                response['resourceManifest'] = dict(programmeKey=self.programme['key'],
+                    state='available' if exported else 'pending' if self.candidates is None else 'unavailable',
+                    resources=[item[0] for item in exported])
+                if pinned:
+                    status['activeVariantId'] = pinned if any(
+                        pinned in item[0]['variantIds'] for item in exported) else None
+                response['windows'] = []
+            elif session.get('resourceTimelineRequested'):
+                response['resourceTimelineV1'] = False
+                response['resourceTimelineStatus'] = 'not_configured'
+            return response
 
     def guide_failed(self,error):
         with self.lock:

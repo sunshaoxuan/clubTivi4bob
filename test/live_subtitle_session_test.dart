@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:clubtivi/features/player/live_subtitle_session.dart';
 import 'package:clubtivi/features/player/native_subtitle_selection.dart';
+import 'package:clubtivi/features/player/client_subtitle_runtime.dart';
 
 class _Streams extends Fake implements PlayerStream {
   @override
@@ -20,6 +22,8 @@ class _Streams extends Fake implements PlayerStream {
 
 class _Player extends Fake implements Player {
   @override
+  PlatformPlayer? get platform => null;
+  @override
   PlayerState state = const PlayerState(
     position: Duration(seconds: 1),
     playing: true,
@@ -31,6 +35,80 @@ class _Player extends Fake implements Player {
 }
 
 void main() {
+  for (final mode in ['ready', 'missing_tools', 'missing_context']) {
+    test('reviewed local movie uses resource protocol: $mode', () async {
+      await ClientSubtitleRuntime.initialize();
+      final previous = (
+        ClientSubtitleRuntime.asr,
+        ClientSubtitleRuntime.remux,
+        ClientSubtitleRuntime.model,
+      );
+      ClientSubtitleRuntime.asr = mode == 'missing_tools' ? null : 'unused';
+      ClientSubtitleRuntime.remux = mode == 'missing_tools' ? null : 'unused';
+      ClientSubtitleRuntime.model = mode == 'missing_tools' ? null : 'unused';
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      const source =
+          'https://romance-rakuten-tv-uk.fast.rakuten.tv/'
+          'v1/master/fixture/production-LiveChannel-6076/master.m3u8';
+      final programme = <String, Object?>{
+        'key': 'synthetic-programme',
+        'title': 'Synthetic Movie',
+        'imdbId': 'tt1234567',
+        'stopUtc': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
+      };
+      final paths = <String>[];
+      server.listen((request) async {
+        paths.add(request.uri.path);
+        final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+        if (request.uri.path == '/client/sessions') {
+          expect(body['features'], contains('resourceTimelineV1'));
+          expect(body['programme'], programme);
+        }
+        request.response
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'session': '1' * 32,
+              'source': source,
+              'programme': programme,
+              'programmeKey': programme['key'],
+              'resourceTimelineV1': true,
+              'windows': [],
+              'resourceManifest': {'state': 'pending', 'resources': []},
+            }),
+          );
+        await request.response.close();
+      });
+      final player = _Player();
+      final selection = NativeSubtitleSelection(player);
+      final session = LiveSubtitleSession(
+        player,
+        selection,
+        serviceEndpoint: 'http://127.0.0.1:${server.port}/',
+        programmeLookup: (_) async =>
+            mode == 'missing_context' ? null : programme,
+      )..segmentAt = (_) => null;
+      addTearDown(() async {
+        await session.dispose();
+        await selection.dispose();
+        await server.close(force: true);
+        ClientSubtitleRuntime.asr = previous.$1;
+        ClientSubtitleRuntime.remux = previous.$2;
+        ClientSubtitleRuntime.model = previous.$3;
+      });
+      expect(await session.prepare(source), source);
+      for (var i = 0; i < 50 && paths.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(
+        paths,
+        mode == 'missing_tools'
+            ? isEmpty
+            : contains(mode == 'ready' ? '/client/sessions' : '/sessions'),
+      );
+      expect(session.text.value, isEmpty);
+    });
+  }
   test(
     'warming optional media keeps the original provider and no captions',
     () async {

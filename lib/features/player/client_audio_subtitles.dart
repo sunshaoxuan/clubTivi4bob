@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart';
@@ -14,6 +15,8 @@ import 'client_subtitle_runtime.dart';
 import 'client_audio_window.dart';
 import 'client_audio_language_hint.dart';
 import 'live_subtitle_timeline.dart';
+import 'local_subtitle_resources.dart';
+import 'local_subtitle_alignment.dart';
 import 'subtitle_policy.dart';
 import 'subtitle_preferences.dart';
 import 'subtitle_programme_context.dart';
@@ -23,12 +26,19 @@ import 'offline_asr_policy.dart';
 
 class _ObservationRejected implements Exception {}
 
+class _SubtitleAccessRefused implements Exception {}
+
 class _ProgrammeRejected implements Exception {
   const _ProgrammeRejected();
 }
 
-/// One local decoder tap and offline ASR worker per viewing session. Only text
-/// observations cross the service boundary; video and PCM stay on the device.
+class _ResourceAdmissionDeferred implements Exception {
+  const _ResourceAdmissionDeferred(this.seconds);
+  final int seconds;
+}
+
+/// One local decoder tap and offline ASR worker per viewing session. Resource-first sessions keep alignment on the device; legacy sessions
+/// send text observations. Video and PCM always stay on the device.
 class ClientAudioSubtitles {
   ClientAudioSubtitles(
     this.player,
@@ -37,8 +47,10 @@ class ClientAudioSubtitles {
     required this.onChanged,
     this.programmeLookup,
     http.Client? client,
+    LocalSubtitleResourceCache? resourceCache,
     required ValueNotifier<SubtitleVariantOptions> variantOptions,
   }) : _client = client ?? http.Client(),
+       _resourceCache = resourceCache ?? LocalSubtitleResourceCache.shared,
        _variants = SubtitleVariantSelection(
          variantOptions,
          SubtitlePreferences.instance.language.tag,
@@ -50,6 +62,11 @@ class ClientAudioSubtitles {
   final SubtitleProgrammeLookup? programmeLookup;
   final SubtitleVariantSelection _variants;
   bool get hasPinnedVariant => _variants.hasPin;
+  bool get usesLocalResourceTimeline => _resourceProtocol;
+  bool get hasDownloadedSubtitleResources => _resourceAlignment.hasResources;
+  bool get recognitionStarted => _recognitionStarted;
+  LocalAlignmentProof? get localResourceAlignmentProof =>
+      _resourceAlignment.proof;
   static int _nextLabel = 0;
   final label = 'bobtv_pcm_${_nextLabel++}';
   static bool get supported => ClientSubtitleRuntime.available;
@@ -82,14 +99,30 @@ class ClientAudioSubtitles {
       _recognizing = false,
       _active = false;
   bool _recognitionStarted = false;
+  int _workerGeneration = 0;
   bool _attached = false, _workerFailed = false, _clockAvailable = true;
   bool _transportLocked = false;
   double _localSubtitleOffset = 0;
   bool _localAlignmentActive = false;
+  bool _resourceProtocol = false, _resourceNegotiated = false;
+  bool _resourceLoading = false, _resourceRenewing = false;
+  bool _resourceSessionRejected = false;
+  int _resourceGeneration = 0;
+  String? _resourceSignature, _resourceProofSignature, _resourceAudioLanguage;
+  Timer? _resourceAdmissionRetry;
+  String? _resourceAdmissionSignature;
+  int _resourceAdmissionRetries = 0;
+  final _terminalResourceVersions = <String>{};
+  String _resourceState = 'pending';
+  final _resourceAlignment = LocalSubtitleAlignment();
+  final LocalSubtitleResourceCache _resourceCache;
+  List<DownloadedSubtitleResource> _downloadedResources = [];
 
   void _clearLocalAlignment() {
     _localAlignmentActive = false;
     _localSubtitleOffset = 0;
+    _resourceAlignment.clearClock();
+    _resourceProofSignature = null;
   }
 
   bool _audioLanguageSupported = false;
@@ -126,6 +159,7 @@ class ClientAudioSubtitles {
       player.platform is NativePlayer ? player.platform as NativePlayer : null;
   Future<void> start(String source, Map<String, Object?>? programme) async {
     if (_disposed) return;
+    _cancelResourceAdmissionRetry();
     _startupRetry?.cancel();
     _usesPlayerGuide =
         _usesPlayerGuide || programme?['contextKind'] == 'player-epg-v1';
@@ -133,6 +167,7 @@ class ClientAudioSubtitles {
       await _start(source, programme);
       _startupFailures = 0;
     } catch (error) {
+      _cancelResourceAdmissionRetry();
       _timer?.cancel();
       _poll?.cancel();
       final worker = _worker;
@@ -149,6 +184,11 @@ class ClientAudioSubtitles {
       _directory = null;
       _session = null;
       if (_disposed) return;
+      if (error is _SubtitleAccessRefused) {
+        _resourceSessionRejected = true;
+        _rejectResources();
+        rethrow;
+      }
       if (error is _ProgrammeRejected) {
         phase = SubtitlePhase.programmeUnavailable;
         onChanged();
@@ -203,19 +243,24 @@ class ClientAudioSubtitles {
       const Duration(seconds: 5),
       (_) => unawaited(_refresh()),
     );
-    await _startRecognitionIfReady();
+    if (!_resourceProtocol) await _startRecognitionIfReady();
   }
 
   Future<void> _startRecognitionIfReady() async {
     if (_disposed ||
         _recognitionStarted ||
-        _variants.options.value.candidates.isEmpty) {
+        (_resourceProtocol
+            ? !_resourceAlignment.hasResources
+            : !_variants.hasResources)) {
       return;
     }
     _recognitionStarted = true;
+    final generation = _workerGeneration;
     try {
-      if (_clockAvailable) await _launchWorker();
-      if (_disposed) return;
+      if (_clockAvailable) await _launchWorker(generation);
+      if (_disposed || generation != _workerGeneration) return;
+      _workerFailed = false;
+      _recoveryTimedOut = false;
       _timer = Timer.periodic(
         const Duration(milliseconds: 100),
         (_) => unawaited(_tick()),
@@ -229,27 +274,30 @@ class ClientAudioSubtitles {
         'audioUploaded': false,
       });
     } catch (_) {
-      await _abortRecognitionStartup();
-      _recognitionStarted = false;
+      if (generation == _workerGeneration) await _abortRecognitionStartup();
       rethrow;
     }
   }
 
   Future<void> _abortRecognitionStartup() async {
+    _workerGeneration++;
+    _workerRetry?.cancel();
+    _workerRetry = null;
+    _recognitionStarted = false;
     _timer?.cancel();
     _timer = null;
-    final worker = _worker;
+    final worker = _worker, lines = _lines, directory = _directory;
     _worker = null;
-    worker?.kill();
-    await _lines?.cancel();
     _lines = null;
+    _directory = null;
+    worker?.kill();
+    await lines?.cancel();
     try {
       await worker?.exitCode.timeout(const Duration(seconds: 2));
     } catch (_) {}
     try {
-      await _directory?.delete(recursive: true);
+      await directory?.delete(recursive: true);
     } catch (_) {}
-    _directory = null;
   }
 
   Future<Map<String, dynamic>> _openSession(
@@ -261,7 +309,7 @@ class ClientAudioSubtitles {
           'source': _source,
           'programme': context,
           'language': request.query['language'],
-          'features': ['clientClockV1'],
+          'features': ['clientClockV1', 'resourceTimelineV1'],
         });
     try {
       return await open(programme);
@@ -278,13 +326,17 @@ class ClientAudioSubtitles {
     }
   }
 
-  Future<void> _launchWorker() async {
+  Future<void> _launchWorker([int? expectedGeneration]) async {
+    final generation = expectedGeneration ?? _workerGeneration;
     _coldRecognition = true;
-    _directory = await Directory.systemTemp.createTemp('bobtv-client-asr-');
-    if (_disposed) {
-      await _directory?.delete(recursive: true);
+    final directory = await Directory.systemTemp.createTemp(
+      'bobtv-client-asr-',
+    );
+    if (_disposed || generation != _workerGeneration) {
+      await directory.delete(recursive: true);
       return;
     }
+    _directory = directory;
     if (Platform.isIOS) {
       _workerModel = 'AppleOnDeviceSpeech';
       return;
@@ -293,8 +345,14 @@ class ClientAudioSubtitles {
     final worker = await Process.start(ClientSubtitleRuntime.asr!, [
       _modelPath!,
     ]);
-    if (_disposed) {
+    if (_disposed || generation != _workerGeneration) {
       worker.kill();
+      try {
+        await worker.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {}
+      try {
+        await directory.delete(recursive: true);
+      } catch (_) {}
       return;
     }
     _worker = worker;
@@ -351,6 +409,8 @@ class ClientAudioSubtitles {
     if (_disposed ||
         !_clockAvailable ||
         _session == null ||
+        (_resourceProtocol &&
+            (!_resourceAlignment.hasResources || _resourceSessionRejected)) ||
         _workerRetry?.isActive == true) {
       return;
     }
@@ -358,29 +418,37 @@ class ClientAudioSubtitles {
     AppDiagnostics.instance.log('client_asr_restart_scheduled', {
       'delaySeconds': delay,
     });
+    final generation = _workerGeneration;
     _workerRetry = Timer(Duration(seconds: delay), () async {
       _workerRetry = null;
-      if (_disposed || !_clockAvailable) return;
-      final previous = _worker;
+      if (_disposed || !_clockAvailable || generation != _workerGeneration) {
+        return;
+      }
+      final previous = _worker, lines = _lines, directory = _directory;
       _worker = null;
-      previous?.kill();
-      await _lines?.cancel();
       _lines = null;
+      _directory = null;
+      previous?.kill();
+      await lines?.cancel();
       try {
         await previous?.exitCode.timeout(const Duration(seconds: 2));
       } catch (_) {}
       try {
-        await _directory?.delete(recursive: true);
+        await directory?.delete(recursive: true);
       } catch (_) {}
-      _directory = null;
+      if (_disposed || generation != _workerGeneration) return;
       // Decoder capture has its own lifetime. A recognition timeout must not
       // discard dialogue captured while the ASR worker was restarting.
       try {
-        await _launchWorker();
-        if (_disposed || !_clockAvailable) {
-          _worker?.kill();
+        await _launchWorker(generation);
+        if (_disposed || !_clockAvailable || generation != _workerGeneration) {
           return;
         }
+        _recognitionStarted = true;
+        _timer ??= Timer.periodic(
+          const Duration(milliseconds: 100),
+          (_) => unawaited(_tick()),
+        );
         _workerFailed = false;
         _recoveryTimedOut = false;
         AppDiagnostics.instance.log('client_asr_restarted', {
@@ -412,6 +480,9 @@ class ClientAudioSubtitles {
         'status': response.statusCode,
         'operation': path.contains('observations') ? 'observations' : 'session',
       });
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw _SubtitleAccessRefused();
+      }
       if (path == 'sessions' && response.statusCode == 404) {
         final error = jsonDecode(response.body);
         if (error is Map &&
@@ -459,6 +530,11 @@ class ClientAudioSubtitles {
   }
 
   void _selectionChanged() {
+    _cancelResourceAdmissionRetry();
+    _resourceGeneration++;
+    _resourceSignature = null;
+    _downloadedResources = [];
+    _resourceAlignment.reject();
     _timeline = null;
     _clearLocalAlignment();
     _transportLocked = false;
@@ -471,7 +547,7 @@ class ClientAudioSubtitles {
 
   Future<void> _refresh() async {
     final session = _session;
-    if (_disposed || session == null) return;
+    if (_disposed || session == null || _resourceSessionRejected) return;
     if (_polling) {
       _queuedRefresh = true;
       return;
@@ -507,7 +583,13 @@ class ClientAudioSubtitles {
           .get(
             endpoint
                 .resolve('sessions/$session')
-                .replace(queryParameters: request.query),
+                .replace(
+                  queryParameters: {
+                    ...request.query,
+                    if (_resourceProtocol && _resourceAudioLanguage != null)
+                      'audioLanguage': _resourceAudioLanguage!,
+                  },
+                ),
           )
           .timeout(const Duration(seconds: 5));
       downloadedBytes += response.bodyBytes.length;
@@ -521,6 +603,11 @@ class ClientAudioSubtitles {
           request,
           acknowledgesRequest: true,
         );
+      } else if (_resourceProtocol &&
+          (response.statusCode == 401 || response.statusCode == 403)) {
+        _resourceSessionRejected = true;
+        _poll?.cancel();
+        _rejectResources();
       } else if (response.statusCode == 404) {
         final next = _usesPlayerGuide && _source != null
             ? await _currentPlayerProgramme(_source!)
@@ -552,11 +639,19 @@ class ClientAudioSubtitles {
     Map<String, Object?>? next,
   ) async {
     if (_disposed || session != _session) return;
+    _cancelResourceAdmissionRetry();
     _variants.renewSession();
     final replacement = _variants.request;
     final body = await _openSession(next, replacement);
     if (_disposed || session != _session) return;
     _session = body['session'] as String;
+    _cancelResourceAdmissionRetry();
+    _resourceGeneration++;
+    _resourceNegotiated = false;
+    _resourceAudioLanguage = null;
+    _resourceSignature = null;
+    _resourceAlignment.reject();
+    _downloadedResources = [];
     _playerProgrammeStale = false;
     _epoch++;
     _chunks.clear();
@@ -578,6 +673,52 @@ class ClientAudioSubtitles {
         _playerProgrammeStale ||
         (body['session'] != _session && _session != null) ||
         !_variants.isCurrent(request)) {
+      return;
+    }
+    if (body['resourceTimelineV1'] == true &&
+        (body['source'] != _source ||
+            body['programme'] is! Map ||
+            body['programmeKey'] != (body['programme'] as Map)['key'])) {
+      _rejectResources();
+      return;
+    }
+    if (_resourceProtocol &&
+        _resourceNegotiated &&
+        _programme != null &&
+        body['programme'] is Map &&
+        (body['programme'] as Map)['key'] != _programme!['key']) {
+      _rejectResources();
+      if (!_resourceRenewing && _session != null) {
+        _resourceRenewing = true;
+        final previousSession = _session!;
+        unawaited(() async {
+          try {
+            final next = _usesPlayerGuide && _source != null
+                ? await _currentPlayerProgramme(_source!)
+                : null;
+            if (!_usesPlayerGuide || next != null) {
+              await _renewProgramme(previousSession, next);
+            }
+          } catch (_) {
+          } finally {
+            _resourceRenewing = false;
+          }
+        }());
+      }
+      phase = SubtitlePhase.programmeUnavailable;
+      onChanged();
+      return;
+    }
+    if (!_resourceNegotiated) {
+      _resourceProtocol = body['resourceTimelineV1'] == true;
+      _resourceNegotiated = true;
+      if (!_resourceProtocol) {
+        AppDiagnostics.instance.log('client_subtitle_legacy_fallback', {
+          'resourceProtocolAvailable': false,
+        });
+      }
+    } else if (_resourceProtocol && body['resourceTimelineV1'] != true) {
+      _rejectResources();
       return;
     }
     _audioLanguageSupported = body['audioLanguageV1'] == true;
@@ -629,7 +770,7 @@ class ClientAudioSubtitles {
     _languages = (status?['availableLanguages'] as List? ?? [])
         .whereType<String>()
         .toList();
-    if (!_recognitionStarted && _variants.options.value.candidates.isNotEmpty) {
+    if (!_resourceProtocol && !_recognitionStarted && _variants.hasResources) {
       unawaited(
         _startRecognitionIfReady().catchError((Object error, StackTrace stack) {
           if (!_disposed) {
@@ -662,9 +803,12 @@ class ClientAudioSubtitles {
         (_timeline != null &&
             nextTimeline != null &&
             jsonEncode(_timeline!.windows) != jsonEncode(nextTimeline.windows));
-    if (timelineChanged) _clearLocalAlignment();
+    if (timelineChanged && !_resourceProtocol) _clearLocalAlignment();
     _timeline = nextTimeline;
     _lastResponse = DateTime.now();
+    if (_resourceProtocol) {
+      _syncResourceManifest(body, _variants.request);
+    }
     render();
     if (variants.refresh) unawaited(_refresh());
   }
@@ -672,6 +816,305 @@ class ClientAudioSubtitles {
   void failed() {
     phase = SubtitlePhase.serviceUnavailable;
     onChanged();
+  }
+
+  void _rejectResources() {
+    _cancelResourceAdmissionRetry();
+    _resourceGeneration++;
+    _resourceAlignment.reject();
+    _downloadedResources = [];
+    _resourceState = 'unavailable';
+    _resourceLoading = false;
+    _resourceSignature = null;
+    _clearLocalAlignment();
+    if (_resourceProtocol) {
+      unawaited(_abortRecognitionStartup());
+      _recognitionStarted = false;
+    }
+    text = '';
+    phase = SubtitlePhase.unavailable;
+    onChanged();
+  }
+
+  void _syncResourceManifest(
+    Map<String, dynamic> body,
+    SubtitleVariantRequest request,
+  ) {
+    final manifest = body['resourceManifest'];
+    final key = _programme?['key'];
+    if (manifest is! Map ||
+        key is! String ||
+        manifest['programmeKey'] != key ||
+        manifest['resources'] is! List ||
+        (manifest['resources'] as List).length > 3 ||
+        !const {
+          'available',
+          'pending',
+          'unavailable',
+        }.contains(manifest['state'])) {
+      _rejectResources();
+      return;
+    }
+    final session = _session;
+    if (session == null) return;
+    _resourceAlignment.configure(
+      '$session:$_source',
+      key,
+      SubtitlePreferences.instance.language.tag,
+      _variants.pinnedId,
+    );
+    final signature = jsonEncode([session, key, request.query, manifest]);
+    if (signature == _resourceSignature) return;
+    _resourceAdmissionRetry?.cancel();
+    _resourceAdmissionRetry = null;
+    if (signature != _resourceAdmissionSignature) {
+      _resourceAdmissionSignature = signature;
+      _resourceAdmissionRetries = 0;
+      _terminalResourceVersions.clear();
+    }
+    final descriptors = <SubtitleResourceDescriptor>[];
+    try {
+      for (final row in manifest['resources'] as List) {
+        if (row is! Map) {
+          throw const FormatException('Invalid resource manifest');
+        }
+        descriptors.add(SubtitleResourceDescriptor.parse(row));
+      }
+      if (descriptors.map((d) => d.id).toSet().length != descriptors.length ||
+          (manifest['state'] == 'available') != descriptors.isNotEmpty) {
+        throw const FormatException('Invalid resource availability');
+      }
+    } catch (_) {
+      _rejectResources();
+      return;
+    }
+    _resourceSignature = signature;
+    _resourceState = manifest['state'] as String;
+    final generation = ++_resourceGeneration;
+    final versions = descriptors.map((d) => d.version).toSet();
+    _downloadedResources = _downloadedResources
+        .where((r) => versions.contains(r.descriptor.version))
+        .toList();
+    _resourceAlignment.install(_downloadedResources);
+    if (descriptors.isEmpty) {
+      if (_recognitionStarted) {
+        unawaited(_abortRecognitionStartup());
+        _recognitionStarted = false;
+      }
+      return;
+    }
+    _resourceLoading = true;
+    unawaited(() async {
+      try {
+        final downloaded = <DownloadedSubtitleResource>[];
+        int? deferredSeconds;
+        for (final descriptor in descriptors) {
+          if (_disposed || generation != _resourceGeneration) return;
+          final resourceVersion = '${descriptor.id}:${descriptor.version}';
+          if (_terminalResourceVersions.contains(resourceVersion)) continue;
+          DownloadedSubtitleResource resource;
+          try {
+            resource = await _resourceCache.load(descriptor, key, () async {
+              if (_disposed ||
+                  generation != _resourceGeneration ||
+                  session != _session) {
+                throw const SubtitleResourceFetchCancelled();
+              }
+              final uri = endpoint.resolve(
+                'sessions/$session/resources/${descriptor.id}/${descriptor.version}',
+              );
+              if (!ServerEgress.canConnect(uri)) {
+                throw const FormatException('Unreviewed resource endpoint');
+              }
+              final response = await _client
+                  .send(http.Request('GET', uri))
+                  .timeout(const Duration(seconds: 8));
+              if (response.statusCode == 429) {
+                // Only the fixed, bounded admission response is retryable.
+                // Unknown 429s, authorization refusals and invalid files keep
+                // their existing terminal behavior.
+                final denial = BytesBuilder(copy: false);
+                await for (final chunk in response.stream.timeout(
+                  const Duration(seconds: 2),
+                )) {
+                  if (denial.length + chunk.length > 256) {
+                    throw const FormatException('Invalid resource admission');
+                  }
+                  denial.add(chunk);
+                }
+                final detail = jsonDecode(utf8.decode(denial.takeBytes()));
+                if (detail is Map &&
+                    detail.length == 1 &&
+                    detail['error'] == 'subtitle_download_limit') {
+                  final hint = int.tryParse(
+                    response.headers['retry-after'] ?? '',
+                  );
+                  throw _ResourceAdmissionDeferred(
+                    hint != null && hint >= 1 && hint <= 30 ? hint : 5,
+                  );
+                }
+                throw const FormatException('Unknown resource admission');
+              }
+              if (response.statusCode != 200 ||
+                  response.contentLength != null &&
+                      response.contentLength != descriptor.bytes) {
+                await response.stream.listen((_) {}).cancel();
+                if (response.statusCode == 401 || response.statusCode == 403) {
+                  _resourceSessionRejected = true;
+                  _poll?.cancel();
+                }
+                throw HttpException(
+                  'Subtitle resource rejected: ${response.statusCode}',
+                );
+              }
+              final bytes = BytesBuilder(copy: false);
+              await for (final chunk in response.stream.timeout(
+                const Duration(seconds: 8),
+              )) {
+                if (_disposed || generation != _resourceGeneration) {
+                  throw const SubtitleResourceFetchCancelled();
+                }
+                if (bytes.length + chunk.length > descriptor.bytes) {
+                  throw const FormatException('Oversized subtitle resource');
+                }
+                bytes.add(chunk);
+              }
+              downloadedBytes += bytes.length;
+              return bytes.takeBytes();
+            });
+          } catch (error) {
+            AppDiagnostics.instance.log('client_subtitle_resource_rejected', {
+              'errorType': error.runtimeType.toString(),
+            });
+            if (_resourceSessionRejected) rethrow;
+            if (error is _ResourceAdmissionDeferred) {
+              deferredSeconds = math.max(deferredSeconds ?? 0, error.seconds);
+            } else if (error is! SubtitleResourceFetchCancelled &&
+                !_disposed &&
+                generation == _resourceGeneration &&
+                session == _session) {
+              // A manifest-scoped terminal result must not be replayed when
+              // another version receives a temporary admission response.
+              _terminalResourceVersions.add(resourceVersion);
+            }
+            // One unavailable edition does not revoke another file explicitly
+            // authorized by this same current manifest. Never retry here.
+            if (_disposed || generation != _resourceGeneration) return;
+            continue;
+          }
+          if (_disposed ||
+              generation != _resourceGeneration ||
+              !_variants.isCurrent(request)) {
+            return;
+          }
+          final imdb = _programme?['imdbId'];
+          if (imdb != null && imdb != resource.imdbId) {
+            throw const FormatException('Subtitle film identity mismatch');
+          }
+          downloaded.add(resource);
+          // Begin with the first validated file. Another provider's download
+          // must not hold up local speech recognition or an existing lock.
+          _downloadedResources = List.of(downloaded);
+          _resourceAlignment.install(_downloadedResources);
+          _resourceProofChanged();
+          await _startResourceRecognition();
+        }
+        if (_disposed ||
+            generation != _resourceGeneration ||
+            session != _session) {
+          return;
+        }
+        _downloadedResources = downloaded;
+        _resourceAlignment.install(downloaded);
+        if (deferredSeconds != null && _resourceAdmissionRetries < 2) {
+          final wait = math.min(
+            30,
+            deferredSeconds * (1 << _resourceAdmissionRetries),
+          );
+          _resourceAdmissionRetries++;
+          _resourceAdmissionRetry = Timer(Duration(seconds: wait), () {
+            _resourceAdmissionRetry = null;
+            if (_disposed ||
+                generation != _resourceGeneration ||
+                session != _session ||
+                _resourceSessionRejected ||
+                !_variants.isCurrent(request))
+              return;
+            // Revalidate a fresh manifest before another GET. Never replay a
+            // retained URL after withdrawal, a programme/track change or exit.
+            _resourceSignature = null;
+            unawaited(_refresh());
+          });
+        }
+        AppDiagnostics.instance.log('client_subtitle_resources_ready', {
+          'resources': downloaded.length,
+          'downloads': _resourceCache.downloads,
+          'memoryHits': _resourceCache.memoryHits,
+          'diskHits': _resourceCache.diskHits,
+        });
+        _resourceProofChanged();
+        await _startResourceRecognition();
+        render();
+      } catch (_) {
+        if (!_disposed && generation == _resourceGeneration) {
+          // Do not retry a rejected resource or switch endpoints. A new
+          // manifest version or session is required to try it again.
+          _rejectResources();
+          _resourceSignature = signature;
+        }
+      } finally {
+        if (generation == _resourceGeneration) _resourceLoading = false;
+      }
+    }());
+  }
+
+  void _cancelResourceAdmissionRetry() {
+    _resourceAdmissionRetry?.cancel();
+    _resourceAdmissionRetry = null;
+    _resourceAdmissionSignature = null;
+    _resourceAdmissionRetries = 0;
+    _terminalResourceVersions.clear();
+  }
+
+  Future<void> _startResourceRecognition() async {
+    if (_workerRetry?.isActive == true) return;
+    try {
+      await _startRecognitionIfReady();
+    } catch (_) {
+      // Worker availability is independent of immutable-file validation. Keep
+      // the admitted file and use the existing bounded recognition retry.
+      if (_disposed ||
+          !_resourceAlignment.hasResources ||
+          _resourceSessionRejected) {
+        return;
+      }
+      _workerFailed = true;
+      failed();
+      _scheduleWorkerRetry();
+    }
+  }
+
+  void _resourceProofChanged() {
+    final proof = _resourceAlignment.proof;
+    _localAlignmentActive = proof != null;
+    _localSubtitleOffset = proof?.offset ?? 0;
+    if (proof == null) {
+      _resourceProofSignature = null;
+      return;
+    }
+    final signature =
+        '${proof.version}:${proof.rate.toStringAsFixed(4)}:${proof.offset.toStringAsFixed(2)}';
+    if (signature == _resourceProofSignature) return;
+    _resourceProofSignature = signature;
+    AppDiagnostics.instance.log('client_local_subtitle_alignment', {
+      'mode': 'resource-v1',
+      'offsetSeconds': proof.offset,
+      'rate': proof.rate,
+      'anchors': proof.anchors,
+      'windows': proof.windows,
+      'spanSeconds': proof.span,
+      'residualSeconds': proof.residual,
+    });
   }
 
   void activate() {
@@ -702,7 +1145,39 @@ class ClientAudioSubtitles {
           position,
           advertWithinLookahead: segmentAt(position + 30)?.ad == true,
         )) {
+      if (_resourceProtocol) _clearLocalAlignment();
       phase = SubtitlePhase.suspended;
+    } else if (_resourceProtocol) {
+      final stop = _programme?['stopUtc'];
+      if (stop is! num ||
+          DateTime.now().millisecondsSinceEpoch / 1000 >= stop) {
+        _resourceAlignment.clearClock();
+        phase = SubtitlePhase.programmeUnavailable;
+      } else if (!_resourceAlignment.hasResources) {
+        phase =
+            _resourceState == 'pending' ||
+                _resourceLoading ||
+                _resourceAdmissionRetry?.isActive == true
+            ? SubtitlePhase.searching
+            : SubtitlePhase.unavailable;
+      } else {
+        if (_active &&
+            player.state.playing &&
+            !player.state.buffering &&
+            !_variants.pending &&
+            !_workerFailed) {
+          text = _resourceAlignment.textAt(position);
+        }
+        final display = _resourceAlignment.displayLanguage;
+        phase = !_resourceAlignment.locked
+            ? SubtitlePhase.synchronizing
+            : display == null
+            ? SubtitlePhase.unavailable
+            : display == 'en' &&
+                  SubtitlePreferences.instance.language.tag != 'en'
+            ? SubtitlePhase.englishFallback
+            : SubtitlePhase.ready;
+      }
     } else if (_workerFailed && !_transportLocked) {
       phase = _recoveryTimedOut
           ? SubtitlePhase.synchronizing
@@ -757,6 +1232,7 @@ class ClientAudioSubtitles {
     _workerRetry?.cancel();
     _workerFailed = true;
     _timeline = null;
+    _clearLocalAlignment();
     text = '';
     phase = SubtitlePhase.clockUnavailable;
     onChanged();
@@ -820,7 +1296,8 @@ class ClientAudioSubtitles {
               clock['audioRemoved'],
               clock['videoRemoved'],
             ]);
-      if (_transportLocked &&
+      if ((_transportLocked ||
+              _resourceProtocol && _resourceAlignment.locked) &&
           !ad &&
           _ad == false &&
           _asset == segment.asset &&
@@ -849,6 +1326,7 @@ class ClientAudioSubtitles {
         _transportLocked = false;
         _timeline = null;
         _clearLocalAlignment();
+        _resourceAlignment.setPlayback(_epoch, segment.asset, ad: ad);
         text = '';
         AppDiagnostics.instance.log('client_subtitle_boundary', {
           'epoch': _epoch,
@@ -905,8 +1383,12 @@ class ClientAudioSubtitles {
       }
       _lastEnd = end;
       // Bound decoder work on mobile while retaining overlapping dialogue.
-      final reacquiring =
-          (_verifiedProgrammeClock || _variants.pending) && !_transportLocked;
+      final aligned = _resourceProtocol
+          ? _resourceAlignment.locked
+          : _transportLocked;
+      final reacquiring = _resourceProtocol
+          ? !aligned
+          : (_verifiedProgrammeClock || _variants.pending) && !aligned;
       // Try after six seconds, then grow the same PCM history naturally.
       // Fixed short recovery windows lose complete sentences and cue onsets.
       retainPcmContext(
@@ -920,7 +1402,7 @@ class ClientAudioSubtitles {
       if (!_recognizing &&
           !_variants.awaitingRefresh &&
           duration >= (reacquiring ? 6 : 12) &&
-          (!(_transportLocked || phase == SubtitlePhase.unavailable) ||
+          (!(aligned || phase == SubtitlePhase.unavailable) ||
               end - _lastAnalysisEnd >= 30)) {
         if (Platform.isAndroid || Platform.isIOS) {
           final buffered = double.tryParse(
@@ -949,7 +1431,7 @@ class ClientAudioSubtitles {
           _chunks,
           minimumSeconds: reacquiring ? 6 : 12,
           minimumNewSeconds: reacquiring ? 2 : 4,
-          followLive: _transportLocked,
+          followLive: aligned,
           maximumSeconds: 16,
           overlapSeconds: overlap,
         );
@@ -997,7 +1479,8 @@ class ClientAudioSubtitles {
     bool ad, {
     String? audioLanguage,
   }) async {
-    if (_disposed ||
+    if (_resourceProtocol ||
+        _disposed ||
         epoch != _epoch ||
         _session == null ||
         _variants.awaitingRefresh) {
@@ -1237,10 +1720,45 @@ class ClientAudioSubtitles {
       if (!_disposed &&
           epoch == _epoch &&
           response['id'] == epoch &&
-          (words.isEmpty ||
+          (_resourceProtocol ||
+              words.isEmpty ||
               audioLanguage == 'en' ||
               (_audioLanguageSupported && audioLanguage != null))) {
         final end = start + bytes.length / 32000;
+        if (_resourceProtocol) {
+          if (_ad == false && asset == _asset) {
+            final spoken = resourceRecognitionLanguage(
+              detected is String ? detected : null,
+              audioLanguage,
+            );
+            if (spoken != null &&
+                spoken != _resourceAudioLanguage &&
+                dialogue.length >= 4) {
+              _resourceAudioLanguage = spoken;
+              final present = _downloadedResources.any(
+                (r) =>
+                    r.tracks.any((t) => t.language == spoken && !t.generated),
+              );
+              // Only a supported language enum is requested. No speech, PCM,
+              // offsets or session observation is sent to obtain a missing track.
+              if (!present) unawaited(_refresh());
+            }
+            _resourceAlignment.observe(
+              words,
+              start,
+              end,
+              epoch: epoch,
+              asset: asset,
+              audioLanguage: resourceRecognitionLanguage(
+                detected is String ? detected : null,
+                audioLanguage,
+              ),
+            );
+            _resourceProofChanged();
+            render();
+          }
+          return;
+        }
         // Empty/effects-only windows consume capture time, never a text-match
         // request. The next overlapping window keeps collecting dialogue.
         final observation = alignmentObservation(
@@ -1324,6 +1842,10 @@ class ClientAudioSubtitles {
 
   Future<void> dispose() async {
     _disposed = true;
+    _cancelResourceAdmissionRetry();
+    _resourceGeneration++;
+    _resourceAlignment.reject();
+    _downloadedResources = [];
     _englishAudioEvidence.reset();
     final iosId = _iosRecognitionId;
     if (Platform.isIOS && iosId != null) {

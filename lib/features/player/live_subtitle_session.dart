@@ -130,8 +130,15 @@ class LiveSubtitleSession {
     }
     await ClientSubtitleRuntime.initialize();
     if (_disposed || generation != _generation) return source;
+    // A local service exercises the same resource protocol for a reviewed
+    // movie with guide context. Keep source-only Action compatibility and the
+    // existing production eligibility checks above.
+    final localProtocolSource =
+        production ||
+        isActionMoviesUk(source) ||
+        (context != null && isReviewedRakutenUkMovieSource(source));
     if (ClientAudioSubtitles.supported &&
-        (production || isActionMoviesUk(source)) &&
+        localProtocolSource &&
         segmentAt != null) {
       final local = ClientAudioSubtitles(
         player,
@@ -196,7 +203,7 @@ class LiveSubtitleSession {
       }
       return source;
     }
-    if (production || isActionMoviesUk(source)) {
+    if (localProtocolSource) {
       // Missing local tools must not reactivate the legacy server video reader.
       _phase = SubtitlePhase.serviceUnavailable;
       _render();

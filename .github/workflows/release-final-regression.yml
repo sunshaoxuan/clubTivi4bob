@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r website/requirements.txt httpx pytest
+      - run: python -m pip install -r website/test-requirements.txt httpx pytest
       - run: git rev-parse HEAD
       - name: Prepare verified old subtitle recovery fixtures
         run: python website/deploy/prepare_subtitle_history.py --repository "$GITHUB_WORKSPACE" --output "$GITHUB_WORKSPACE/historical"

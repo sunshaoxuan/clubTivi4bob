@@ -13,11 +13,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Fetch pinned historical test objects
+        run: git fetch --no-tags --depth=1 origin 19f358a2eed4222f03264efd60ea30ec85181b7e ccf92380c82edb083fe820eb6b614b15755c5e63 585670b07f5e03729e17a6a7d59d4dd7eebde7b1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install -r website/requirements.txt httpx pytest
       - run: git rev-parse HEAD
+      - name: Prepare verified old subtitle recovery fixtures
+        run: python website/deploy/prepare_subtitle_history.py --repository "$GITHUB_WORKSPACE" --output "$GITHUB_WORKSPACE/historical"
       - run: python -m pytest website/tests -q
   flutter:
     runs-on: ubuntu-latest

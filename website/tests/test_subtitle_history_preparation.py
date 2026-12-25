@@ -77,3 +77,11 @@ def test_website_ci_prepares_pinned_history_before_all_website_tests():
     assert workflow.index('Prepare verified old subtitle recovery fixtures') < workflow.index('Test website and API')
     assert 'python -m pytest website/tests -q' in workflow
     assert 'git fetch --no-tags --depth=1 origin '+history.PIN+' ||' not in workflow
+
+
+@pytest.mark.parametrize('name',['desktop-release-build.yml','release-final-regression.yml','tests.yml'])
+def test_other_full_suite_jobs_prepare_pinned_history(name):
+    workflow=(history.ROOT/'.github/workflows'/name).read_text()
+    assert history.PIN in workflow
+    assert '19f358a2eed4222f03264efd60ea30ec85181b7e ccf92380c82edb083fe820eb6b614b15755c5e63' in workflow
+    assert workflow.index('Prepare verified old subtitle recovery fixtures') < workflow.index('python -m pytest website/tests -q')

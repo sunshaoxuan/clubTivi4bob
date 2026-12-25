@@ -20,6 +20,168 @@ class _Player extends Fake implements Player {
 }
 
 void main() {
+  for (final mode in [
+    'busy_valid',
+    'busy_forever',
+    'dispose',
+    'withdrawal',
+    'denied',
+    'unknown',
+    'invalid_body',
+    'secondary_busy',
+  ]) {
+    test('resource admission backoff: $mode', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'subtitle-admission-',
+      );
+      final variants = ValueNotifier(const SubtitleVariantOptions());
+      final f = data.fixture();
+      var gets = 0, observations = 0, metadata = 0, secondaryGets = 0;
+      var everReady = false, droppedAfterReady = false;
+      Map<String, Object?> payload({bool absent = false}) => {
+        'session': '1' * 32,
+        'source': 'https://media.example.org/movie.m3u8',
+        'programmeKey': 'programme',
+        'programme': {
+          'key': 'programme',
+          'imdbId': 'tt1416801',
+          'stopUtc': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
+        },
+        'resourceTimelineV1': true,
+        'windows': [],
+        'subtitleStatus': {
+          'phase': 'synchronizing',
+          'candidateCount': 1,
+          'resourceLanguages': ['en'],
+          'variantCandidates': [],
+        },
+        'resourceManifest': {
+          'programmeKey': 'programme',
+          'state': absent ? 'unavailable' : 'available',
+          'resources': absent
+              ? []
+              : [
+                  {
+                    'id': f.descriptor.id,
+                    'version': f.descriptor.version,
+                    'referenceVersion': f.descriptor.referenceVersion,
+                    'sourceLanguage': 'en',
+                    'bytes': f.raw.length,
+                    'variantIds': [data.variant],
+                    'identityVerified': true,
+                    'deliveryAllowed': true,
+                  },
+                  if (mode == 'secondary_busy')
+                    {
+                      'id': 'd' * 64,
+                      'version': 'e' * 64,
+                      'referenceVersion': f.descriptor.referenceVersion,
+                      'sourceLanguage': 'en',
+                      'bytes': f.raw.length,
+                      'variantIds': [data.variant],
+                      'identityVerified': true,
+                      'deliveryAllowed': true,
+                    },
+                ],
+        },
+      };
+      final client = MockClient((request) async {
+        if (request.url.path.contains('/resources/')) {
+          gets++;
+          if (mode == 'secondary_busy') {
+            if (!request.url.path.contains('/${'d' * 64}/'))
+              return http.Response.bytes(f.raw, 200);
+            secondaryGets++;
+            if (secondaryGets >= 3) return http.Response('', 404);
+            return http.Response(
+              jsonEncode({'error': 'subtitle_download_limit'}),
+              429,
+              headers: {'retry-after': '1'},
+            );
+          }
+          if (mode == 'denied' && gets > 1) return http.Response('', 403);
+          if (gets == 1 || mode == 'busy_forever')
+            return http.Response(
+              mode == 'invalid_body'
+                  ? '<not-json>'
+                  : jsonEncode({
+                      'error': mode == 'unknown'
+                          ? 'unrecognized'
+                          : 'subtitle_download_limit',
+                    }),
+              429,
+              headers: {'retry-after': '1'},
+            );
+          return http.Response.bytes(f.raw, 200);
+        }
+        if (request.url.path.endsWith('/observations')) observations++;
+        final isMetadata = request.method == 'GET';
+        if (isMetadata) metadata++;
+        return http.Response(
+          jsonEncode(payload(absent: mode == 'withdrawal' && isMetadata)),
+          200,
+        );
+      });
+      late ClientAudioSubtitles audio;
+      audio = ClientAudioSubtitles(
+        _Player(),
+        Uri.parse('https://bobtv.briconbric.com/api/v1/subtitles/client/'),
+        (_) => null,
+        client: client,
+        resourceCache: LocalSubtitleResourceCache(
+          directory: () async => directory,
+        ),
+        variantOptions: variants,
+        onChanged: () {
+          final ready = audio.hasDownloadedSubtitleResources;
+          if (everReady && !ready) droppedAfterReady = true;
+          everReady = everReady || ready;
+        },
+      );
+      var disposed = false;
+      addTearDown(() async {
+        if (!disposed) await audio.dispose();
+        variants.dispose();
+        await directory.delete(recursive: true);
+      });
+      audio.clockUnavailable();
+      await audio.start('https://media.example.org/movie.m3u8', null);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(gets, mode == 'secondary_busy' ? 2 : 1);
+      expect(audio.hasDownloadedSubtitleResources, mode == 'secondary_busy');
+      if (mode == 'dispose') {
+        await audio.dispose();
+        disposed = true;
+      }
+      await Future<void>.delayed(
+        Duration(
+          milliseconds: mode == 'busy_forever'
+              ? 5700
+              : mode == 'denied' || mode == 'secondary_busy'
+              ? 3500
+              : 1250,
+        ),
+      );
+      expect(
+        gets,
+        mode == 'secondary_busy'
+            ? 4
+            : mode == 'busy_valid' || mode == 'denied'
+            ? 2
+            : mode == 'busy_forever'
+            ? 3
+            : 1,
+      );
+      expect(
+        audio.hasDownloadedSubtitleResources,
+        mode == 'busy_valid' || mode == 'secondary_busy',
+      );
+      if (mode == 'secondary_busy') expect(droppedAfterReady, false);
+      expect(observations, 0);
+      if (mode == 'busy_valid' || mode == 'withdrawal')
+        expect(metadata, greaterThanOrEqualTo(1));
+    });
+  }
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final mode in [
     'valid',

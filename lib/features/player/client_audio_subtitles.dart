@@ -32,6 +32,11 @@ class _ProgrammeRejected implements Exception {
   const _ProgrammeRejected();
 }
 
+class _ResourceAdmissionDeferred implements Exception {
+  const _ResourceAdmissionDeferred(this.seconds);
+  final int seconds;
+}
+
 /// One local decoder tap and offline ASR worker per viewing session. Resource-first sessions keep alignment on the device; legacy sessions
 /// send text observations. Video and PCM always stay on the device.
 class ClientAudioSubtitles {
@@ -104,6 +109,9 @@ class ClientAudioSubtitles {
   bool _resourceSessionRejected = false;
   int _resourceGeneration = 0;
   String? _resourceSignature, _resourceProofSignature, _resourceAudioLanguage;
+  Timer? _resourceAdmissionRetry;
+  String? _resourceAdmissionSignature;
+  int _resourceAdmissionRetries = 0;
   String _resourceState = 'pending';
   final _resourceAlignment = LocalSubtitleAlignment();
   final LocalSubtitleResourceCache _resourceCache;
@@ -150,6 +158,7 @@ class ClientAudioSubtitles {
       player.platform is NativePlayer ? player.platform as NativePlayer : null;
   Future<void> start(String source, Map<String, Object?>? programme) async {
     if (_disposed) return;
+    _cancelResourceAdmissionRetry();
     _startupRetry?.cancel();
     _usesPlayerGuide =
         _usesPlayerGuide || programme?['contextKind'] == 'player-epg-v1';
@@ -157,6 +166,7 @@ class ClientAudioSubtitles {
       await _start(source, programme);
       _startupFailures = 0;
     } catch (error) {
+      _cancelResourceAdmissionRetry();
       _timer?.cancel();
       _poll?.cancel();
       final worker = _worker;
@@ -519,6 +529,7 @@ class ClientAudioSubtitles {
   }
 
   void _selectionChanged() {
+    _cancelResourceAdmissionRetry();
     _resourceGeneration++;
     _resourceSignature = null;
     _downloadedResources = [];
@@ -627,11 +638,13 @@ class ClientAudioSubtitles {
     Map<String, Object?>? next,
   ) async {
     if (_disposed || session != _session) return;
+    _cancelResourceAdmissionRetry();
     _variants.renewSession();
     final replacement = _variants.request;
     final body = await _openSession(next, replacement);
     if (_disposed || session != _session) return;
     _session = body['session'] as String;
+    _cancelResourceAdmissionRetry();
     _resourceGeneration++;
     _resourceNegotiated = false;
     _resourceAudioLanguage = null;
@@ -805,6 +818,7 @@ class ClientAudioSubtitles {
   }
 
   void _rejectResources() {
+    _cancelResourceAdmissionRetry();
     _resourceGeneration++;
     _resourceAlignment.reject();
     _downloadedResources = [];
@@ -850,6 +864,12 @@ class ClientAudioSubtitles {
     );
     final signature = jsonEncode([session, key, request.query, manifest]);
     if (signature == _resourceSignature) return;
+    _resourceAdmissionRetry?.cancel();
+    _resourceAdmissionRetry = null;
+    if (signature != _resourceAdmissionSignature) {
+      _resourceAdmissionSignature = signature;
+      _resourceAdmissionRetries = 0;
+    }
     final descriptors = <SubtitleResourceDescriptor>[];
     try {
       for (final row in manifest['resources'] as List) {
@@ -885,6 +905,7 @@ class ClientAudioSubtitles {
     unawaited(() async {
       try {
         final downloaded = <DownloadedSubtitleResource>[];
+        int? deferredSeconds;
         for (final descriptor in descriptors) {
           if (_disposed || generation != _resourceGeneration) return;
           DownloadedSubtitleResource resource;
@@ -904,6 +925,32 @@ class ClientAudioSubtitles {
               final response = await _client
                   .send(http.Request('GET', uri))
                   .timeout(const Duration(seconds: 8));
+              if (response.statusCode == 429) {
+                // Only the fixed, bounded admission response is retryable.
+                // Unknown 429s, authorization refusals and invalid files keep
+                // their existing terminal behavior.
+                final denial = BytesBuilder(copy: false);
+                await for (final chunk in response.stream.timeout(
+                  const Duration(seconds: 2),
+                )) {
+                  if (denial.length + chunk.length > 256) {
+                    throw const FormatException('Invalid resource admission');
+                  }
+                  denial.add(chunk);
+                }
+                final detail = jsonDecode(utf8.decode(denial.takeBytes()));
+                if (detail is Map &&
+                    detail.length == 1 &&
+                    detail['error'] == 'subtitle_download_limit') {
+                  final hint = int.tryParse(
+                    response.headers['retry-after'] ?? '',
+                  );
+                  throw _ResourceAdmissionDeferred(
+                    hint != null && hint >= 1 && hint <= 30 ? hint : 5,
+                  );
+                }
+                throw const FormatException('Unknown resource admission');
+              }
               if (response.statusCode != 200 ||
                   response.contentLength != null &&
                       response.contentLength != descriptor.bytes) {
@@ -936,6 +983,9 @@ class ClientAudioSubtitles {
               'errorType': error.runtimeType.toString(),
             });
             if (_resourceSessionRejected) rethrow;
+            if (error is _ResourceAdmissionDeferred) {
+              deferredSeconds = math.max(deferredSeconds ?? 0, error.seconds);
+            }
             // One unavailable edition does not revoke another file explicitly
             // authorized by this same current manifest. Never retry here.
             if (_disposed || generation != _resourceGeneration) return;
@@ -965,6 +1015,26 @@ class ClientAudioSubtitles {
         }
         _downloadedResources = downloaded;
         _resourceAlignment.install(downloaded);
+        if (deferredSeconds != null && _resourceAdmissionRetries < 2) {
+          final wait = math.min(
+            30,
+            deferredSeconds * (1 << _resourceAdmissionRetries),
+          );
+          _resourceAdmissionRetries++;
+          _resourceAdmissionRetry = Timer(Duration(seconds: wait), () {
+            _resourceAdmissionRetry = null;
+            if (_disposed ||
+                generation != _resourceGeneration ||
+                session != _session ||
+                _resourceSessionRejected ||
+                !_variants.isCurrent(request))
+              return;
+            // Revalidate a fresh manifest before another GET. Never replay a
+            // retained URL after withdrawal, a programme/track change or exit.
+            _resourceSignature = null;
+            unawaited(_refresh());
+          });
+        }
         AppDiagnostics.instance.log('client_subtitle_resources_ready', {
           'resources': downloaded.length,
           'downloads': _resourceCache.downloads,
@@ -985,6 +1055,13 @@ class ClientAudioSubtitles {
         if (generation == _resourceGeneration) _resourceLoading = false;
       }
     }());
+  }
+
+  void _cancelResourceAdmissionRetry() {
+    _resourceAdmissionRetry?.cancel();
+    _resourceAdmissionRetry = null;
+    _resourceAdmissionSignature = null;
+    _resourceAdmissionRetries = 0;
   }
 
   Future<void> _startResourceRecognition() async {
@@ -1065,7 +1142,10 @@ class ClientAudioSubtitles {
         _resourceAlignment.clearClock();
         phase = SubtitlePhase.programmeUnavailable;
       } else if (!_resourceAlignment.hasResources) {
-        phase = _resourceState == 'pending' || _resourceLoading
+        phase =
+            _resourceState == 'pending' ||
+                _resourceLoading ||
+                _resourceAdmissionRetry?.isActive == true
             ? SubtitlePhase.searching
             : SubtitlePhase.unavailable;
       } else {
@@ -1750,6 +1830,7 @@ class ClientAudioSubtitles {
 
   Future<void> dispose() async {
     _disposed = true;
+    _cancelResourceAdmissionRetry();
     _resourceGeneration++;
     _resourceAlignment.reject();
     _downloadedResources = [];

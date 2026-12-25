@@ -111,6 +111,67 @@ class ClientResourceTests(unittest.TestCase):
             legacy=hub.create(hub.source,None,'en',['clientClockV1'])
             with self.assertRaises(ValueError):hub.set_audio_language(legacy, 'ja')
 
+    def test_shared_reference_preserves_acoustic_and_preferred_tracks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub=self.hub(directory); japanese=self.multilingual_candidates(hub)
+            base=hub.candidates[0]
+            chinese={**base,'page':'synthetic-chinese',
+                'tracks':{**base['tracks'],'zh-CN':[dict(c,text='合成中文') for c in base['tracks']['en']]},
+                'provenance':{**base['provenance'],'zh-CN':dict(provider='SyntheticChinese',clientDeliveryAllowed=True)}}
+            hub.candidates=[chinese,japanese]
+            token=hub.create(hub.source,None,'zh-CN',['clientClockV1',RESOURCE_TIMELINE_FEATURE])
+            hub.set_audio_language(token,'ja')
+            items=hub.response(token)['resourceManifest']['resources']
+            self.assertEqual(len(items),1)
+            self.assertEqual(set(items[0]['languages']),{'en','ja','zh-CN'})
+            japanese['provenance']={**japanese['provenance'],'en':{
+                **japanese['provenance']['en'],'clientDeliveryAllowed':False}}
+            # Only the separately licensed Japanese file is borrowed; the
+            # English reference still comes from the approved first provider.
+            self.assertEqual(set(hub.response(token)['resourceManifest']['resources'][0]['languages']),{'en','ja','zh-CN'})
+            japanese['provenance']['ja']['clientDeliveryAllowed']=False
+            self.assertTrue(all('ja' not in r['languages'] for r in hub.response(token)['resourceManifest']['resources']))
+            japanese['provenance']['en']['clientDeliveryAllowed']=True
+            japanese['provenance']['ja']['clientDeliveryAllowed']=True
+            japanese['tracks']={tag:[dict(c,start=c['start']+2,end=c['end']+2) for c in cues]
+                                for tag,cues in japanese['tracks'].items()}
+            split=hub.response(token)['resourceManifest']['resources']
+            self.assertEqual(len(split),2)
+            self.assertTrue(all(not {'ja','zh-CN'} <= set(r['languages']) for r in split))
+
+    def test_export_cache_does_not_reuse_generated_acoustic_flags(self):
+        for first_generated in (False,True):
+            with self.subTest(first_generated=first_generated), tempfile.TemporaryDirectory() as directory:
+                hub=self.hub(directory); richer=self.multilingual_candidates(hub)
+                hub.candidates=[richer]
+                token=hub.create(hub.source,None,'ja',['clientClockV1',RESOURCE_TIMELINE_FEATURE])
+                versions=[]
+                for generated in (first_generated,not first_generated):
+                    hub.candidates=[{**richer,'provenance':{**richer['provenance'],
+                        'ja':{**richer['provenance']['ja'],'generated':generated}}}]
+                    item=hub.response(token)['resourceManifest']['resources'][0]
+                    data=json.loads(hub.resource(token,item['id'],item['version']))
+                    self.assertEqual(next(t for t in data['tracks'] if t['language']=='ja')['generated'],generated)
+                    versions.append(item['version'])
+                self.assertNotEqual(*versions)
+
+    def test_pinned_generated_display_retains_original_acoustic_track(self):
+        from subtitle_edition import track_fingerprint
+        with tempfile.TemporaryDirectory() as directory:
+            hub=self.hub(directory); original=self.multilingual_candidates(hub)
+            generated={**original,'page':'synthetic-generated','provenance':{
+                **original['provenance'],'ja':{**original['provenance']['ja'],'generated':True,
+                'referenceFingerprint':track_fingerprint(original['tracks']['en'])}}}
+            hub.candidates=[original,generated]
+            token=self.create(hub); pin=hub.variant_catalog().track(generated,'ja')['id']
+            hub.set_language(token,'en',variant=pin); hub.set_audio_language(token,'ja')
+            item=hub.response(token)['resourceManifest']['resources'][0]
+            raw=json.loads(hub.resource(token,item['id'],item['version']))
+            self.assertEqual(len(raw['tracks']),3)
+            self.assertEqual({(t['language'],t['generated']) for t in raw['tracks']},
+                             {('en',False),('ja',False),('ja',True)})
+            self.assertIn(pin,item['variantIds'])
+
     def test_legacy_session_does_not_gain_resource_download(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = self.hub(directory)

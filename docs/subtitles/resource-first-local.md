@@ -42,3 +42,11 @@ tracks in their actual language. If a detected spoken-language track is absent,
 metadata GETs may request that supported language enum; words, PCM and alignment
 observations remain local. The hint grants no identity or resource rights, does
 not create a discovery job, and cannot authorize a generated acoustic track.
+
+Tracks from separate providers may share an edition only when the original
+reference language and complete reference fingerprint match. Every borrowed
+track retains its own provider's delivery approval and original timing evidence.
+The bounded export keeps the reference, actual non-generated acoustic language
+and selected display track. A generated display and original acoustic track may
+share a language; duplicate original tracks in that language are rejected.
+Generated flags and variant identities participate in immutable export caching.

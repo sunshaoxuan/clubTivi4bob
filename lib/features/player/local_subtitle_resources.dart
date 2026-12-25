@@ -161,7 +161,8 @@ class DownloadedSubtitleResource {
       throw const FormatException('Subtitle resource scope mismatch');
     }
     final tracks = <LocalSubtitleTrack>[];
-    final languages = <String>{};
+    final trackKinds = <String>{};
+    final variantIds = <String>{};
     for (final track in data['tracks'] as List) {
       if (track is! Map ||
           !_keys(track, {
@@ -174,13 +175,14 @@ class DownloadedSubtitleResource {
           }) ||
           track['language'] is! String ||
           !_sourceLanguages.contains(track['language']) ||
-          !languages.add(track['language'] as String) ||
+          !trackKinds.add('${track['language']}:${track['generated']}') ||
           track['version'] is! String ||
           !_resourceHash.hasMatch(track['version'] as String) ||
           track['alignmentReference'] is! bool ||
           track['generated'] is! bool ||
           (track['variantId'] != null &&
-              !descriptor.variantIds.contains(track['variantId'])) ||
+              (!descriptor.variantIds.contains(track['variantId']) ||
+                  !variantIds.add(track['variantId'] as String))) ||
           track['cues'] is! List ||
           (track['cues'] as List).length < 3 ||
           (track['cues'] as List).length > 20000) {

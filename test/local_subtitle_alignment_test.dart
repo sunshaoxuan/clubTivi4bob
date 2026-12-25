@@ -119,6 +119,69 @@ void hear(
 );
 
 void main() {
+  test(
+    'manual generated display keeps an independent original acoustic track',
+    () {
+      const lines = [
+        '東京駅まで歩いて行きましょう',
+        '今夜は雪になるかもしれません',
+        '窓の外には星が見えています',
+        '私たちは明日ここを出発します',
+      ];
+      final ai = 'f' * 64;
+      final resource = fixture(
+        edit: (body) {
+          final english = (body['tracks'] as List).single;
+          Map<String, dynamic> track(bool generated) => {
+            'language': 'ja',
+            'variantId': generated ? ai : 'd' * 64,
+            'version': (generated ? '1' : 'e') * 64,
+            'alignmentReference': false,
+            'generated': generated,
+            'cues': List.generate(
+              4,
+              (i) => {
+                'index': i,
+                'start': 1200.0 + i * 10,
+                'end': 1204.0 + i * 10,
+                'text': generated ? 'AI表示$i' : lines[i],
+              },
+            ),
+          };
+          body['tracks'] = [english, track(false), track(true)];
+        },
+      ).resource;
+      final value = model(resource: resource);
+      value.configure('session:source', 'programme', 'en', ai);
+      value.install([resource]);
+      for (var i = 0; i < 2; i++) {
+        value.observe(
+          [
+            {'word': lines[i], 'start': 0.0, 'end': 1.0, 'probability': .99},
+          ],
+          i * 10.0,
+          i * 10.0 + 6,
+          epoch: 1,
+          asset: 'asset',
+          audioLanguage: 'ja',
+        );
+      }
+      expect(value.locked, true);
+      expect(value.textAt(10.5), 'AI表示1');
+      expect(
+        () => fixture(
+          edit: (body) {
+            final old = (body['tracks'] as List).single;
+            body['tracks'] = [
+              old,
+              {...old, 'variantId': '2' * 64},
+            ];
+          },
+        ),
+        throwsFormatException,
+      );
+    },
+  );
   for (final canceled in [true, false]) {
     test(
       'pending cache fetch cancellation is scoped; canceled=$canceled',

@@ -44,7 +44,8 @@ _RESOURCE_EXPORTS = OrderedDict()
 _RESOURCE_EXPORT_LOCK = threading.RLock()
 
 
-def export_resource(programme_key, identity, candidate, languages, catalog, permitted):
+def export_resource(programme_key, identity, candidate, languages, catalog, permitted,
+                    *, related=(), acoustic_language=None, pinned=None):
     """Export an explicitly delivery-approved file, never a playback clock.
 
     The permission belongs to the admitted resource, not its public URL or a
@@ -59,25 +60,54 @@ def export_resource(programme_key, identity, candidate, languages, catalog, perm
             or not permitted(identity, candidate, spoken)
             or facts.get('generated') or facts.get('imdbId') not in (None, imdb)):
         return None
-    selected = {spoken: original}
+    reference = track_fingerprint(original)
+    selected = [(spoken, original, candidate)]
+    pool = related or (candidate,)
+    def choose(language, acoustic=False):
+        options = []
+        for owner in pool:
+            base = source_track(owner)
+            source = owner.get('provenance', {}).get(spoken, {})
+            cues = owner.get('tracks', {}).get(language)
+            policy = owner.get('provenance', {}).get(language, {})
+            if (source_language(owner) != spoken or not base or source.get('generated')
+                    or source.get('imdbId') not in (None, imdb)
+                    or track_fingerprint(base) != reference or not cues
+                    or policy.get('imdbId') not in (None, imdb)
+                    or acoustic and policy.get('generated')
+                    or not permitted(identity, owner, language)
+                    or language != spoken and not timing_evidence(base, cues, source, policy)):
+                continue
+            choice = catalog.track(owner, language)
+            options.append((bool(pinned and choice and choice['id'] == pinned),
+                            not bool(policy.get('generated')), cues, owner))
+        if not options:
+            return
+        _, _, cues, owner = max(options, key=lambda row: row[:2])
+        generated = bool(owner.get('provenance', {}).get(language, {}).get('generated'))
+        if any(tag == language and bool(row.get('provenance', {}).get(tag, {}).get('generated')) == generated
+               for tag, _, row in selected):
+            return
+        if len(selected) < 3:
+            selected.append((language, cues, owner))
+    if acoustic_language:
+        choose(acoustic_language, acoustic=True)
     for language in languages:
-        cues = candidate.get('tracks', {}).get(language)
-        policy = candidate.get('provenance', {}).get(language, {})
-        if (cues and (language in selected or len(selected) < 3)
-                and permitted(identity, candidate, language)
-                and (language == spoken or timing_evidence(original, cues, facts, policy))):
-            selected[language] = cues
-    fingerprints = {tag: track_fingerprint(cues) for tag, cues in selected.items()}
-    reference = fingerprints[spoken]
+        choose(language)
+    metadata = []
+    for language, cues, owner in selected:
+        choice = catalog.track(owner, language)
+        metadata.append((language, track_fingerprint(cues), choice['id'] if choice else None,
+                         bool(owner.get('provenance', {}).get(language, {}).get('generated'))))
     resource_id = hashlib.sha256(json.dumps([programme_key, imdb, spoken, reference]).encode()).hexdigest()
-    cache_key = (resource_id, tuple(sorted(fingerprints.items())))
+    cache_key = (resource_id, tuple(metadata))
     with _RESOURCE_EXPORT_LOCK:
         existing = _RESOURCE_EXPORTS.get(cache_key)
         if existing is not None:
             _RESOURCE_EXPORTS.move_to_end(cache_key)
             return existing
     tracks = []
-    for language, cues in selected.items():
+    for (language, cues, owner), (_, fingerprint, variant, generated) in zip(selected, metadata):
         if not 3 <= len(cues) <= 20000:
             return None
         rows = []
@@ -93,11 +123,9 @@ def export_resource(programme_key, identity, candidate, languages, catalog, perm
                 return None
             previous = start
             rows.append(dict(index=cue['index'], start=start, end=end, text=text))
-        choice = catalog.track(candidate, language)
-        tracks.append(dict(language=language, variantId=choice['id'] if choice else None,
-            version=fingerprints[language], alignmentReference=language == spoken,
-            generated=bool(candidate.get('provenance', {}).get(language, {}).get('generated')),
-            cues=rows))
+        tracks.append(dict(language=language, variantId=variant,
+            version=fingerprint, alignmentReference=owner is candidate and language == spoken and len(tracks) == 0,
+            generated=generated, cues=rows))
     body = json.dumps(dict(schemaVersion=1, programmeKey=programme_key, imdbId=imdb,
         id=resource_id, sourceLanguage=spoken, referenceVersion=reference, tracks=tracks),
         ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
@@ -106,7 +134,7 @@ def export_resource(programme_key, identity, candidate, languages, catalog, perm
     descriptor = dict(id=resource_id, version=hashlib.sha256(body).hexdigest(),
         sourceLanguage=spoken, referenceVersion=reference, bytes=len(body),
         variantIds=[track['variantId'] for track in tracks if track['variantId']],
-        languages=list(selected), identityVerified=True, deliveryAllowed=True)
+        languages=list(dict.fromkeys(tag for tag, _, _ in selected)), identityVerified=True, deliveryAllowed=True)
     result = (descriptor, body)
     with _RESOURCE_EXPORT_LOCK:
         _RESOURCE_EXPORTS[cache_key] = result
@@ -587,7 +615,8 @@ class TextHub:
             hint = session.get('resourceAudioLanguage')
             languages = ((hint,) if hint else ()) + languages
             item = export_resource(self.programme['key'], identity, candidate,
-                                   languages, catalog, permitted)
+                                   languages, catalog, permitted,
+                                   related=self.candidates, acoustic_language=hint, pinned=pinned)
             if not item:
                 continue
             existing = next((i for i, row in enumerate(result) if row[0]['id'] == item[0]['id']), None)

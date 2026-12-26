@@ -73,11 +73,7 @@ class ClientAudioSubtitles {
   String? _workerModel;
   String? _iosRecognitionId;
   String? get _modelPath =>
-      _usesPlayerGuide &&
-          _source != null &&
-          !isReviewedRakutenUkMovieSource(_source!)
-      ? ClientSubtitleRuntime.cjkQaModel ?? ClientSubtitleRuntime.model
-      : ClientSubtitleRuntime.model;
+      ClientSubtitleRuntime.cjkQaModel ?? ClientSubtitleRuntime.model;
   String text = '';
   SubtitlePhase phase = SubtitlePhase.searching;
   String? _source, _session;

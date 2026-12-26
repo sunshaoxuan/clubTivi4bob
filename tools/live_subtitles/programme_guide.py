@@ -12,8 +12,10 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit, urlencode, quote
 from urllib.request import Request, urlopen
-from service import snapshot, unload_snapshots, channel_programmes, public_read, official_imdb_id
+from service import (snapshot, unload_snapshots, channel_programmes, public_read,
+                     official_imdb_id, provider_route_key, official_programme_record)
 from subtitle_catalog import title_norm
+from subtitle_identity import FILM_TYPES
 
 
 def wikidata_read(**query):
@@ -56,7 +58,7 @@ def film_alias(title, year=None, imdb_id=None, *, reviewed_only=False):
         imdb, released = film['imdbId'], film['year']
         imdb_type = film.get('imdbType', 'movie')
         if (not re.fullmatch(r'tt[0-9]{7,10}', imdb) or type(released) is not int
-                or imdb_type not in ('movie', 'tvMovie')
+                or imdb_type not in FILM_TYPES
                 or (year is not None and year != released) or (imdb_id and imdb_id != imdb)):
             return None
         rows = json.loads(public_read('https://v3.sg.media-imdb.com/suggestion/x/'+imdb+'.json')).get('d', [])
@@ -127,15 +129,7 @@ def identity_title(value):
 
 
 def route_key(source):
-    if not isinstance(source,str):return None
-    try:u=urlsplit(source)
-    except ValueError:return None
-    if not u.scheme or not u.hostname:return None
-    # Delivery sessions change while the provider service identity stays fixed.
-    if u.scheme=='https' and u.hostname.endswith('-rakuten-tv-uk.fast.rakuten.tv') and not u.username and u.port in (None,443):
-        m=re.search(r'/production-(?:LiveChannel-(\d+)|hls-aes128-rtv-(\d+)-playout)/',u.path)
-        if m:return (u.hostname,next(x for x in m.groups() if x))
-    return source.split('#',1)[0]
+    return provider_route_key(source)
 
 
 class ProgrammeGuide:
@@ -216,17 +210,9 @@ class ProgrammeGuide:
         p=rows[0];facts=p.get('provenance',{});movie=facts.get('movieId');episode=facts.get('episodeId');event=facts.get('sourceEventId')
         key=f"{p['sourceId']}:{p['originalChannelId']}:{event or p['startUtc']}:{p['stopUtc']}:{movie or episode or '-'}"
         result=dict(key=key,catalogChannelId=channel_id,programmeSourceId=p['sourceId'],originalChannelId=p['originalChannelId'],sourceEventId=event,movieId=movie if re.fullmatch(r'[a-z0-9-]{1,200}',movie or '') else None,title=p['title'],year=None,imdbId=None,startUtc=p['startUtc'],stopUtc=p['stopUtc'],clockIsSubtitleOffset=False,searchable=False)
-        if p['sourceId'].startswith('rakuten-') and movie and re.fullmatch(r'[a-z0-9-]{1,200}',movie):
-            market=facts.get('marketCode');assert re.fullmatch(r'[a-z]{2}',market or '')
-            cache_key=(market,movie)
-            with self.lock:metadata=self.metadata.get(cache_key)
-            if metadata is None:
-                metadata=json.loads(public_read('https://gizmo.rakuten.tv/v3/movies/'+movie+'?'+urlencode(dict(classification_id=18,device_identifier='web',locale='en',market_code=market))))['data']
-                if metadata['id']!=movie or not isinstance(metadata.get('year'),int):raise ValueError('official_movie_identity_mismatch')
-                with self.lock:
-                    if len(self.metadata)>=512:self.metadata.pop(next(iter(self.metadata)))
-                    self.metadata[cache_key]=metadata
-            result.update(title=metadata['title'],year=metadata['year'],imdbId=official_imdb_id(metadata),numericalMovieId=metadata.get('numerical_id'),marketCode=market,serviceId=facts.get('serviceId'),searchable=True,identityEvidence='official_movie_record')
+        identity = official_programme_record(p, self.metadata, self.lock, read=public_read)
+        if identity is not None:
+            result.update(identity)
         else:
             # An exact unique movie title can seed retrieval, but cannot authorize
             # captions: every edition still needs independent acoustic alignment.
@@ -234,7 +220,7 @@ class ProgrammeGuide:
             with self.lock:cached=self.identities.get(identity_key)
             if cached is None or now-cached[0]>3600:
                 rows=json.loads(public_read('https://v3.sg.media-imdb.com/suggestion/x/'+quote(title.lower(),safe='')+'.json')).get('d',[])
-                exact=[r for r in rows if r.get('qid')=='movie' and identity_title(title) and identity_title(r.get('l',''))==identity_title(title) and re.fullmatch(r'tt[0-9]{7,10}',r.get('id','')) and isinstance(r.get('y'),int) and (not hint or hint==r['id']) and (not isinstance(year,int) or year==r['y'])]
+                exact=[r for r in rows if r.get('qid') in FILM_TYPES and identity_title(title) and identity_title(r.get('l',''))==identity_title(title) and re.fullmatch(r'tt[0-9]{7,10}',r.get('id','')) and isinstance(r.get('y'),int) and (not hint or hint==r['id']) and (not isinstance(year,int) or year==r['y'])]
                 found=exact[0] if len({r['id'] for r in exact})==1 else None
                 with self.lock:
                     if len(self.identities)>=1024:self.identities.pop(next(iter(self.identities)))

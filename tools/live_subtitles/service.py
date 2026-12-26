@@ -1,8 +1,8 @@
-"""Pilot live subtitle service backed by current public EPG and real live media.
+"""EPG-bound subtitle discovery and viewing sessions.
 
-The sole enabled pilot is the exact reviewed Action Movies UK route. The service
-retrieves existing subtitle files and runs local ASR for alignment only. Media
-and subtitle caches are private, bounded to the active viewing session.
+Client-only production binds public routes to current programme metadata and
+keeps playback and recognition on the client. Protocol-specific metadata and
+legacy media adapters do not determine generic subtitle feature admission.
 """
 import argparse
 import contextlib
@@ -317,6 +317,45 @@ def official_imdb_id(metadata):
                 if match: found.add(match[1])
     visit(metadata)
     return next(iter(found)) if len(found) == 1 else None
+
+
+def provider_route_key(source):
+    if not isinstance(source,str):return None
+    try:u=urlsplit(source)
+    except ValueError:return None
+    if not u.scheme or not u.hostname:return None
+    # Delivery sessions change while the provider service identity stays fixed.
+    if u.scheme=='https' and u.hostname.endswith('-rakuten-tv-uk.fast.rakuten.tv') and not u.username and u.port in (None,443):
+        m=re.search(r'/production-(?:LiveChannel-(\d+)|hls-aes128-rtv-(\d+)-playout)/',u.path)
+        if m:return (u.hostname,next(x for x in m.groups() if x))
+    return source.split('#',1)[0]
+
+
+def official_programme_record(programme, metadata_cache, lock, *, read=public_read):
+    """Source metadata adapter; None delegates to source-independent identity lookup."""
+    facts = programme.get('provenance', {})
+    movie = facts.get('movieId')
+    if not (programme['sourceId'].startswith('rakuten-') and movie
+            and re.fullmatch(r'[a-z0-9-]{1,200}', movie)):
+        return None
+    market = facts.get('marketCode')
+    assert re.fullmatch(r'[a-z]{2}', market or '')
+    cache_key = (market, movie)
+    with lock:
+        metadata = metadata_cache.get(cache_key)
+    if metadata is None:
+        metadata = json.loads(read('https://gizmo.rakuten.tv/v3/movies/' + movie + '?' +
+            urlencode(dict(classification_id=18, device_identifier='web', locale='en', market_code=market))))['data']
+        if metadata['id'] != movie or not isinstance(metadata.get('year'), int):
+            raise ValueError('official_movie_identity_mismatch')
+        with lock:
+            if len(metadata_cache) >= 512:
+                metadata_cache.pop(next(iter(metadata_cache)))
+            metadata_cache[cache_key] = metadata
+    return dict(title=metadata['title'], year=metadata['year'],
+                imdbId=official_imdb_id(metadata), numericalMovieId=metadata.get('numerical_id'),
+                marketCode=market, serviceId=facts.get('serviceId'), searchable=True,
+                identityEvidence='official_movie_record')
 
 
 def current_guide():

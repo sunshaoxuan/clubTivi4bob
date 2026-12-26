@@ -120,9 +120,7 @@ class LiveSubtitleSession {
       'bobtv.briconbric.com',
       'cndrp.com',
     }.contains(Uri.tryParse(serviceEndpoint)?.host);
-    if (production &&
-        context == null &&
-        !isReviewedRakutenUkMovieSource(source)) {
+    if (production && context == null) {
       _phase = SubtitlePhase.programmeUnavailable;
       _render();
       _retryDiscovery(source, generation);
@@ -130,13 +128,10 @@ class LiveSubtitleSession {
     }
     await ClientSubtitleRuntime.initialize();
     if (_disposed || generation != _generation) return source;
-    // A local service exercises the same resource protocol for a reviewed
-    // movie with guide context. Keep source-only Action compatibility and the
-    // existing production eligibility checks above.
+    // Admission depends on verified programme context and a usable local clock.
+    // Explicit local fixtures exercise the same protocol as production.
     final localProtocolSource =
-        production ||
-        isActionMoviesUk(source) ||
-        (context != null && isReviewedRakutenUkMovieSource(source));
+        production || (context != null && segmentAt != null);
     if (ClientAudioSubtitles.supported &&
         localProtocolSource &&
         segmentAt != null) {
@@ -227,11 +222,9 @@ class LiveSubtitleSession {
       final local = const {'127.0.0.1', 'localhost', '::1'}.contains(base.host);
       // External production discovery accepts only a bound public EPG route.
       if (!local && _programme == null) {
-        _phase = isActionMoviesUk(source)
-            ? SubtitlePhase.programmeUnavailable
-            : SubtitlePhase.unavailable;
+        _phase = SubtitlePhase.programmeUnavailable;
         _render();
-        if (isActionMoviesUk(source)) _retryDiscovery(source, generation);
+        _retryDiscovery(source, generation);
         return source;
       }
       _requiresProgramme = _programme != null;
@@ -254,10 +247,8 @@ class LiveSubtitleSession {
           .timeout(const Duration(seconds: 3));
       if (_disposed || generation != _generation) return source;
       if (response.statusCode != 200) {
-        _phase =
-            const {404, 422}.contains(response.statusCode) &&
-                !isActionMoviesUk(source)
-            ? SubtitlePhase.unavailable
+        _phase = const {404, 422}.contains(response.statusCode)
+            ? SubtitlePhase.programmeUnavailable
             : SubtitlePhase.serviceUnavailable;
         _render();
         _retryDiscovery(source, generation);

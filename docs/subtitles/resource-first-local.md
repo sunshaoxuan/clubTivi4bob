@@ -5,6 +5,20 @@ programme/film verification, discovery, download, cache and separately permitted
 translation. It exports an immutable original timeline independently of acoustic
 `LOCKED` windows. Legacy clients retain their existing protocol.
 
+Discovery admission is source independent. Every production source needs its
+current verified EPG context; there is no channel-name or provider exception for
+missing context. The same context, runtime availability and local playback clock
+choose the same protocol. Missing context waits and retries without starting
+recognition or reopening video. Unbound/private sources keep the existing guard.
+
+Protocol-specific route normalization and official metadata parsing stay in
+source adapters. They supply facts, never a separate feature switch. Generic
+film identity accepts the existing movie, television-film and direct-video film
+types with one unique title/year/IMDb match. A series lacking an exact episode
+identity remains unresolved, and ambiguous remakes remain unresolved. An EPG
+entry can initiate identity lookup; it does not guarantee a usable subtitle or
+prove its edition, timing or delivery permission.
+
 A resource descriptor and its exact hash authorize a session-scoped download.
 Full files require the current server-guide programme, with its matching channel,
 source, event key and time interval. Player-supplied EPG can still seed discovery,

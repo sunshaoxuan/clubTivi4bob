@@ -220,8 +220,12 @@ class ProgrammeGuide:
             with self.lock:cached=self.identities.get(identity_key)
             if cached is None or now-cached[0]>3600:
                 rows=json.loads(public_read('https://v3.sg.media-imdb.com/suggestion/x/'+quote(title.lower(),safe='')+'.json')).get('d',[])
-                exact=[r for r in rows if r.get('qid') in FILM_TYPES and identity_title(title) and identity_title(r.get('l',''))==identity_title(title) and re.fullmatch(r'tt[0-9]{7,10}',r.get('id','')) and isinstance(r.get('y'),int) and (not hint or hint==r['id']) and (not isinstance(year,int) or year==r['y'])]
-                found=exact[0] if len({r['id'] for r in exact})==1 else None
+                exact=[r for r in rows if identity_title(title) and identity_title(r.get('l',''))==identity_title(title) and re.fullmatch(r'tt[0-9]{7,10}',r.get('id','')) and isinstance(r.get('y'),int) and (not hint or hint==r['id']) and (not isinstance(year,int) or year==r['y'])]
+                # Same-name series/episodes are identity ambiguity, not entries
+                # that can be discarded to manufacture a unique film match.
+                found=exact[0] if (len({r['id'] for r in exact})==1
+                    and len({r.get('qid') for r in exact})==1
+                    and exact[0].get('qid') in FILM_TYPES) else None
                 with self.lock:
                     if len(self.identities)>=1024:self.identities.pop(next(iter(self.identities)))
                     self.identities[identity_key]=(now,found)

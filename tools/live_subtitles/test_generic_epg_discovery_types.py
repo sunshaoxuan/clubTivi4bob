@@ -12,7 +12,7 @@ SOURCE = 'https://media.example.org/published/movie.m3u8'
 TITLE = 'Synthetic Feature'
 
 
-def run_hub(kind, *, ambiguous=False):
+def run_hub(kind, *, ambiguous=False, conflicting_type=None):
     now = int(time.time())
     catalogue = {'channels': [{'id': 'published-fixture', 'routes': [{'url': SOURCE}]}]}
     programmes = [{'channelId': 'published-fixture', 'sourceId': 'approved-xmltv-fixture',
@@ -21,6 +21,8 @@ def run_hub(kind, *, ambiguous=False):
     metadata = [{'id': 'tt1234567', 'qid': kind, 'l': TITLE, 'y': 2020}]
     if ambiguous:
         metadata.append({'id': 'tt7654321', 'qid': kind, 'l': TITLE, 'y': 2021})
+    if conflicting_type:
+        metadata.append({'id': 'tt7654321', 'qid': conflicting_type, 'l': TITLE, 'y': 2020})
     calls = []
 
     class Cache:
@@ -66,6 +68,16 @@ class GenericEpgDiscoveryTypes(unittest.TestCase):
 
     def test_same_title_remakes_remain_unresolved(self):
         searchable, calls = run_hub('movie', ambiguous=True)
+        self.assertFalse(searchable)
+        self.assertEqual(calls, [])
+
+    def test_same_named_series_and_film_are_not_resolved_by_filtering_out_the_series(self):
+        searchable, calls = run_hub('tvSeries', conflicting_type='movie')
+        self.assertFalse(searchable)
+        self.assertEqual(calls, [])
+
+    def test_same_named_episode_and_film_require_more_programme_facts(self):
+        searchable, calls = run_hub('tvEpisode', conflicting_type='movie')
         self.assertFalse(searchable)
         self.assertEqual(calls, [])
 

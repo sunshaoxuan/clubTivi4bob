@@ -1,5 +1,5 @@
 /// Native build identity retained for compatibility with installed updaters.
-const bobTvVersion = '1.4.21+28';
+const bobTvVersion = '1.4.21+29';
 
 /// Public version shown throughout BobTV.
 const bobTvDisplayVersion = '1.4.21';

@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2026-12-28",
+        "v1.4.22 · Búsqueda y estado de los subtítulos",
+        "La búsqueda usa de inmediato los datos verificados del programa actual guardados en el dispositivo, sin esperar a que se actualice la guía en segundo plano. Se corrigen los avisos temporales de sincronización y programa sin confirmar que podían indicar un flujo no compatible o una guía ausente. Se mantienen las comprobaciones de la ruta y del horario; la disponibilidad depende de los resultados de búsqueda."
+      ],
+      [
         "2026-12-27",
         "v1.4.21 · Calibración continua de subtítulos",
         "La búsqueda aplica las mismas reglas de programación e identidad a todos los canales. Se corrige la interrupción poco después de aparecer los primeros subtítulos en el modo compatible. El audio del flujo se muestrea después de recibir subtítulos verificados. Los silencios conservan el ajuste confirmado y los diálogos fiables posteriores lo afinan. Se corrigen el idioma preferido y la alternativa entre escrituras chinas, con reinicio al cambiar programa, publicidad o pista. La entrega del archivo completo requiere una autorización independiente; los servicios sin configurar mantienen la sincronización existente."

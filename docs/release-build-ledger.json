@@ -458,7 +458,7 @@
     {
       "version": "1.4.21+30",
       "displayVersion": "1.4.21",
-      "status": "allocated",
+      "status": "published",
       "date": "2026-12-27",
       "platforms": [
         "windows-x64",
@@ -469,7 +469,26 @@
         "android-arm64",
         "android-x64"
       ],
-      "scope": "Keep bounded legacy subtitle bootstrap active until verified server transport continuation, preserving local offsets and fully local resource sessions. Fresh seven-architecture batch."
+      "scope": "Keep bounded legacy subtitle bootstrap active until verified server transport continuation, preserving local offsets and fully local resource sessions. Fresh seven-architecture batch.",
+      "sourceCommit": "e0de8d94bc8c5bb111a8df6c9698392ef9ebc827",
+      "releaseUrl": "https://github.com/sunshaoxuan/clubTivi4bob/releases/tag/v1.4.21"
+    },
+    {
+      "version": "1.4.22+31",
+      "displayVersion": "1.4.22",
+      "status": "allocated",
+      "date": "2026-12-28",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "fixesCommit": "baf3208323c59b5c65c67eb56742d9ad3c4fbc87",
+      "scope": "Use verified current programme data before waiting for guide refresh; honest temporary subtitle status messages. Fresh seven-architecture batch after exact-head CI, independent review and isolated muted real playback."
     }
   ]
 }

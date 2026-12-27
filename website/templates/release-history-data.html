@@ -2,51 +2,51 @@
 {% set entries = {
   "zh-CN": [
     [
-      "2026-12-27",
-      "v1.4.21 · 字幕连续校准",
-      "字幕查找统一依据有效 EPG 和节目身份，不按频道或品牌设置例外。修复兼容同步中字幕刚出现便停止续接的问题。在验证过的字幕资源到达后采样线路音频。稀疏对白和静音片段保留已确认偏移，后续可靠对白继续校正。修复目标语言与简繁回退，节目、广告和轨道切换会清理旧状态。原始字幕下发需独立许可；未配置时保留原有同步方式。"
+      "2026-12-28",
+      "v1.4.22 · 字幕查找与状态提示修复",
+      "已有有效当前节目资料时立即用于字幕查找，不再等待后台节目表刷新。修正时间基准暂未就绪、节目尚未确认时的提示，避免误报线路不支持或缺少节目资料。继续校验线路身份和节目时段；字幕是否可用取决于实际搜索结果。"
     ]
   ],
   "zh-TW": [
     [
-      "2026-12-27",
-      "v1.4.21 · 字幕持續校準",
-      "字幕搜尋統一依據有效 EPG 與節目身分，不依頻道或品牌設定例外。修正相容同步中字幕剛出現便停止續接的問題。驗證過的字幕資源到達後才取樣線路音訊。稀疏對白與靜音片段保留已確認偏移，後續可靠對白持續校正。修正目標語言與簡繁回退，節目、廣告與軌道切換會清理舊狀態。原始字幕下發須獨立許可；未設定時保留原同步方式。"
+      "2026-12-28",
+      "v1.4.22 · 字幕搜尋與狀態提示修正",
+      "已有有效目前節目資料時立即用於字幕搜尋，不再等待背景節目表更新。修正時間基準暫未就緒、節目尚未確認時的提示，避免誤報線路不支援或缺少節目資料。持續核驗線路身分與節目時段；字幕是否可用取決於實際搜尋結果。"
     ]
   ],
   "en": [
     [
-      "2026-12-27",
-      "v1.4.21 · Continuous subtitle calibration",
-      "Subtitle lookup consistently follows current EPG and programme identity across channels. Fixes compatibility-mode captions stopping shortly after first appearing. Sample stream audio after verified subtitle resources arrive. Sparse dialogue and silence preserve a confirmed clock while later reliable dialogue refines it. Fixes preferred-language and Chinese-script fallback, with resets for programme, advert and track changes. Full-file delivery requires separate approval; unconfigured services retain existing synchronization."
+      "2026-12-28",
+      "v1.4.22 · Subtitle discovery readiness",
+      "Use verified current programme data already on the device for subtitle lookup without waiting for a background guide refresh. Correct temporary timing and unconfirmed-programme messages that could imply an unsupported stream or a missing guide. Exact route and programme-time checks remain; subtitle availability depends on discovery results."
     ]
   ],
   "ja": [
     [
-      "2026-12-27",
-      "v1.4.21 · 字幕の継続的な時刻補正",
-      "有効な番組表と番組の識別情報に基づき、チャンネルを問わず同じ条件で字幕を検索します。従来の同期方式で字幕が表示直後に途切れる問題を修正しました。検証済み字幕リソースの到着後に回線音声を取得します。台詞が少ない場面や無音でも確認済みのずれを保持し、その後の信頼できる台詞で補正します。優先言語と中国語の字体切替を修正し、番組・広告・トラックの変更時は古い状態を消去します。字幕ファイル全体の配信には別途許可が必要で、未設定のサービスでは従来の同期を維持します。"
+      "2026-12-28",
+      "v1.4.22 · 字幕検索と状態表示の修正",
+      "端末に保存された有効な現在の番組情報をすぐ字幕検索に使い、バックグラウンドの番組表更新を待ちません。時刻基準の準備中や番組の未確認を、配信の非対応や番組情報の欠落と誤解させる表示を修正しました。回線の識別情報と放送時間の確認は維持し、字幕の有無は検索結果に応じます。"
     ]
   ],
   "fr": [
     [
-      "2026-12-27",
-      "v1.4.21 · Calage continu des sous-titres",
-      "La recherche suit les mêmes règles de grille et d’identité du programme pour toutes les chaînes. Correction des sous-titres qui s’arrêtaient peu après leur apparition en mode compatible. L’audio du flux est échantillonné après réception de sous-titres vérifiés. Les silences conservent le calage confirmé, affiné par les dialogues fiables suivants. Correction de la langue préférée et du repli entre écritures chinoises, avec réinitialisation lors des changements de programme, publicité ou piste. La livraison du fichier complet exige une autorisation distincte ; les services non configurés conservent la synchronisation existante."
+      "2026-12-28",
+      "v1.4.22 · Recherche et état des sous-titres",
+      "La recherche utilise immédiatement les données vérifiées du programme actuel présentes sur l’appareil, sans attendre l’actualisation de la grille en arrière-plan. Les messages temporaires de synchronisation et de programme non confirmé ne suggèrent plus un flux non pris en charge ou une grille manquante. Les contrôles de la source et des horaires restent actifs ; la disponibilité dépend des résultats de recherche."
     ]
   ],
   "es": [
     [
-      "2026-12-27",
-      "v1.4.21 · Calibración continua de subtítulos",
-      "La búsqueda aplica las mismas reglas de programación e identidad a todos los canales. Se corrige la interrupción poco después de aparecer los primeros subtítulos en el modo compatible. El audio del flujo se muestrea después de recibir subtítulos verificados. Los silencios conservan el ajuste confirmado y los diálogos fiables posteriores lo afinan. Se corrigen el idioma preferido y la alternativa entre escrituras chinas, con reinicio al cambiar programa, publicidad o pista. La entrega del archivo completo requiere una autorización independiente; los servicios sin configurar mantienen la sincronización existente."
+      "2026-12-28",
+      "v1.4.22 · Búsqueda y estado de los subtítulos",
+      "La búsqueda usa de inmediato los datos verificados del programa actual guardados en el dispositivo, sin esperar a que se actualice la guía en segundo plano. Se corrigen los avisos temporales de sincronización y programa sin confirmar que podían indicar un flujo no compatible o una guía ausente. Se mantienen las comprobaciones de la ruta y del horario; la disponibilidad depende de los resultados de búsqueda."
     ]
   ],
   "ko": [
     [
-      "2026-12-27",
-      "v1.4.21 · 자막 시간의 지속적인 보정",
-      "유효한 편성표와 프로그램 식별 정보에 따라 모든 채널에 동일한 자막 검색 규칙을 적용합니다. 호환 동기화에서 자막이 처음 표시된 뒤 멈추던 문제를 수정했습니다. 검증된 자막 리소스를 받은 뒤 스트림 오디오를 수집합니다. 대사가 적거나 조용한 구간에서도 확인된 오프셋을 유지하며 이후 신뢰할 수 있는 대사로 보정합니다. 기본 언어 및 중국어 문자 대체를 수정하고 프로그램, 광고, 트랙 변경 시 이전 상태를 지웁니다. 전체 자막 파일 전송에는 별도 허가가 필요하며 미설정 서비스는 기존 동기화를 유지합니다."
+      "2026-12-28",
+      "v1.4.22 · 자막 검색 및 상태 안내 수정",
+      "기기에 저장된 유효한 현재 프로그램 정보를 바로 자막 검색에 사용하며 백그라운드 편성표 갱신을 기다리지 않습니다. 시간 기준 준비 중이나 프로그램 확인 중인 상태를 스트림 미지원 또는 편성표 누락으로 오해하게 하는 안내를 수정했습니다. 정확한 스트림 식별과 방송 시간 검증은 유지되며 자막 제공 여부는 실제 검색 결과에 따라 달라집니다."
     ]
   ]
 } %}

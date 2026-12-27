@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-28",
+        "v1.4.22 · Subtitle discovery readiness",
+        "Use verified current programme data already on the device for subtitle lookup without waiting for a background guide refresh. Correct temporary timing and unconfirmed-programme messages that could imply an unsupported stream or a missing guide. Exact route and programme-time checks remain; subtitle availability depends on discovery results."
+      ],
+      [
         "2026-12-27",
         "v1.4.21 · Continuous subtitle calibration",
         "Subtitle lookup consistently follows current EPG and programme identity across channels. Fixes compatibility-mode captions stopping shortly after first appearing. Sample stream audio after verified subtitle resources arrive. Sparse dialogue and silence preserve a confirmed clock while later reliable dialogue refines it. Fixes preferred-language and Chinese-script fallback, with resets for programme, advert and track changes. Full-file delivery requires separate approval; unconfigured services retain existing synchronization."

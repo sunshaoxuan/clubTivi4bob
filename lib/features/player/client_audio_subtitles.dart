@@ -1791,7 +1791,10 @@ class ClientAudioSubtitles {
             render();
           }
         }
-        if (_localAlignmentActive) return;
+        // A local offset locates only the current bounded legacy window.
+        // Its continuation needs a verified server transport clock, even if a
+        // refresh cleared that optional offset. Resource-first returned above.
+        if (_transportLocked) return;
 
         _lastSpeech = (
           start: start,

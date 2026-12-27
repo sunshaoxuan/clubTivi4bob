@@ -442,6 +442,22 @@
     {
       "version": "1.4.21+29",
       "displayVersion": "1.4.21",
+      "status": "consumed-unpublished",
+      "date": "2026-12-27",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "scope": "Source-independent EPG subtitle admission with verified programme identity; resource-first incremental alignment; complete seven-architecture rebuild. Real-media QA exposed a legacy bounded-window continuation stall; superseded before publication."
+    },
+    {
+      "version": "1.4.21+30",
+      "displayVersion": "1.4.21",
       "status": "allocated",
       "date": "2026-12-27",
       "platforms": [
@@ -453,7 +469,7 @@
         "android-arm64",
         "android-x64"
       ],
-      "scope": "Source-independent EPG subtitle admission with verified programme identity; resource-first incremental alignment; complete seven-architecture rebuild."
+      "scope": "Keep bounded legacy subtitle bootstrap active until verified server transport continuation, preserving local offsets and fully local resource sessions. Fresh seven-architecture batch."
     }
   ]
 }

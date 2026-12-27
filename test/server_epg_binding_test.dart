@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -126,6 +127,21 @@ class _Api extends BobTvApiClient {
       epgBytes;
 }
 
+class _PendingProgrammeLoader implements db.ProgrammeLoader {
+  int needs = 0, waits = 0;
+  final ready = Completer<void>();
+  @override
+  void need(String id) => needs++;
+  @override
+  Future<void> ensure(
+    String id, {
+    Duration timeout = const Duration(seconds: 5),
+  }) {
+    waits++;
+    return ready.future;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late db.AppDatabase database;
@@ -183,6 +199,137 @@ void main() {
       expect(rows.map((row) => row.read<String>('name')), entry.value);
     }
   });
+
+  test('verified current guide does not wait for a pending refresh', () async {
+    await catalog.sync();
+    expect(await receiver.check(), isTrue);
+    final loader = _PendingProgrammeLoader();
+    database.programmeLoader = loader;
+    try {
+      final context = await ServerEpgProgrammeLookup(database, now: () => _at)
+          .forSource('https://media.example.org/live.m3u8')
+          .timeout(const Duration(milliseconds: 500));
+      expect(context?['title'], 'Synthetic programme 0');
+      expect(loader.waits, 0);
+      expect(loader.needs, 1);
+    } finally {
+      loader.ready.complete();
+      database.programmeLoader = null;
+    }
+  });
+
+  test('a missing guide still waits and rechecks stored identity', () async {
+    await catalog.sync();
+    expect(await receiver.check(), isTrue);
+    final stored = await database
+        .customSelect('SELECT * FROM server_epg_programme_identities')
+        .get();
+    await database.customStatement(
+      'DELETE FROM server_epg_programme_identities',
+    );
+    final loader = _PendingProgrammeLoader();
+    database.programmeLoader = loader;
+    final pending = ServerEpgProgrammeLookup(
+      database,
+      now: () => _at,
+    ).forSource('https://media.example.org/live.m3u8');
+    while (loader.waits == 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    for (final row in stored) {
+      await database.customStatement(
+        'INSERT INTO server_epg_programme_identities '
+        '(channel_id,start_utc,stop_utc,metadata) VALUES(?,?,?,?)',
+        [
+          row.data['channel_id'],
+          row.data['start_utc'],
+          row.data['stop_utc'],
+          row.data['metadata'],
+        ],
+      );
+    }
+    loader.ready.complete();
+    expect((await pending)?['title'], 'Synthetic programme 0');
+    expect(loader.waits, 1);
+    database.programmeLoader = null;
+  });
+
+  test(
+    'pending refresh cannot bless a changed route or expired guide',
+    () async {
+      await catalog.sync();
+      expect(await receiver.check(), isTrue);
+      final loader = _PendingProgrammeLoader();
+      loader.ready.complete();
+      database.programmeLoader = loader;
+      await database.customStatement(
+        "UPDATE catalog_epg_routes SET identity_hash=?",
+        ['0' * 64],
+      );
+      expect(
+        await ServerEpgProgrammeLookup(
+          database,
+          now: () => _at,
+        ).forSource('https://media.example.org/live.m3u8'),
+        isNull,
+      );
+      expect(
+        await ServerEpgProgrammeLookup(
+          database,
+          now: () => _at.add(const Duration(days: 1)),
+        ).forSource('https://media.example.org/live.m3u8'),
+        isNull,
+      );
+      expect(
+        await ServerEpgProgrammeLookup(
+          database,
+          now: () => _at,
+        ).forSource('https://private.example.org/live.m3u8'),
+        isNull,
+      );
+      database.programmeLoader = null;
+    },
+  );
+
+  test(
+    'refresh crossing programme end cannot return the ended programme',
+    () async {
+      await catalog.sync();
+      expect(await receiver.check(), isTrue);
+      final row = await database
+          .customSelect(
+            'SELECT * FROM server_epg_programme_identities ORDER BY start_utc LIMIT 1',
+          )
+          .getSingle();
+      await database.customStatement(
+        'DELETE FROM server_epg_programme_identities',
+      );
+      var clock = _at.add(const Duration(minutes: 29, seconds: 59));
+      final loader = _PendingProgrammeLoader();
+      database.programmeLoader = loader;
+      final pending = ServerEpgProgrammeLookup(
+        database,
+        now: () => clock,
+      ).forSource('https://media.example.org/live.m3u8');
+      while (loader.waits == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      await database.customStatement(
+        'INSERT INTO server_epg_programme_identities '
+        '(channel_id,start_utc,stop_utc,metadata) VALUES(?,?,?,?)',
+        [
+          row.data['channel_id'],
+          row.data['start_utc'],
+          row.data['stop_utc'],
+          row.data['metadata'],
+        ],
+      );
+      clock = clock.add(const Duration(seconds: 2));
+      loader.ready.complete();
+      expect(await pending, isNull);
+      database.programmeLoader = null;
+    },
+  );
 
   test('CCTV-6 reuses the active local or manual mapped programme', () async {
     const route = 'https://media.example.org/live.m3u8';
@@ -262,7 +409,9 @@ void main() {
       expect(mappings, hasLength(1));
       expect(mappings.single.channelId, _localId);
       final lookup = ServerEpgProgrammeLookup(database, now: () => _at);
-      final hint = await lookup.forSource('https://media.example.org/live.m3u8');
+      final hint = await lookup.forSource(
+        'https://media.example.org/live.m3u8',
+      );
       expect(hint?['catalogChannelId'], api.catalogIdentity['id']);
       expect(hint?['contextKind'], 'player-epg-v1');
       final material = jsonEncode([
@@ -271,7 +420,10 @@ void main() {
         _epoch - 1800,
         _epoch + 1800,
       ]);
-      expect(hint?['key'], 'player-epg:${sha256.convert(utf8.encode(material))}');
+      expect(
+        hint?['key'],
+        'player-epg:${sha256.convert(utf8.encode(material))}',
+      );
       expect(
         await lookup.forSource('https://relay.example.org/live.m3u8'),
         isNull,

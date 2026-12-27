@@ -22,9 +22,9 @@ extension SubtitlePhaseMessage on SubtitlePhase {
     SubtitlePhase.synchronizing => '正在同步字幕…',
     SubtitlePhase.unavailable => '暂未找到可用字幕',
     SubtitlePhase.channelUnsupported => '该频道尚未接入外部字幕',
-    SubtitlePhase.clockUnavailable => '当前线路暂不支持字幕自动对齐',
+    SubtitlePhase.clockUnavailable => '字幕时间基准暂未就绪',
     SubtitlePhase.serviceUnavailable => '字幕服务暂不可用',
-    SubtitlePhase.programmeUnavailable => '缺少节目信息，暂无法查找字幕',
+    SubtitlePhase.programmeUnavailable => '暂未确认当前节目，稍后重试',
     SubtitlePhase.suspended => '插播期间暂停字幕',
     SubtitlePhase.connecting => '正在接入字幕…',
     SubtitlePhase.englishFallback => '正在使用英文字幕',
@@ -35,5 +35,6 @@ extension SubtitlePhaseMessage on SubtitlePhase {
     SubtitlePhase.warming,
     SubtitlePhase.synchronizing,
     SubtitlePhase.connecting,
+    SubtitlePhase.clockUnavailable,
   }.contains(this);
 }

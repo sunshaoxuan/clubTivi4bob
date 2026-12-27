@@ -49,7 +49,10 @@ SUBTITLE_RESOURCE_FILES = frozenset({
 SUBTITLE_LOCAL_RESOURCE_FILES = SUBTITLE_RESOURCE_FILES | {
     'tools/live_subtitles/multi_client_clock.py', 'tools/live_subtitles/service.py',
 }
-SUBTITLE_RESOURCE_GROUPS = (SUBTITLE_RESOURCE_FILES, SUBTITLE_LOCAL_RESOURCE_FILES)
+SUBTITLE_GUIDE_FILES = frozenset({
+    'tools/live_subtitles/programme_guide.py', 'tools/live_subtitles/service.py',
+})
+SUBTITLE_RESOURCE_GROUPS = (SUBTITLE_RESOURCE_FILES, SUBTITLE_LOCAL_RESOURCE_FILES, SUBTITLE_GUIDE_FILES)
 SUBTITLE_SERVICE = 'bobtv-client-subtitles.service'
 SUBTITLE_JOURNAL_ROOT = Path('/var/lib/bobtv-backend')
 CONSUMERS = ('bobtv.service', 'bobtv-epg-api.service', 'bobtv-client-subtitles.service')
@@ -542,7 +545,10 @@ class SubtitleResourceRelease:
         keys = {'commit', 'archiveSha256', 'unitSha256', 'execStartSha256',
                 'preState', 'recoveryAllowed', 'dropIns'}
         four_files = set(plan) == SUBTITLE_LOCAL_RESOURCE_FILES
-        if four_files:
+        guide_files = set(plan) == SUBTITLE_GUIDE_FILES
+        scoped_policy = four_files or guide_files
+        group = 'subtitle-guide-v1' if guide_files else 'subtitle-local-resources-v1'
+        if scoped_policy:
             keys |= {'group', 'expiresUtc', 'workflowRunId'}
         if (not isinstance(commit, str) or not SHA.fullmatch(commit)
                 or not isinstance(policy, dict) or set(policy) != keys
@@ -553,7 +559,7 @@ class SubtitleResourceRelease:
                 or policy['recoveryAllowed'] is not True
                 or not isinstance(policy['dropIns'], dict) or len(policy['dropIns']) > 8
                 or frozenset(plan) not in SUBTITLE_RESOURCE_GROUPS
-                or four_files and (policy['group'] != 'subtitle-local-resources-v1'
+                or scoped_policy and (policy['group'] != group
                     or type(policy['expiresUtc']) is not int or policy['expiresUtc'] <= 0
                     or type(policy['workflowRunId']) is not int or policy['workflowRunId'] <= 0)):
             raise ValueError('exact_subtitle_policy_required')
@@ -576,7 +582,7 @@ class SubtitleResourceRelease:
                 raise ValueError('subtitle_dropin_approval_invalid')
         self.health, self.pause = health, pause
         self.names = sorted(plan)
-        self.schema = 2 if four_files else 1
+        self.schema = 2 if scoped_policy else 1
         self.states = type(self).states | ({'installed_2', 'installed_3'} if four_files else set())
         self.directory = self.protected / ('subtitle-resources-' + commit)
 

@@ -202,9 +202,9 @@
     "history_title": "Recent changes",
     "history": [
       [
-        "2026-12-26",
+        "2026-12-27",
         "v1.4.21 · Continuous subtitle calibration",
-        "Sample stream audio after verified subtitle resources arrive. Sparse dialogue and silence preserve a confirmed clock while later reliable dialogue refines it. Fixes preferred-language and Chinese-script fallback, with resets for programme, advert and track changes. Full-file delivery requires separate approval; unconfigured services retain existing synchronization."
+        "Subtitle lookup consistently follows current EPG and programme identity across channels. Fixes compatibility-mode captions stopping shortly after first appearing. Sample stream audio after verified subtitle resources arrive. Sparse dialogue and silence preserve a confirmed clock while later reliable dialogue refines it. Fixes preferred-language and Chinese-script fallback, with resets for programme, advert and track changes. Full-file delivery requires separate approval; unconfigured services retain existing synchronization."
       ],
       [
         "2026-12-24",

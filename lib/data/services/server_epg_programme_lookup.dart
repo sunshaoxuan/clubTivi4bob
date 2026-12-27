@@ -36,8 +36,20 @@ class ServerEpgProgrammeLookup {
   Future<Map<String, Object?>?> forSource(String source) async {
     final uri = Uri.tryParse(source);
     if (uri == null || uri.userInfo.isNotEmpty) return null;
-    final at = _now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    final current = await _storedProgramme(source);
+    if (current != null) {
+      // Refresh using the existing loader's freshness policy, without making
+      // an already verified current programme wait for the network. Session
+      // discovery has a shorter deadline than an on-demand guide fetch.
+      await _fetchShown(source, wait: false);
+      return current;
+    }
     await _fetchShown(source);
+    return _storedProgramme(source);
+  }
+
+  Future<Map<String, Object?>?> _storedProgramme(String source) async {
+    final at = _now().toUtc().millisecondsSinceEpoch ~/ 1000;
     final rows = await database
         .customSelect(
           '''
@@ -95,7 +107,7 @@ class ServerEpgProgrammeLookup {
   }
 
   /// The programmes of the playing channel may still be on the server.
-  Future<void> _fetchShown(String source) async {
+  Future<void> _fetchShown(String source, {bool wait = true}) async {
     final loader = database.programmeLoader;
     if (loader == null) return;
     final mapped = await database
@@ -105,7 +117,13 @@ class ServerEpgProgrammeLookup {
           variables: [Variable(serverEpgSourceId), Variable(source)],
         )
         .getSingleOrNull();
-    if (mapped != null) await loader.ensure(mapped.read<String>('id'));
+    if (mapped == null) return;
+    final id = mapped.read<String>('id');
+    if (wait) {
+      await loader.ensure(id);
+    } else {
+      loader.need(id);
+    }
   }
 
   // The guide already selects these persisted mappings, including manual

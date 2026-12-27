@@ -28,6 +28,39 @@ class _Messages extends LocalizationsDelegate<AppMessages> {
 }
 
 void main() {
+  testWidgets(
+    'temporary timing recovery never says the stream is unsupported',
+    (tester) async {
+      for (final phase in [
+        SubtitlePhase.clockUnavailable,
+        SubtitlePhase.synchronizing,
+        SubtitlePhase.ready,
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: SubtitleStatusBadge(phase: phase)),
+          ),
+        );
+        expect(find.text('当前线路暂不支持字幕自动对齐'), findsNothing);
+        expect(
+          find.byType(CircularProgressIndicator),
+          phase == SubtitlePhase.ready ? findsNothing : findsOneWidget,
+        );
+        if (phase == SubtitlePhase.clockUnavailable) {
+          expect(find.text('字幕时间基准暂未就绪'), findsOneWidget);
+        }
+      }
+    },
+  );
+
+  test(
+    'unconfirmed programme does not assert that the visible guide is absent',
+    () {
+      expect(SubtitlePhase.programmeUnavailable.message, '暂未确认当前节目，稍后重试');
+      expect(SubtitlePhase.channelUnsupported.message, '该频道尚未接入外部字幕');
+    },
+  );
+
   for (final language in AppLanguage.values) {
     testWidgets(
       'real ${language.tag} resources display each honest subtitle state',

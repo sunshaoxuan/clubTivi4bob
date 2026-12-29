@@ -958,8 +958,8 @@ class TextHub:
                            (self.programme.get('imdbId') is None or self.programme['imdbId']==identity))
                 hypotheses=[]
                 for trial_rate in rates:
-                    projected=[{**a,'offset':a['subtitleStart']-trial_rate*a['asrStart']} for a in accumulated]
-                    clusters=[[a for a in projected if abs(a['offset']-c['offset'])<.6] for c in projected]
+                    trial_points=[{**a,'offset':a['subtitleStart']-trial_rate*a['asrStart']} for a in accumulated]
+                    clusters=[[a for a in trial_points if abs(a['offset']-c['offset'])<.6] for c in trial_points]
                     cluster=max((group for group in clusters if any(a['cue'] in fresh_ids for a in group)),key=len,default=[])
                     if not cluster:continue
                     ordinary=[a for a in cluster if not (a.get('shortCuePrefix'))]
@@ -970,7 +970,7 @@ class TextHub:
                     if any(a.get('shortCuePrefix') for a in cluster):
                         if ordinary_proof:cluster=ordinary
                         else:
-                            cluster=short_cue_clock_cluster(projected,fresh_ids)
+                            cluster=short_cue_clock_cluster(trial_points,fresh_ids)
                             if not cluster:continue
                     count=len({a['cue'] for a in cluster})
                     span=max(a['asrStart'] for a in cluster)-min(a['asrStart'] for a in cluster)

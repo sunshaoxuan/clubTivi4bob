@@ -94,3 +94,37 @@ class TransportClockTests(unittest.TestCase):
             self.confirm(helper,h,t,fuzzy=True)
             self.assertFalse(h.response(t)['transportClockVerified'])
             self.assertIsNone(h.sessions[t]['reference'])
+
+class ProjectionIsolationTests(unittest.TestCase):
+    def test_empty_trial_does_not_discard_verified_projection(self):
+        with tempfile.TemporaryDirectory() as root:
+            helper, hub, token = TransportClockTests().fixture(root)
+            for i in range(3):
+                hub.ingest(token, helper.observation(
+                    hub, start=20+i*2, end=32+i*2, position=32+i*2,
+                    epoch=1, asset='movie', serial=i+1,
+                    sourceClock=dict(epoch=1, audioRemoved=0, videoRemoved=0, updatedAt=20+i*2),
+                    words=[dict(word='unrelated', start=j, end=j+.1, probability=.9)
+                           for j in range(10)]))
+                body = hub.response(token)
+                self.assertTrue(body['transportClockVerified'])
+                self.assertTrue(body['windows'])
+                self.assertEqual(body['windows'][-1]['state'], 'LOCKED')
+            hub.ingest(token, helper.observation(hub, serial=4, epoch=2, start=37,
+                                                end=38, asset='ad', ad=True))
+            self.assertFalse(hub.response(token)['transportClockVerified'])
+
+    def test_old_anchor_list_is_not_a_verified_source_clock(self):
+        with tempfile.TemporaryDirectory() as root:
+            helper=test_client_clock.ClientClockTests()
+            hub=helper.hub(root)
+            token=hub.create(hub.source,None,'en',['clientClockV1'])
+            words=[dict(word=c['text'],start=i*3,end=i*3+1,probability=.99)
+                   for i,c in enumerate(hub.candidates[0]['tracks']['en'][:3],1)]
+            hub.ingest(token,helper.observation(hub,words=words))
+            self.assertTrue(hub.response(token)['windows'])
+            for serial in range(2,5):
+                hub.ingest(token,helper.observation(hub,serial=serial,start=10+serial,end=22+serial,
+                    words=[dict(word='unrelated',start=i,end=i+.1,probability=.9) for i in range(10)]))
+            self.assertFalse(hub.response(token)['transportClockVerified'])
+            self.assertIsNone(hub.sessions[token]['reference'])

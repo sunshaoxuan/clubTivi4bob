@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2026-12-29",
+        "v1.4.23 · Live subtitle display and timing",
+        "Fix missing English captions for some programmes with verified subtitles. The player uses dialogue earlier and refines timing as new lines arrive. Sparse dialogue can still delay initial sync."
+      ],
+      [
         "2026-12-28",
         "v1.4.22 · Subtitle discovery readiness",
         "Use verified current programme data already on the device for subtitle lookup without waiting for a background guide refresh. Correct temporary timing and unconfirmed-programme messages that could imply an unsupported stream or a missing guide. Exact route and programme-time checks remain; subtitle availability depends on discovery results."

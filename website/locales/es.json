@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2026-12-29",
+        "v1.4.23 · Visualización y ajuste de subtítulos",
+        "Corrige un fallo que ocultaba subtítulos en inglés ya detectados en algunos programas. El reproductor usa antes el diálogo y ajusta la sincronización con nuevas frases. Si hay poco diálogo, la sincronización inicial puede tardar."
+      ],
+      [
         "2026-12-28",
         "v1.4.22 · Búsqueda y estado de los subtítulos",
         "La búsqueda usa de inmediato los datos verificados del programa actual guardados en el dispositivo, sin esperar a que se actualice la guía en segundo plano. Se corrigen los avisos temporales de sincronización y programa sin confirmar que podían indicar un flujo no compatible o una guía ausente. Se mantienen las comprobaciones de la ruta y del horario; la disponibilidad depende de los resultados de búsqueda."

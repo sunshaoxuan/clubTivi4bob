@@ -63,22 +63,96 @@ class _EditionClock {
   _EditionClock(this.resource) {
     for (final track in resource.tracks.where((t) => !t.generated)) {
       final index = <String, List<LocalSubtitleCue>>{};
+      final triples = <String, int>{};
+      final starts = <int, String>{};
+      final short = <int>{};
+      final tail = <String>[];
       for (final cue in track.cues) {
         final words = subtitleAnchorTokens(cue.text);
+        // Count occurrences even inside longer lines and across cue breaks.
+        for (final word in words) {
+          tail.add(word);
+          if (tail.length == 3) {
+            final key = tail.join(' ');
+            triples[key] = (triples[key] ?? 0) + 1;
+            tail.removeAt(0);
+          }
+        }
+        if (words.length >= 3) starts[cue.index] = words.take(3).join(' ');
+        if (words.length == 3) short.add(cue.index);
         if (words.length < 4) continue;
         index.putIfAbsent(words.take(4).join(' '), () => []).add(cue);
       }
+      final pairs = <String, (LocalSubtitleCue, LocalSubtitleCue)>{};
+      for (var i = 1; i < track.cues.length; i++) {
+        final a = track.cues[i - 1], b = track.cues[i];
+        if (!short.contains(a.index)) continue;
+        final x = starts[a.index], y = starts[b.index];
+        if (x == null ||
+            y == null ||
+            triples[x] != 1 ||
+            triples[y] != 1 ||
+            b.start < a.end ||
+            b.start - a.end > 1 ||
+            b.start - a.start < 1) {
+          continue;
+        }
+        pairs['$x $y'] = (a, b);
+      }
+      shortPairs[track.language] = pairs;
       prefixes[track.language] = index;
     }
   }
   final DownloadedSubtitleResource resource;
   final prefixes = <String, Map<String, List<LocalSubtitleCue>>>{};
+  final shortPairs =
+      <String, Map<String, (LocalSubtitleCue, LocalSubtitleCue)>>{};
+  final alternatives = <int, List<_Anchor>>{};
   final points = <_Anchor>[];
   LocalAlignmentProof? proof;
 
   void clear() {
     points.clear();
+    alternatives.clear();
     proof = null;
+  }
+
+  // Only resolve a single outlier at bootstrap. Re-decodes never add votes.
+  _Anchor? _resolveOnset() {
+    if (proof != null || points.length != 3 || alternatives.isEmpty) {
+      return null;
+    }
+    double offset(_Anchor p) => p.subtitle - p.media;
+    for (var i = 0; i < points.length; i++) {
+      final original = points[i],
+          others = points.where((p) => p.cue != original.cue).toList();
+      if ((offset(others.first) - offset(others.last)).abs() > .35 ||
+          others.any((p) => (offset(p) - offset(original)).abs() <= .8)) {
+        continue;
+      }
+      final matches = alternatives[original.cue]
+          ?.where(
+            (p) => others.every(
+              (q) =>
+                  (offset(p) - offset(q)).abs() <= .35 &&
+                  (p.media - q.media) * (p.subtitle - q.subtitle) > 0,
+            ),
+          )
+          .toList();
+      if (matches == null || matches.isEmpty) continue;
+      final match = matches.first;
+      if (matches.any((p) => (p.media - match.media).abs() > .35)) return null;
+      points[i] = match;
+      return match;
+    }
+    return null;
+  }
+
+  static bool _strictlyOrdered(List<_Token> words) {
+    for (var i = 1; i < words.length; i++) {
+      if (words[i].at <= words[i - 1].at) return false;
+    }
+    return true;
   }
 
   void accept(_Speech speech) {
@@ -129,6 +203,37 @@ class _EditionClock {
         window: speech.start,
       ));
     }
+    // A single short cue is never enough. Require two consecutive unique
+    // lines, six ordered words and independent timing at the line break.
+    final pairs = shortPairs[speech.language]!;
+    if (pairs.isNotEmpty && proof == null) {
+      for (var i = 0; i + 6 <= tokens.length; i++) {
+        final group = tokens.sublist(i, i + 6);
+        final pair = pairs[group.map((t) => t.text).join(' ')];
+        if (pair == null ||
+            group.any((t) => t.probability < .85) ||
+            group.last.at - group.first.at > 8 ||
+            !_strictlyOrdered(group)) {
+          continue;
+        }
+        final (a, b) = pair;
+        final delta = group[3].at - group.first.at;
+        if ((delta - (b.start - a.start)).abs() > .25 ||
+            group[2].at - group.first.at > a.end - a.start + .25 ||
+            group.last.at - group[3].at > b.end - b.start + .25) {
+          continue;
+        }
+        for (final (cue, token) in [(a, group.first), (b, group[3])]) {
+          found.add((
+            cue: cue.index,
+            media: token.at,
+            subtitle: cue.start,
+            window: speech.start,
+          ));
+        }
+        i += 5;
+      }
+    }
     if (found.isEmpty) return;
     final fresh = <_Anchor>[];
     for (final point in found) {
@@ -136,7 +241,25 @@ class _EditionClock {
       if (!points.any((p) => p.cue == point.cue)) {
         points.add(point);
         fresh.add(point);
+      } else if (proof == null && points.length <= 3) {
+        final original = points.firstWhere((p) => p.cue == point.cue);
+        if ((original.media - point.media).abs() > .8 &&
+            (original.media - point.media).abs() <= 4 &&
+            original.media >= speech.start &&
+            original.media <= speech.end &&
+            point.media >= original.window) {
+          final candidates = alternatives.putIfAbsent(point.cue, () => []);
+          if (candidates.length < 4) candidates.add(point);
+        }
       }
+    }
+    final repaired = _resolveOnset();
+    if (repaired != null) {
+      fresh.removeWhere((p) => p.cue == repaired.cue);
+      fresh.add(repaired);
+    }
+    if (proof != null || points.length >= 4 || repaired != null) {
+      alternatives.clear();
     }
     if (fresh.isEmpty) return;
     points.sort((a, b) => a.media.compareTo(b.media));

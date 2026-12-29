@@ -247,19 +247,26 @@ class SubtitleCache:
                             details.st_mtime_ns, details.st_ctime_ns)
                 cached = self._delivery_policy_cache
                 if cached and cached[0] == revision:
-                    rows = cached[1]
+                    rows, grants = cached[1]
                 else:
                     with os.fdopen(fd, 'rb', closefd=False) as source:
                         raw = source.read(512 * 1024 + 1)
                     if len(raw) != details.st_size:
                         return False
                     data = json.loads(raw)
-                    if (not isinstance(data, dict) or set(data) != {'schemaVersion', 'resources'}
-                            or data['schemaVersion'] != 1 or not isinstance(data['resources'], list)
-                            or len(data['resources']) > 2048):
+                    if not isinstance(data, dict) or type(data.get('schemaVersion')) is not int:
                         return False
-                    rows = data['resources']
-                    self._delivery_policy_cache = (revision, rows)
+                    version = data['schemaVersion']
+                    fields = {'schemaVersion', 'resources'}
+                    if version == 2:
+                        fields.add('titleGrants')
+                    if version not in (1, 2) or set(data) != fields:
+                        return False
+                    rows, grants = data['resources'], data.get('titleGrants', [])
+                    if (not isinstance(rows, list) or not isinstance(grants, list)
+                            or len(rows) + len(grants) > 2048):
+                        return False
+                    self._delivery_policy_cache = (revision, (rows, grants))
             finally:
                 os.close(fd)
             base_language = source_language(candidate)
@@ -271,6 +278,26 @@ class SubtitleCache:
             target_facts = candidate.get('provenance', {}).get(language, {})
             if target_facts.get('imdbId') not in (None, imdb):
                 return False
+            # Only an explicit title-wide agreement covers multiple editions.
+            # Never infer it from a provider label, URL, hit, or a v1 file grant.
+            if (grants and programme.get('identityEvidence') and language in SOURCE_LANGUAGES
+                    and target_facts.get('imdbId') == imdb and not target_facts.get('generated')
+                    and not target_facts.get('partial')):
+                for grant in grants:
+                    if (isinstance(grant, dict) and set(grant) == {
+                            'imdbId', 'language', 'editionScope', 'provider', 'scope',
+                            'approvalId', 'expiresUtc', 'allowDerivedTranslations'}
+                            and grant['editionScope'] == 'all-original-editions'
+                            and grant['imdbId'] == imdb and grant['language'] == language
+                            and grant['scope'] == self.delivery_scope
+                            and isinstance(grant['provider'], str)
+                            and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}', grant['provider'])
+                            and grant['provider'] == target_facts.get('provider')
+                            and isinstance(grant['approvalId'], str)
+                            and re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', grant['approvalId'])
+                            and type(grant['expiresUtc']) is int and grant['expiresUtc'] > self.clock()
+                            and grant['allowDerivedTranslations'] is False):
+                        return True
             base_hash, target_hash = track_fingerprint(base), track_fingerprint(target)
             for row in rows:
                 if (not isinstance(row, dict) or set(row) != {'imdbId', 'language', 'trackSha256',

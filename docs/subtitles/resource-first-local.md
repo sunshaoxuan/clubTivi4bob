@@ -33,13 +33,25 @@ The endpoint never accepts an arbitrary provider URL. A changed programme,
 missing identity or revoked delivery permission invalidates the download. Source
 addresses, account data, speech and playback offsets are absent from cached files.
 
-The server defaults to denying full-file delivery. An independently approved
+The server defaults to denying full-file delivery. With schema 1 an independently approved
 `/etc/bobtv/subtitle-client-delivery.json` policy must authorize the exact IMDb ID,
 provider, language and track digest under `session-viewing`, with an expiring
 approval reference. Provider metadata cannot grant this permission. Policy files
 are not created or installed by this change. Production rollout requires separate
 review of the exact runtime files and delivery authorization. An `internal-qa`
 policy used in isolated tests is not a production redistribution approval.
+
+The per-file allowlist is a BobTV control. It is not a provider API requirement.
+Schema 2 retains the exact `resources` list and adds an explicit `titleGrants`
+list only for agreements covering every original edition of one title from a
+specific provider in one language. Each such row replaces `trackSha256` with
+`editionScope` set to `all-original-editions` and requires
+`allowDerivedTranslations` set to false. Verify the scope and expiration against
+the underlying agreement before installation. No agreement is bundled. A
+provider name alone, a successful download or an internal QA receipt cannot
+authorize production. Original files still use per-download integrity checks.
+A schema 1 reader rejects schema 2. Retain the prior policy and restore it before
+rolling back the reader. Leave an absent policy absent on rollback.
 
 For older clients without the local-only requirement, at session creation only, a provably absent policy inside the trusted configured
 directory negotiates the existing bounded-window protocol and reports

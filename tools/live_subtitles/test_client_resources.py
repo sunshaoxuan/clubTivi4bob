@@ -374,6 +374,44 @@ class ClientDeliveryPolicyTests(unittest.TestCase):
             policy.chmod(0o600)
         return cache, candidate, identity, row, policy, save
 
+    def test_title_permission_covers_original_editions_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache, candidate, identity, row, policy, save = self.fixture(directory)
+            identity['identityEvidence'] = 'official_movie_record'
+            grant = {k: v for k, v in row.items() if k != 'trackSha256'}
+            grant['editionScope'] = 'all-original-editions'
+            def write(grants):
+                policy.write_text(json.dumps(dict(schemaVersion=2, resources=[], titleGrants=grants)))
+                policy.chmod(0o600)
+            def allowed():
+                return cache.client_delivery_allowed(identity, candidate, 'en')
+            save([grant])
+            self.assertFalse(allowed())
+            write([grant])
+            self.assertTrue(allowed())
+            candidate['tracks']['en'][0]['start'] += .1
+            self.assertTrue(allowed())
+            for field, value in [('scope', 'session-viewing'), ('expiresUtc', 999),
+                                 ('provider', '*'), ('language', 'fr'), ('imdbId', 'tt1234567'),
+                                 ('allowDerivedTranslations', True), ('editionScope', '*'),
+                                 ('approvalId', ''), ('unknown', 'bad')]:
+                with self.subTest(field=field):
+                    write([{**grant, field: value}])
+                    self.assertFalse(allowed())
+            write([grant])
+            facts = candidate['provenance']['en']
+            for key, value in [('generated', True), ('imdbId', None), ('partial', True)]:
+                old = facts.copy()
+                facts[key] = value
+                self.assertFalse(allowed())
+                facts.clear()
+                facts.update(old)
+            identity.pop('identityEvidence')
+            self.assertFalse(allowed())
+            identity['identityEvidence'] = 'official_movie_record'
+            write([])
+            self.assertFalse(allowed())
+
     def test_provider_cannot_authorize_its_own_file(self):
         with tempfile.TemporaryDirectory() as directory:
             cache, candidate, identity, *_ = self.fixture(directory)

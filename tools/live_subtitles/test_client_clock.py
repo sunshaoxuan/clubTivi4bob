@@ -8,6 +8,21 @@ from unittest.mock import patch
 from client_clock import TextHub
 
 class ClientClockTests(unittest.TestCase):
+    def test_programme_key_identifies_verified_generic_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = self.hub(d)
+            h.programme['movieId'] = None
+            token = h.create(h.source, None, 'en', ['clientClockV1'])
+            words = [dict(word=cue['text'], start=i*3, end=i*3+1, probability=.99)
+                     for i, cue in enumerate(h.candidates[0]['tracks']['en'][:3], 1)]
+            h.ingest(token, self.observation(h, audioLanguage='en', words=words))
+            body = h.response(token)
+            window = body['windows'][-1]
+            self.assertEqual(window['state'], 'LOCKED')
+            self.assertTrue(window['tracks'][0]['cues'])
+            self.assertEqual(window['program'], body['programmeKey'])
+            self.assertIsNone(h.programme['movieId'])
+
     def test_unmatched_initial_language_does_not_poison_later_same_epoch_speech(self):
         with tempfile.TemporaryDirectory() as d:
             h=self.hub(d);token=h.create(h.source,None,'en',['clientClockV1'])

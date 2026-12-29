@@ -46,6 +46,7 @@ jobs:
           test/client_audio_window_test.dart
           test/local_subtitle_alignment_test.dart
           test/client_subtitle_resources_test.dart
+          test/client_audio_legacy_continuity_test.dart
           test/client_audio_language_hint_test.dart
           test/client_subtitle_runtime_capability_test.dart
           test/client_audio_hls_clock_test.dart

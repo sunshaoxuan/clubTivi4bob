@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -32,6 +33,57 @@ Future<void> _awaitFixture(bool Function() complete) async {
 }
 
 void main() {
+  test('original SRT: pin bytes and restrict media IDs, never accept URLs', () {
+    final bytes = Uint8List.fromList(
+      utf8.encode(
+        List.generate(
+          3,
+          (i) =>
+              '${i + 1}\r\n00:00:0$i,000 --> 00:00:0$i,900\r\n<i>Hello &amp; thanks &#233;&#x2019;&apos;&nbsp;OK &amp;lt;</i>',
+        ).join('\r\n\r\n'),
+      ),
+    );
+    final row = <String, dynamic>{
+      'identityVerified': true,
+      'deliveryAllowed': false,
+      'sourceLanguage': 'en',
+      'variantIds': [data.variant],
+      'id': data.id,
+      'version': sha256.convert(bytes).toString(),
+      'referenceVersion': data.reference,
+      'originalSrt': {'fileId': '123', 'imdbId': 'tt1416801', 'cueCount': 3},
+    };
+    final d = SubtitleResourceDescriptor.parse(row);
+    final resource = DownloadedSubtitleResource.decode(bytes, d, 'key');
+    expect(
+      resource.reference.cues.last.text,
+      "Hello & thanks é’'\u00a0OK &lt;",
+    );
+    expect(resource.reference.cues.last.start, 2);
+    expect(
+      () => DownloadedSubtitleResource.decode(
+        Uint8List.fromList([...bytes, 0]),
+        d,
+        'key',
+      ),
+      throwsFormatException,
+    );
+    for (final id in [
+      '0',
+      '1?x=1',
+      '/',
+      'https://example.org',
+      '123\n',
+      '../1',
+    ]) {
+      row['originalSrt']['fileId'] = id;
+      expect(
+        () => SubtitleResourceDescriptor.parse(row),
+        throwsFormatException,
+      );
+    }
+  });
+
   for (final mode in [
     'busy_valid',
     'busy_forever',
@@ -119,8 +171,9 @@ void main() {
             );
           }
           if (mode == 'secondary_busy') {
-            if (!request.url.path.contains('/${'d' * 64}/'))
+            if (!request.url.path.contains('/${'d' * 64}/')) {
               return http.Response.bytes(f.raw, 200);
+            }
             secondaryGets++;
             if (secondaryGets >= 3) return http.Response('', 404);
             return http.Response(
@@ -130,7 +183,7 @@ void main() {
             );
           }
           if (mode == 'denied' && gets > 1) return http.Response('', 403);
-          if (gets == 1 || mode == 'busy_forever')
+          if (gets == 1 || mode == 'busy_forever') {
             return http.Response(
               mode == 'invalid_body'
                   ? '<not-json>'
@@ -142,6 +195,7 @@ void main() {
               429,
               headers: {'retry-after': '1'},
             );
+          }
           return http.Response.bytes(f.raw, 200);
         }
         if (request.url.path.endsWith('/observations')) observations++;
@@ -214,8 +268,9 @@ void main() {
         expect(secondaryGets, 3, reason: 'Only the deferred file is retried');
       }
       expect(observations, 0);
-      if (mode == 'busy_valid' || mode == 'withdrawal')
+      if (mode == 'busy_valid' || mode == 'withdrawal') {
         expect(metadata, greaterThanOrEqualTo(1));
+      }
     });
   }
   TestWidgetsFlutterBinding.ensureInitialized();

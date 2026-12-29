@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:html/parser.dart' as html;
+import '../../core/server_egress.dart';
 import 'package:path_provider/path_provider.dart';
 
 final _resourceHash = RegExp(r'^[a-f0-9]{64}$');
@@ -52,19 +54,70 @@ class SubtitleResourceDescriptor {
     required this.sourceLanguage,
     required this.bytes,
     required this.variantIds,
+    this.original,
   });
   final String id, version, referenceVersion, sourceLanguage;
   final int bytes;
+  final ({String fileId, String imdbId, int cueCount})? original;
+  Future<Uint8List> downloadOriginal() async {
+    final file = original;
+    if (file == null || !RegExp(r'^[1-9][0-9]{0,14}$').hasMatch(file.fileId)) {
+      throw const FormatException('Invalid original subtitle ID');
+    }
+    final uri = Uri.https(
+      'subs5.strem.io',
+      '/en/download/subencoding-stremio-utf8/src-api/file/${file.fileId}',
+    );
+    final client = ServerEgress.createMediaClient();
+    client.connectionTimeout = const Duration(seconds: 5);
+    try {
+      final request = await client.getUrl(uri);
+      request.followRedirects = false;
+      final response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      if (response.statusCode != 200 ||
+          response.contentLength > maxSubtitleResourceBytes) {
+        throw const HttpException('Original caption unavailable');
+      }
+      final data = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(const Duration(seconds: 8))) {
+        if (data.length + chunk.length > maxSubtitleResourceBytes) {
+          throw const FormatException('Oversized subtitle');
+        }
+        data.add(chunk);
+      }
+      return data.takeBytes();
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   final List<String> variantIds;
 
   static SubtitleResourceDescriptor parse(Map value) {
     final id = value['id'],
         version = value['version'],
         reference = value['referenceVersion'];
-    final language = value['sourceLanguage'], bytes = value['bytes'];
+    final language = value['sourceLanguage'];
+    final direct = value['originalSrt'];
+    final bytes = direct == null ? value['bytes'] : maxSubtitleResourceBytes;
+    if (direct != null &&
+        (direct is! Map ||
+            !_keys(direct, {'imdbId', 'fileId', 'cueCount'}) ||
+            direct['fileId'] is! String ||
+            !RegExp(r'^[1-9][0-9]{0,14}$').hasMatch(direct['fileId']) ||
+            direct['imdbId'] is! String ||
+            !RegExp(r'^tt[0-9]{7,10}$').hasMatch(direct['imdbId']) ||
+            direct['cueCount'] is! int ||
+            direct['cueCount'] < 3 ||
+            direct['cueCount'] > 20000)) {
+      throw const FormatException('Invalid original subtitle');
+    }
     final variants = value['variantIds'];
     if (value['identityVerified'] != true ||
-        value['deliveryAllowed'] != true ||
+        value['deliveryAllowed'] != (direct == null) ||
+        (direct != null && variants is List && variants.length > 1) ||
         id is! String ||
         !_resourceHash.hasMatch(id) ||
         version is! String ||
@@ -87,6 +140,13 @@ class SubtitleResourceDescriptor {
       referenceVersion: reference,
       sourceLanguage: language,
       bytes: bytes,
+      original: direct == null
+          ? null
+          : (
+              fileId: direct['fileId'] as String,
+              imdbId: direct['imdbId'] as String,
+              cueCount: direct['cueCount'] as int,
+            ),
       variantIds: List<String>.unmodifiable(variants.cast<String>()),
     );
   }
@@ -127,17 +187,84 @@ class DownloadedSubtitleResource {
   LocalSubtitleTrack get reference =>
       tracks.singleWhere((track) => track.reference);
 
+  static Map<String, dynamic> _originalData(
+    String raw,
+    SubtitleResourceDescriptor descriptor,
+    String key,
+  ) {
+    final file = descriptor.original!;
+    final pattern = RegExp(
+      r'^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})[^\n]*\n',
+      multiLine: true,
+    );
+    final cues = <Map<String, Object>>[];
+    final tags = RegExp(r'<[^>\n]{1,256}>');
+    for (final part
+        in raw.replaceAll('\r\n', '\n').split(RegExp(r'\n[ \t]*\n'))) {
+      final m = pattern.firstMatch(part);
+      if (m == null) continue;
+      double seconds(int i) =>
+          int.parse(m[i]!) * 3600 +
+          int.parse(m[i + 1]!) * 60 +
+          int.parse(m[i + 2]!) +
+          int.parse(m[i + 3]!) / 1000;
+      // Mirror parse_srt: strip tags, decode HTML entities once, then trim.
+      // Escape literal angle brackets so the parser sees only text.
+      final plain = part.substring(m.end).replaceAll(tags, '');
+      final text =
+          (plain.contains('&')
+                  ? html.parseFragment(plain.replaceAll('<', '&lt;')).text!
+                  : plain)
+              .trim();
+      if (cues.length >= file.cueCount ||
+          RegExp(r'[\x00-\x08\x0B-\x1F]').hasMatch(text)) {
+        throw const FormatException('Invalid original cue');
+      }
+      cues.add({
+        'index': cues.length + 1,
+        'start': seconds(1),
+        'end': seconds(5),
+        'text': text,
+      });
+    }
+    if (cues.length != file.cueCount) {
+      throw const FormatException('Original cue count mismatch');
+    }
+    return {
+      'schemaVersion': 1,
+      'programmeKey': key,
+      'imdbId': file.imdbId,
+      'id': descriptor.id,
+      'sourceLanguage': descriptor.sourceLanguage,
+      'referenceVersion': descriptor.referenceVersion,
+      'tracks': [
+        {
+          'language': descriptor.sourceLanguage,
+          'variantId': descriptor.variantIds.firstOrNull,
+          'version': descriptor.referenceVersion,
+          'alignmentReference': true,
+          'generated': false,
+          'cues': cues,
+        },
+      ],
+    };
+  }
+
   factory DownloadedSubtitleResource.decode(
     Uint8List raw,
     SubtitleResourceDescriptor descriptor,
     String programmeKey,
   ) {
-    if (raw.length != descriptor.bytes ||
+    if ((descriptor.original == null && raw.length != descriptor.bytes) ||
         raw.length > maxSubtitleResourceBytes ||
         sha256.convert(raw).toString() != descriptor.version) {
       throw const FormatException('Subtitle resource digest mismatch');
     }
-    final data = jsonDecode(utf8.decode(raw));
+    final file = descriptor.original;
+    final data = file == null
+        ? jsonDecode(utf8.decode(raw))
+        : _originalData(utf8.decode(raw), descriptor, programmeKey);
+
     if (data is! Map ||
         !_keys(data, {
           'schemaVersion',
@@ -279,6 +406,9 @@ class LocalSubtitleResourceCache {
       descriptor.sourceLanguage,
       descriptor.bytes,
       descriptor.variantIds,
+      descriptor.original?.imdbId,
+      descriptor.original?.fileId,
+      descriptor.original?.cueCount,
     ]);
     final known = _memory.remove(key);
     if (known != null &&
@@ -322,6 +452,11 @@ class LocalSubtitleResourceCache {
     String programmeKey,
     Future<Uint8List> Function() fetch,
   ) async {
+    if (descriptor.original != null) {
+      final raw = await fetch();
+      downloads++;
+      return DownloadedSubtitleResource.decode(raw, descriptor, programmeKey);
+    }
     Directory? directory;
     try {
       directory = await _directory();

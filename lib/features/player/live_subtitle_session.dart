@@ -204,7 +204,15 @@ class LiveSubtitleSession {
       _render();
       return source;
     }
-    if (serviceEndpoint.isEmpty) return source;
+    // Legacy server media fixtures are restricted to debug loopback tests.
+    if (!kDebugMode ||
+        !const {
+          '127.0.0.1',
+          '::1',
+          'localhost',
+        }.contains(Uri.tryParse(serviceEndpoint)?.host)) {
+      return source;
+    }
     try {
       final base = Uri.parse(serviceEndpoint);
       // Only our API nodes and explicit local development services are allowed.

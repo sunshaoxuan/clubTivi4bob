@@ -1,6 +1,10 @@
 # Resource-first local subtitle alignment
 
-`resourceTimelineV1` is an opt-in compatible client feature. The server continues
+The current client requires `resourceTimelineV1` and requests `localAlignmentOnlyV1`.
+The existing `clientClockV1` feature selects the discovery API. No audio, words,
+timing samples or playback position are sent. A response containing only server
+windows cannot start capture or render subtitles. An unavailable file with known
+candidates is reported separately from a search with no matches. The server continues
 programme/film verification, discovery, download, cache and separately permitted
 translation. It exports an immutable original timeline independently of acoustic
 `LOCKED` windows. Legacy clients retain their existing protocol.
@@ -29,6 +33,16 @@ The endpoint never accepts an arbitrary provider URL. A changed programme,
 missing identity or revoked delivery permission invalidates the download. Source
 addresses, account data, speech and playback offsets are absent from cached files.
 
+For originalSrtV1 the existing OpenSubtitles via Stremio adapter may return a
+numeric media ID when the local-only client has no configured server delivery
+policy. Both the current authoritative programme and the adapter's exact IMDb
+lookup must match. The app fetches the original from the fixed media host, with
+no credentials, redirects or general URL input, and checks its raw SHA-256 and
+cue count before recognition. This path uses memory only. The server resource
+endpoint never returns these bytes. Explicit policy, denial, generated tracks
+and private sources cannot enable this path. The media provider sees the
+player's IP address and requested subtitle file ID.
+
 The server defaults to denying full-file delivery. An independently approved
 `/etc/bobtv/subtitle-client-delivery.json` policy must authorize the exact IMDb ID,
 provider, language and track digest under `session-viewing`, with an expiring
@@ -37,7 +51,7 @@ are not created or installed by this change. Production rollout requires separat
 review of the exact runtime files and delivery authorization. An `internal-qa`
 policy used in isolated tests is not a production redistribution approval.
 
-At session creation only, a provably absent policy inside the trusted configured
+For older clients without the local-only requirement, at session creation only, a provably absent policy inside the trusted configured
 directory negotiates the existing bounded-window protocol and reports
 `resourceTimelineV1: false` with `not_configured`. This preserves installed-service
 compatibility without exporting a full file or inventing an approval. An existing,

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:html/parser.dart' as html;
 import '../../core/server_egress.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -207,13 +208,14 @@ class DownloadedSubtitleResource {
           int.parse(m[i + 1]!) * 60 +
           int.parse(m[i + 2]!) +
           int.parse(m[i + 3]!) / 1000;
-      final text = part
-          .substring(m.end)
-          .replaceAll(tags, '')
-          .trim()
-          .replaceAll('&quot;', '"')
-          .replaceAll('&#39;', "'")
-          .replaceAll('&amp;', '&');
+      // Mirror parse_srt: strip tags, decode HTML entities once, then trim.
+      // Escape literal angle brackets so the parser sees only text.
+      final plain = part.substring(m.end).replaceAll(tags, '');
+      final text =
+          (plain.contains('&')
+                  ? html.parseFragment(plain.replaceAll('<', '&lt;')).text!
+                  : plain)
+              .trim();
       if (cues.length >= file.cueCount ||
           RegExp(r'[\x00-\x08\x0B-\x1F]').hasMatch(text)) {
         throw const FormatException('Invalid original cue');

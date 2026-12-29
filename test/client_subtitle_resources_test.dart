@@ -39,7 +39,7 @@ void main() {
         List.generate(
           3,
           (i) =>
-              '${i + 1}\r\n00:00:0$i,000 --> 00:00:0$i,900\r\n<i>Hello &amp; thanks</i>',
+              '${i + 1}\r\n00:00:0$i,000 --> 00:00:0$i,900\r\n<i>Hello &amp; thanks &#233;&#x2019;&apos;&nbsp;OK &amp;lt;</i>',
         ).join('\r\n\r\n'),
       ),
     );
@@ -55,7 +55,10 @@ void main() {
     };
     final d = SubtitleResourceDescriptor.parse(row);
     final resource = DownloadedSubtitleResource.decode(bytes, d, 'key');
-    expect(resource.reference.cues.last.text, 'Hello & thanks');
+    expect(
+      resource.reference.cues.last.text,
+      "Hello & thanks é’'\u00a0OK &lt;",
+    );
     expect(resource.reference.cues.last.start, 2);
     expect(
       () => DownloadedSubtitleResource.decode(

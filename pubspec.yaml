@@ -25,6 +25,7 @@ dependencies:
   dio: ^5.7.0
   http: ^1.2.2
   crypto: ^3.0.7
+  html: ^0.15.6
   cryptography: ^2.9.0
 
   # Local database (SQLite)

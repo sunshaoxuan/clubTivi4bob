@@ -360,7 +360,8 @@ def schedule(rows, now):
     # Frequent overlaps mean two stations mixed under one name.
     if not result or clashes * 10 > len(rows):
         return None
-    if (len({title for _, _, title in result}) < 3
+    if (store.daypart_schedule(title for _, _, title in result)
+            or len({title for _, _, title in result}) < 3
             or sum(bool(PLACEHOLDER.search(title)) for _, _, title in result) * 2 > len(result)):
         return None
     if not any(a <= now < b for a, b, _ in result) or not any(a > now for a, _, _ in result):
@@ -482,6 +483,8 @@ def candidates(conn, guides, now):
             if row['source_id'] not in guides:
                 continue
             line = [tuple(r) for r in json.loads(zlib.decompress(row['line'])) if r[1] > now - PAST]
+            if store.daypart_schedule(title for _, _, title in line):
+                continue
             if not any(a <= now < b for a, b, _ in line) or not any(a > now for a, _, _ in line):
                 continue
             if row['channel_id'] != current:

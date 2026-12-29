@@ -454,6 +454,22 @@ def published_channel(mapping):
             'catalogIdentityHash': published_hash, 'confidence': mapping['confidence']}
 
 
+def daypart_schedule(titles):
+    # Require a repeated prefix and distinct generic slots. A single title
+    # such as Late Night, or a station-branded real show, is inconclusive.
+    labels = {'late night', 'overnight re-run', 'early morning', 'live broadcast',
+              'morning edition', 'midday programming', 'afternoon programming',
+              'evening programming', 'prime time', 'evening', 'prime time programming'}
+    prefixes, slots = set(), set()
+    for title in titles:
+        prefix, _, slot = title.casefold().rpartition(' - ')
+        if not prefix.strip() or slot.strip() not in labels:
+            return False
+        prefixes.add(prefix.strip())
+        slots.add(slot.strip())
+    return len(prefixes) == 1 and len(slots) >= 2
+
+
 def build_payload(conn, now=None, runway=0):
     """All publishable channels that still have a programme starting after ``runway`` seconds."""
     now = int(time.time() if now is None else now)
@@ -486,6 +502,8 @@ def build_payload(conn, now=None, runway=0):
         # Coverage reports measure current + future separately; never invent a
         # current programme or drop the entire channel merely to fill a gap.
         if not any(p['starts'] > now + runway for p in rows):
+            continue
+        if 'approval' in expected and daypart_schedule(row['title'] for row in rows):
             continue
         channel = published_channel(mapping)
         channels.append(channel)

@@ -172,14 +172,14 @@ class LiveSubtitleTimeline {
   }
 
   /// Finds a local playback offset from ASR word timestamps and downloaded cues.
-  /// Returns null until one unique ordered four-word anchor is available.
+  /// Only independent, consistent cue prefixes may corroborate one another.
   double? estimateLocalOffset(
     List<dynamic> words,
     double windowStart, {
     String? language,
     String? variantId,
   }) {
-    final spoken = <({String token, double at})>[];
+    final spoken = <({String token, double at, bool reliable})>[];
     for (final raw in words) {
       if (raw is! Map || raw['word'] is! String || raw['start'] is! num) {
         continue;
@@ -188,56 +188,79 @@ class LiveSubtitleTimeline {
       for (final part in token) {
         spoken.add((
           token: part,
+          reliable:
+              !raw.containsKey('probability') ||
+              (raw['probability'] is num &&
+                  raw['probability'] >= .65 &&
+                  raw['probability'] <= 1),
           at: windowStart + (raw['start'] as num).toDouble(),
         ));
       }
     }
     if (spoken.length < 4) return null;
+    final window = windowAt(windowStart);
+    if (window == null ||
+        window['state'] != 'LOCKED' ||
+        (window['program'] as String? ?? '').isEmpty ||
+        (window['asset'] as String? ?? '').isEmpty) {
+      return null;
+    }
+    final tracks = (window['tracks'] as List).whereType<Map>();
+    bool usable(Map t) =>
+        t['verified'] == true && (t['cues'] as List).isNotEmpty;
+    final track = variantId == null
+        ? selectSubtitle(
+            tracks,
+            language ?? 'en',
+            language: (t) => t['language'] as String?,
+            usable: usable,
+          )
+        : tracks
+              .where((t) => usable(t) && t['variantId'] == variantId)
+              .firstOrNull;
+    if (track == null) return null;
+    final phrases = <String, List<int>>{};
+    for (var j = 0; j + 4 <= spoken.length; j++) {
+      final key = spoken.skip(j).take(4).map((w) => w.token).join(' ');
+      (phrases[key] ??= []).add(j);
+    }
     final offsets = <double>[];
-    for (final window in windows.where(
-      (w) =>
-          w['state'] == 'LOCKED' &&
-          w['start'] is num &&
-          w['end'] is num &&
-          windowStart >= (w['start'] as num).toDouble() &&
-          windowStart < (w['end'] as num).toDouble(),
-    )) {
-      for (final track in (window['tracks'] as List? ?? const [])) {
-        if (track is! Map || track['verified'] != true) continue;
-        if (variantId != null && track['variantId'] != variantId) continue;
-        if (variantId == null &&
-            language != null &&
-            subtitleLanguage(track['language'] as String?) != language) {
-          continue;
-        }
-        for (final raw in (track['cues'] as List? ?? const [])) {
-          if (raw is! Map || raw['text'] is! String || raw['start'] is! num) {
-            continue;
-          }
-          final cueTokens = _tokens(raw['text'] as String);
-          if (cueTokens.length < 4) continue;
-          for (var i = 0; i <= cueTokens.length - 4; i++) {
-            // Only a cue prefix has a known timestamp. A later phrase would
-            // require word-level cue timing, so fail closed instead.
-            if (i != 0) continue;
-            final anchor = cueTokens.sublist(i, i + 4);
-            for (var j = 0; j <= spoken.length - 4; j++) {
-              if (List.generate(4, (k) => spoken[j + k].token).join(' ') !=
-                  anchor.join(' ')) {
-                continue;
-              }
-              final span = spoken[j + 3].at - spoken[j].at;
-              if (span < 0 || span > 8) continue;
-              final cueStart = (raw['start'] as num).toDouble();
-              offsets.add(cueStart - spoken[j].at);
-            }
-          }
+    var lastIndex = -4;
+    double? lastCue;
+    for (final cue in track['cues'] as List) {
+      final tokens = _tokens(cue['text'] as String);
+      if (tokens.length < 4) continue;
+      final hits = phrases[tokens.take(4).join(' ')];
+      if (hits == null) continue;
+      if (hits.length != 1) return null;
+      final j = hits.single;
+      final cueStart = (cue['start'] as num).toDouble();
+      final at = spoken[j].at;
+      if (spoken.skip(j).take(4).any((w) => !w.reliable)) continue;
+      if (j < lastIndex + 4 ||
+          (lastCue != null && cueStart <= lastCue) ||
+          !at.isFinite ||
+          at < windowStart ||
+          spoken[j + 3].at - at > 8 ||
+          spoken[j + 3].at >= (window['end'] as num)) {
+        return null;
+      }
+      for (var k = j + 1; k < j + 4; k++) {
+        if (!spoken[k].at.isFinite || spoken[k].at < spoken[k - 1].at) {
+          return null;
         }
       }
+      final offset = cueStart - at;
+      if (!offset.isFinite || offset.abs() > 12) return null;
+      offsets.add(offset);
+      lastIndex = j;
+      lastCue = cueStart;
     }
-    if (offsets.length != 1) return null;
-    final offset = offsets.single;
-    return offset.isFinite && offset.abs() <= 12 ? offset : null;
+    if (offsets.isEmpty) return null;
+    offsets.sort();
+    if (offsets.last - offsets.first > .35) return null;
+    return (offsets[(offsets.length - 1) ~/ 2] + offsets[offsets.length ~/ 2]) /
+        2;
   }
 
   static List<String> _tokens(String text) {
@@ -249,6 +272,7 @@ class LiveSubtitleTimeline {
         ascii.clear();
       }
     }
+
     for (final rune in text.runes) {
       final isAsciiLetterOrDigit =
           (rune >= 0x30 && rune <= 0x39) ||

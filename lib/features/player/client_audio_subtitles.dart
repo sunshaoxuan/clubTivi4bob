@@ -146,7 +146,7 @@ class ClientAudioSubtitles {
   final _chunks = <PcmChunk>[];
   final _playbackBudget = SpeechPlaybackBudget();
   final _englishAudioEvidence = EnglishAudioEvidence();
-  List<String> _languages = [];
+  Object? _requestedProgrammeKey;
   DateTime _lastResponse = DateTime(1970);
   DateTime? _lastProgrammeSuccess;
   static const _programmeReadGrace = Duration(seconds: 15);
@@ -232,6 +232,7 @@ class ClientAudioSubtitles {
     }
     final body = await _openSession(programme, request);
     if (_disposed) return;
+    _requestedProgrammeKey = programme?['key'];
     _session = body['session'] as String;
     _accept(body, request, acknowledgesRequest: !_variants.hasPin);
     if (_variants.pending) unawaited(_refresh());
@@ -640,6 +641,7 @@ class ClientAudioSubtitles {
     final replacement = _variants.request;
     final body = await _openSession(next, replacement);
     if (_disposed || session != _session) return;
+    _requestedProgrammeKey = next?['key'];
     _session = body['session'] as String;
     _cancelResourceAdmissionRetry();
     _resourceGeneration++;
@@ -763,9 +765,6 @@ class ClientAudioSubtitles {
     _transportLocked =
         variants.render && body['transportClockVerified'] == true;
     if (_transportLocked) _verifiedProgrammeClock = true;
-    _languages = (status?['availableLanguages'] as List? ?? [])
-        .whereType<String>()
-        .toList();
     if (!_resourceProtocol && !_recognitionStarted && _variants.hasResources) {
       unawaited(
         _startRecognitionIfReady().catchError((Object error, StackTrace stack) {
@@ -792,6 +791,33 @@ class ClientAudioSubtitles {
             source: _source!,
           )
         : null;
+    // Older services emit null program for generic EPG even after a
+    // verified acoustic match. Require the exact programme requested by
+    // this session, with a current time interval and the actual media asset.
+    final key = _requestedProgrammeKey;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (!_resourceProtocol &&
+        nextTimeline != null &&
+        programme is Map &&
+        key is String &&
+        key.isNotEmpty &&
+        key == body['programmeKey'] &&
+        programme['key'] == key &&
+        programme['movieId'] == null &&
+        programme['startUtc'] is int &&
+        programme['startUtc'] <= now &&
+        programme['stopUtc'] is int &&
+        programme['stopUtc'] > now) {
+      for (final window in nextTimeline.windows) {
+        if (window['state'] == 'LOCKED' &&
+            window['program'] == null &&
+            window['asset'] != null &&
+            window['asset'] ==
+                segmentAt(player.state.position.inMicroseconds / 1e6)?.asset) {
+          window['program'] = key;
+        }
+      }
+    }
     // Keep a valid local offset across identical refreshes, but reacquire it
     // whenever the downloaded timeline actually changes.
     final timelineChanged =
@@ -1034,8 +1060,9 @@ class ClientAudioSubtitles {
                 generation != _resourceGeneration ||
                 session != _session ||
                 _resourceSessionRejected ||
-                !_variants.isCurrent(request))
+                !_variants.isCurrent(request)) {
               return;
+            }
             // Revalidate a fresh manifest before another GET. Never replay a
             // retained URL after withdrawal, a programme/track change or exit.
             _resourceSignature = null;
@@ -1187,34 +1214,33 @@ class ClientAudioSubtitles {
         segment != null &&
         (segment.movieId == null ||
             segment.movieId == _programme?['movieId'])) {
-      if (_active && player.state.playing && !player.state.buffering) {
-        text =
-            _timeline?.textAt(
-              position + _localSubtitleOffset,
-              SubtitlePreferences.instance.language.tag,
-              variantId: _variants.pinnedId,
-            ) ??
-            '';
+      final at = position + _localSubtitleOffset;
+      final window = _timeline?.windowAt(at);
+      final pinned = _variants.pinnedId;
+      final language = SubtitlePreferences.instance.language.tag;
+      final selected =
+          window?['asset'] == segment.asset &&
+              window?['program'] ==
+                  (_programme?['movieId'] ?? _programme?['key'])
+          ? _timeline?.renderedLanguageAt(at, language, variantId: pinned)
+          : null;
+      if (selected != null &&
+          _active &&
+          player.state.playing &&
+          !player.state.buffering) {
+        text = _timeline!.textAt(at, language, variantId: pinned);
       }
-      if (_timeline?.windowAt(position)?['state'] == 'LOCKED') {
-        final pinned = _variants.pinnedId;
-        final selected = pinned == null
-            ? selectSubtitle(
-                _languages,
-                SubtitlePreferences.instance.language.tag,
-                language: (v) => v,
-              )
-            : _timeline!.variantLanguageAt(position, pinned);
-        phase = selected == null
-            ? pinned == null
-                  ? SubtitlePhase.unavailable
-                  : SubtitlePhase.synchronizing
-            : pinned == null &&
-                  subtitleLanguage(selected) == 'en' &&
-                  subtitleLanguage(SubtitlePreferences.instance.language.tag) !=
-                      'en'
+      if (selected != null) {
+        phase =
+            pinned == null &&
+                selected == 'en' &&
+                subtitleLanguage(language) != 'en'
             ? SubtitlePhase.englishFallback
             : SubtitlePhase.ready;
+      } else if (phase == SubtitlePhase.ready ||
+          phase == SubtitlePhase.englishFallback ||
+          window?['state'] == 'LOCKED') {
+        phase = SubtitlePhase.synchronizing;
       }
     } else if (!fresh) {
       phase = SubtitlePhase.serviceUnavailable;
@@ -1385,7 +1411,9 @@ class ClientAudioSubtitles {
       final reacquiring = _resourceProtocol
           ? !aligned
           : (_verifiedProgrammeClock || _variants.pending) && !aligned;
-      // Try after six seconds, then grow the same PCM history naturally.
+      // Start with one short sample. Keep the original overlap and
+      // playback buffer checks while growing context on subsequent attempts.
+      final minimum = aligned ? 12.0 : 4.0;
       // Fixed short recovery windows lose complete sentences and cue onsets.
       retainPcmContext(
         _chunks,
@@ -1397,9 +1425,11 @@ class ClientAudioSubtitles {
       final duration = _chunks.isEmpty ? 0.0 : end - _chunks.first.start;
       if (!_recognizing &&
           !_variants.awaitingRefresh &&
-          duration >= (reacquiring ? 6 : 12) &&
-          (!(aligned || phase == SubtitlePhase.unavailable) ||
-              end - _lastAnalysisEnd >= 30)) {
+          duration >= minimum &&
+          (!aligned || end - _lastAnalysisEnd >= 12) &&
+          (_resourceProtocol
+              ? _resourceAlignment.hasResources
+              : _variants.hasResources)) {
         if (Platform.isAndroid || Platform.isIOS) {
           final buffered = double.tryParse(
             await native.getProperty('demuxer-cache-duration'),
@@ -1425,8 +1455,8 @@ class ClientAudioSubtitles {
         final overlap = _playbackBudget.overlapSeconds(16);
         final next = _speechWindows.take(
           _chunks,
-          minimumSeconds: reacquiring ? 6 : 12,
-          minimumNewSeconds: reacquiring ? 2 : 4,
+          minimumSeconds: minimum,
+          minimumNewSeconds: aligned ? 4 : 2,
           followLive: aligned,
           maximumSeconds: 16,
           overlapSeconds: overlap,
@@ -1763,7 +1793,10 @@ class ClientAudioSubtitles {
           audioLanguage,
         );
         if (observation.isEmpty || _ad != false || asset != _asset) return;
-        if (!_localAlignmentActive && _timeline != null) {
+        final sampleWindow = _timeline?.windowAt(start);
+        if (sampleWindow?['asset'] == asset &&
+            sampleWindow?['program'] ==
+                (_programme?['movieId'] ?? _programme?['key'])) {
           final requested = subtitleLanguage(
             SubtitlePreferences.instance.language.tag,
           );
@@ -1781,11 +1814,16 @@ class ClientAudioSubtitles {
             language: alignmentLanguage,
             variantId: _variants.pinnedId,
           );
-          if (offset != null) {
-            _localSubtitleOffset = offset;
+          if (offset != null &&
+              (!_localAlignmentActive ||
+                  (offset - _localSubtitleOffset).abs() <= .35)) {
+            // A single outlier cannot jump an already aligned caption.
+            _localSubtitleOffset = _localAlignmentActive
+                ? _localSubtitleOffset + (offset - _localSubtitleOffset) / 2
+                : offset;
             _localAlignmentActive = true;
             AppDiagnostics.instance.log('client_local_subtitle_alignment', {
-              'offsetSeconds': offset,
+              'offsetSeconds': _localSubtitleOffset,
               'epoch': epoch,
             });
             render();

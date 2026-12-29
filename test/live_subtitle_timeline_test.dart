@@ -2,6 +2,43 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:clubtivi/features/player/live_subtitle_timeline.dart';
 
 void main() {
+  test(
+    'two unique onsets corroborate within one sample, conflicts abstain',
+    () {
+      double? offset(double second) =>
+          LiveSubtitleTimeline('s', 'r', [
+            {
+              'start': 0,
+              'end': 60,
+              'state': 'LOCKED',
+              'asset': 'a',
+              'program': 'p',
+              'tracks': [
+                {
+                  'language': 'en',
+                  'verified': true,
+                  'cues': [
+                    {'start': 5, 'end': 7, 'text': 'please come back now'},
+                    {'start': second, 'end': 15, 'text': 'we are leaving soon'},
+                  ],
+                },
+              ],
+            },
+          ]).estimateLocalOffset(
+            [
+              for (final (i, w)
+                  in 'please come back now we are leaving soon'
+                      .split(' ')
+                      .indexed)
+                {'word': w, 'start': i * .5},
+            ],
+            1,
+            language: 'en',
+          );
+      expect(offset(7.1), closeTo(4.05, .001));
+      expect(offset(9), isNull);
+    },
+  );
   test('local alignment finds one unique four-word cue anchor', () {
     final timeline = LiveSubtitleTimeline('s', 'route', [
       {

@@ -39,6 +39,17 @@ MAX_SCAN_ENTRIES = 32768
 MAX_SCAN_REFERENCES = 262144
 
 
+def matches_official_year(programme, label, source_imdb):
+    # A verified release year may differ from the official programme year.
+    # Retain that edition only with an independent exact film ID and title.
+    return (programme.get('identityEvidence') == 'official_movie_record'
+            and isinstance(source_imdb, str)
+            and re.fullmatch(r'tt[0-9]{7,10}', source_imdb) is not None
+            and source_imdb == programme.get('imdbId')
+            and type(programme.get('year')) is int
+            and matches_movie_title(label, programme['title'], programme['year']))
+
+
 def verified_release_aliases(programme):
     if programme.get('identityEvidence')=='reviewed_localized_title_pending_audio_verification':
         aliases=programme.get('verifiedTitleAliases',[])
@@ -726,7 +737,8 @@ class SubtitleCache:
                     source_imdb = facts.get('imdbId')
                     if source_imdb is not None and programme.get('imdbId') not in (None, source_imdb):
                         return False
-                    return (any(matches_movie_title(label, name, lookup_year)
+                    return (matches_official_year(programme, label, source_imdb) or
+                            any(matches_movie_title(label, name, lookup_year)
                                 for name in (programme['title'], *aliases)) or
                             bool(source_imdb and source_imdb == programme.get('imdbId') and
                                  (facts.get('aiIdentityReviewed') is True or any(
@@ -773,7 +785,8 @@ class SubtitleCache:
                 source_imdb = facts.get('imdbId')
                 if source_imdb is not None and programme.get('imdbId') not in (None, source_imdb):
                     return False
-                return (any(matches_movie_title(label, name, lookup_year) for name in
+                return (matches_official_year(programme, label, source_imdb) or
+                        any(matches_movie_title(label, name, lookup_year) for name in
                             (programme['title'],*release_aliases)) or
                         bool(source_imdb and source_imdb == programme.get('imdbId') and
                              (facts.get('aiIdentityReviewed') is True or any(

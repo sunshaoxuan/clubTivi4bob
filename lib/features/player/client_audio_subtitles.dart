@@ -14,7 +14,6 @@ import 'source_clock.dart';
 import 'client_subtitle_runtime.dart';
 import 'client_audio_window.dart';
 import 'client_audio_language_hint.dart';
-import 'live_subtitle_timeline.dart';
 import 'local_subtitle_resources.dart';
 import 'local_subtitle_alignment.dart';
 import 'subtitle_policy.dart';
@@ -23,8 +22,6 @@ import 'subtitle_programme_context.dart';
 import 'subtitle_status.dart';
 import 'subtitle_variants.dart';
 import 'offline_asr_policy.dart';
-
-class _ObservationRejected implements Exception {}
 
 class _SubtitleAccessRefused implements Exception {}
 
@@ -37,8 +34,7 @@ class _ResourceAdmissionDeferred implements Exception {
   final int seconds;
 }
 
-/// One local decoder tap and offline ASR worker per viewing session. Resource-first sessions keep alignment on the device; legacy sessions
-/// send text observations. Video and PCM always stay on the device.
+/// Only requests discovery and authorized resources. All speech and timing stay local.
 class ClientAudioSubtitles {
   ClientAudioSubtitles(
     this.player,
@@ -80,7 +76,6 @@ class ClientAudioSubtitles {
   Map<String, dynamic>? _programme;
   bool _usesPlayerGuide = false;
   bool _playerProgrammeStale = false;
-  LiveSubtitleTimeline? _timeline;
   Process? _worker;
   Directory? _directory;
   StreamSubscription<String>? _lines;
@@ -97,9 +92,6 @@ class ClientAudioSubtitles {
   bool _recognitionStarted = false;
   int _workerGeneration = 0;
   bool _attached = false, _workerFailed = false, _clockAvailable = true;
-  bool _transportLocked = false;
-  double _localSubtitleOffset = 0;
-  bool _localAlignmentActive = false;
   bool _resourceProtocol = false, _resourceNegotiated = false;
   bool _resourceLoading = false, _resourceRenewing = false;
   bool _resourceSessionRejected = false;
@@ -109,45 +101,28 @@ class ClientAudioSubtitles {
   String? _resourceAdmissionSignature;
   int _resourceAdmissionRetries = 0;
   final _terminalResourceVersions = <String>{};
+  bool _foundCandidate = false;
   String _resourceState = 'pending';
   final _resourceAlignment = LocalSubtitleAlignment();
   final LocalSubtitleResourceCache _resourceCache;
   List<DownloadedSubtitleResource> _downloadedResources = [];
-
   void _clearLocalAlignment() {
-    _localAlignmentActive = false;
-    _localSubtitleOffset = 0;
     _resourceAlignment.clearClock();
     _resourceProofSignature = null;
   }
 
-  bool _audioLanguageSupported = false;
   final _systemAsrRetry = <String, DateTime>{};
   bool _recoveryTimedOut = false;
-  bool _verifiedProgrammeClock = false;
   bool _coldRecognition = true, _waitingForPlaybackBuffer = false;
-  double _lastClockObservation = -1;
   String? _clockSignature, _audioTrackId;
-  int _epoch = 0, _nativeEpoch = -1, _sequence = -1, _serial = 0;
+  int _epoch = 0, _nativeEpoch = -1, _sequence = -1;
   String? _asset;
   bool? _ad;
   double _lastEnd = -1, _lastAnalysisEnd = -1;
   final _speechWindows = ContinuousPcmWindows();
-  ({
-    double start,
-    double end,
-    List<dynamic> words,
-    int epoch,
-    String asset,
-    String? audioLanguage,
-    Object? programmeKey,
-  })?
-  _lastSpeech;
   final _chunks = <PcmChunk>[];
   final _playbackBudget = SpeechPlaybackBudget();
   final _englishAudioEvidence = EnglishAudioEvidence();
-  List<String> _languages = [];
-  DateTime _lastResponse = DateTime(1970);
   DateTime? _lastProgrammeSuccess;
   static const _programmeReadGrace = Duration(seconds: 15);
   int uploadedBytes = 0, downloadedBytes = 0;
@@ -232,6 +207,9 @@ class ClientAudioSubtitles {
     }
     final body = await _openSession(programme, request);
     if (_disposed) return;
+    _programme = programme == null
+        ? null
+        : Map<String, dynamic>.from(programme);
     _session = body['session'] as String;
     _accept(body, request, acknowledgesRequest: !_variants.hasPin);
     if (_variants.pending) unawaited(_refresh());
@@ -239,15 +217,10 @@ class ClientAudioSubtitles {
       const Duration(seconds: 5),
       (_) => unawaited(_refresh()),
     );
-    if (!_resourceProtocol) await _startRecognitionIfReady();
   }
 
   Future<void> _startRecognitionIfReady() async {
-    if (_disposed ||
-        _recognitionStarted ||
-        (_resourceProtocol
-            ? !_resourceAlignment.hasResources
-            : !_variants.hasResources)) {
+    if (_disposed || _recognitionStarted || !_resourceAlignment.hasResources) {
       return;
     }
     _recognitionStarted = true;
@@ -305,7 +278,11 @@ class ClientAudioSubtitles {
           'source': _source,
           'programme': context,
           'language': request.query['language'],
-          'features': ['clientClockV1', 'resourceTimelineV1'],
+          'features': [
+            'clientClockV1',
+            'resourceTimelineV1',
+            'localAlignmentOnlyV1',
+          ],
         });
     try {
       return await open(programme);
@@ -387,10 +364,7 @@ class ClientAudioSubtitles {
           }
           if (_timer?.isActive == true && !_disposed) {
             _workerFailed = true;
-            if (!_transportLocked) {
-              _timeline = null;
-              _clearLocalAlignment();
-            }
+            _clearLocalAlignment();
             failed();
             _scheduleWorkerRetry();
           }
@@ -405,8 +379,8 @@ class ClientAudioSubtitles {
     if (_disposed ||
         !_clockAvailable ||
         _session == null ||
-        (_resourceProtocol &&
-            (!_resourceAlignment.hasResources || _resourceSessionRejected)) ||
+        !_resourceAlignment.hasResources ||
+        _resourceSessionRejected ||
         _workerRetry?.isActive == true) {
       return;
     }
@@ -474,7 +448,7 @@ class ClientAudioSubtitles {
     if (response.statusCode != 200) {
       AppDiagnostics.instance.log('client_subtitle_http_error', {
         'status': response.statusCode,
-        'operation': path.contains('observations') ? 'observations' : 'session',
+        'operation': path == 'sessions' ? 'session' : 'search',
       });
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw _SubtitleAccessRefused();
@@ -485,9 +459,6 @@ class ClientAudioSubtitles {
             error['error'] == 'unsupported_or_stale_programme') {
           throw const _ProgrammeRejected();
         }
-      }
-      if (path.endsWith('/observations') && response.statusCode == 404) {
-        throw _ObservationRejected();
       }
       throw HttpException('Subtitle response ${response.statusCode}');
     }
@@ -531,9 +502,7 @@ class ClientAudioSubtitles {
     _resourceSignature = null;
     _downloadedResources = [];
     _resourceAlignment.reject();
-    _timeline = null;
     _clearLocalAlignment();
-    _transportLocked = false;
     _lastAnalysisEnd = double.negativeInfinity;
     _speechWindows.reset();
     phase = SubtitlePhase.synchronizing;
@@ -564,9 +533,7 @@ class ClientAudioSubtitles {
           _playerProgrammeStale = false;
         } else if (next == null || next['key'] != _programme?['key']) {
           _playerProgrammeStale = true;
-          _timeline = null;
           _clearLocalAlignment();
-          _transportLocked = false;
           phase = SubtitlePhase.programmeUnavailable;
           render();
           await _renewProgramme(session, next);
@@ -615,9 +582,7 @@ class ClientAudioSubtitles {
     } on _ProgrammeRejected {
       if (!_disposed && session == _session) {
         _playerProgrammeStale = true;
-        _timeline = null;
         _clearLocalAlignment();
-        _transportLocked = false;
         render();
       }
     } catch (_) {
@@ -640,10 +605,12 @@ class ClientAudioSubtitles {
     final replacement = _variants.request;
     final body = await _openSession(next, replacement);
     if (_disposed || session != _session) return;
+    _programme = next == null ? null : Map<String, dynamic>.from(next);
     _session = body['session'] as String;
     _cancelResourceAdmissionRetry();
     _resourceGeneration++;
     _resourceNegotiated = false;
+    _resourceProtocol = false;
     _resourceAudioLanguage = null;
     _resourceSignature = null;
     _resourceAlignment.reject();
@@ -652,7 +619,6 @@ class ClientAudioSubtitles {
     _epoch++;
     _chunks.clear();
     _speechWindows.reset();
-    _timeline = null;
     _asset = null;
     _lastEnd = -1;
     _lastAnalysisEnd = -1;
@@ -705,30 +671,22 @@ class ClientAudioSubtitles {
       onChanged();
       return;
     }
-    if (!_resourceNegotiated) {
-      _resourceProtocol = body['resourceTimelineV1'] == true;
-      _resourceNegotiated = true;
-      if (!_resourceProtocol) {
-        AppDiagnostics.instance.log('client_subtitle_legacy_fallback', {
-          'resourceProtocolAvailable': false,
-        });
-      }
-    } else if (_resourceProtocol && body['resourceTimelineV1'] != true) {
+    final status = body['subtitleStatus'] as Map?;
+    final count = status?['candidateCount'];
+    _foundCandidate = count is num && count > 0;
+    _resourceNegotiated = true;
+    _resourceProtocol = body['resourceTimelineV1'] == true;
+    if (!_resourceProtocol) {
+      // An old server may offer verified windows, but they require remote timing.
+      // Never bootstrap them, even when it advertises a matching English track.
       _rejectResources();
       return;
     }
-    _audioLanguageSupported = body['audioLanguageV1'] == true;
     final programme = body['programme'];
-    if (programme is Map &&
-        _programme != null &&
-        programme['key'] != _programme!['key']) {
-      _verifiedProgrammeClock = false;
-    }
     if (programme is Map) {
       _programme = Map<String, dynamic>.from(programme);
       _lastProgrammeSuccess = DateTime.now();
     }
-    final status = body['subtitleStatus'] as Map?;
     final awaitingSelection = _variants.awaitingRefresh;
     final variants = _variants.accept(
       body['programmeKey'] ?? _programme?['key'],
@@ -738,45 +696,6 @@ class ClientAudioSubtitles {
     if (awaitingSelection && !_variants.awaitingRefresh) {
       _lastAnalysisEnd = double.negativeInfinity;
       _speechWindows.reset();
-      final sample = _lastSpeech;
-      if (_variants.pending &&
-          sample != null &&
-          !_disposed &&
-          _ad == false &&
-          sample.epoch == _epoch &&
-          sample.asset == _asset &&
-          sample.programmeKey == _programme?['key'] &&
-          (_lastEnd - sample.end).abs() < 16) {
-        unawaited(
-          _observe(
-            sample.start,
-            sample.end,
-            sample.words,
-            sample.epoch,
-            sample.asset,
-            false,
-            audioLanguage: sample.audioLanguage,
-          ),
-        );
-      }
-    }
-    _transportLocked =
-        variants.render && body['transportClockVerified'] == true;
-    if (_transportLocked) _verifiedProgrammeClock = true;
-    _languages = (status?['availableLanguages'] as List? ?? [])
-        .whereType<String>()
-        .toList();
-    if (!_resourceProtocol && !_recognitionStarted && _variants.hasResources) {
-      unawaited(
-        _startRecognitionIfReady().catchError((Object error, StackTrace stack) {
-          if (!_disposed) {
-            AppDiagnostics.instance.log('client_asr_start_error', {
-              'errorType': error.runtimeType.toString(),
-            });
-            failed();
-          }
-        }),
-      );
     }
     phase = switch (status?['phase']) {
       'searching' => SubtitlePhase.searching,
@@ -785,26 +704,7 @@ class ClientAudioSubtitles {
       'service_unavailable' => SubtitlePhase.serviceUnavailable,
       _ => SubtitlePhase.synchronizing,
     };
-    final nextTimeline = variants.render
-        ? LiveSubtitleTimeline.decode(
-            body,
-            session: _session!,
-            source: _source!,
-          )
-        : null;
-    // Keep a valid local offset across identical refreshes, but reacquire it
-    // whenever the downloaded timeline actually changes.
-    final timelineChanged =
-        (_timeline == null) != (nextTimeline == null) ||
-        (_timeline != null &&
-            nextTimeline != null &&
-            jsonEncode(_timeline!.windows) != jsonEncode(nextTimeline.windows));
-    if (timelineChanged && !_resourceProtocol) _clearLocalAlignment();
-    _timeline = nextTimeline;
-    _lastResponse = DateTime.now();
-    if (_resourceProtocol) {
-      _syncResourceManifest(body, _variants.request);
-    }
+    _syncResourceManifest(body, _variants.request);
     render();
     if (variants.refresh) unawaited(_refresh());
   }
@@ -823,14 +723,18 @@ class ClientAudioSubtitles {
     _resourceLoading = false;
     _resourceSignature = null;
     _clearLocalAlignment();
-    if (_resourceProtocol) {
+    if (_recognitionStarted) {
       unawaited(_abortRecognitionStartup());
       _recognitionStarted = false;
     }
     text = '';
-    phase = SubtitlePhase.unavailable;
+    phase = _missingResourcePhase;
     onChanged();
   }
+
+  SubtitlePhase get _missingResourcePhase => _foundCandidate
+      ? SubtitlePhase.resourceUnavailable
+      : SubtitlePhase.unavailable;
 
   void _syncResourceManifest(
     Map<String, dynamic> body,
@@ -893,6 +797,7 @@ class ClientAudioSubtitles {
         .toList();
     _resourceAlignment.install(_downloadedResources);
     if (descriptors.isEmpty) {
+      _resourceLoading = false;
       if (_recognitionStarted) {
         unawaited(_abortRecognitionStartup());
         _recognitionStarted = false;
@@ -1034,8 +939,9 @@ class ClientAudioSubtitles {
                 generation != _resourceGeneration ||
                 session != _session ||
                 _resourceSessionRejected ||
-                !_variants.isCurrent(request))
+                !_variants.isCurrent(request)) {
               return;
+            }
             // Revalidate a fresh manifest before another GET. Never replay a
             // retained URL after withdrawal, a programme/track change or exit.
             _resourceSignature = null;
@@ -1092,8 +998,6 @@ class ClientAudioSubtitles {
 
   void _resourceProofChanged() {
     final proof = _resourceAlignment.proof;
-    _localAlignmentActive = proof != null;
-    _localSubtitleOffset = proof?.offset ?? 0;
     if (proof == null) {
       _resourceProofSignature = null;
       return;
@@ -1123,7 +1027,6 @@ class ClientAudioSubtitles {
     final position = player.state.position.inMicroseconds / 1e6;
     final segment = segmentAt(position);
     final enabled = SubtitlePreferences.instance.enabled;
-    final fresh = DateTime.now().difference(_lastResponse).inSeconds <= 15;
     text = '';
     if (!enabled) {
       phase = SubtitlePhase.idle;
@@ -1143,7 +1046,13 @@ class ClientAudioSubtitles {
         )) {
       if (_resourceProtocol) _clearLocalAlignment();
       phase = SubtitlePhase.suspended;
-    } else if (_resourceProtocol) {
+    } else if (!_resourceProtocol) {
+      if (_resourceNegotiated) phase = _missingResourcePhase;
+    } else if (_workerFailed && _resourceAlignment.hasResources) {
+      phase = _recoveryTimedOut
+          ? SubtitlePhase.synchronizing
+          : SubtitlePhase.serviceUnavailable;
+    } else {
       final stop = _programme?['stopUtc'];
       if (stop is! num ||
           DateTime.now().millisecondsSinceEpoch / 1000 >= stop) {
@@ -1155,7 +1064,7 @@ class ClientAudioSubtitles {
                 _resourceLoading ||
                 _resourceAdmissionRetry?.isActive == true
             ? SubtitlePhase.searching
-            : SubtitlePhase.unavailable;
+            : _missingResourcePhase;
       } else {
         if (_active &&
             player.state.playing &&
@@ -1174,60 +1083,14 @@ class ClientAudioSubtitles {
             ? SubtitlePhase.englishFallback
             : SubtitlePhase.ready;
       }
-    } else if (_workerFailed && !_transportLocked) {
-      phase = _recoveryTimedOut
-          ? SubtitlePhase.synchronizing
-          : SubtitlePhase.serviceUnavailable;
-    } else if (_variants.pending &&
-        fresh &&
-        phase != SubtitlePhase.serviceUnavailable &&
-        phase != SubtitlePhase.programmeUnavailable) {
-      phase = SubtitlePhase.synchronizing;
-    } else if (fresh &&
-        segment != null &&
-        (segment.movieId == null ||
-            segment.movieId == _programme?['movieId'])) {
-      if (_active && player.state.playing && !player.state.buffering) {
-        text =
-            _timeline?.textAt(
-              position + _localSubtitleOffset,
-              SubtitlePreferences.instance.language.tag,
-              variantId: _variants.pinnedId,
-            ) ??
-            '';
-      }
-      if (_timeline?.windowAt(position)?['state'] == 'LOCKED') {
-        final pinned = _variants.pinnedId;
-        final selected = pinned == null
-            ? selectSubtitle(
-                _languages,
-                SubtitlePreferences.instance.language.tag,
-                language: (v) => v,
-              )
-            : _timeline!.variantLanguageAt(position, pinned);
-        phase = selected == null
-            ? pinned == null
-                  ? SubtitlePhase.unavailable
-                  : SubtitlePhase.synchronizing
-            : pinned == null &&
-                  subtitleLanguage(selected) == 'en' &&
-                  subtitleLanguage(SubtitlePreferences.instance.language.tag) !=
-                      'en'
-            ? SubtitlePhase.englishFallback
-            : SubtitlePhase.ready;
-      }
-    } else if (!fresh) {
-      phase = SubtitlePhase.serviceUnavailable;
     }
     onChanged();
   }
 
   void clockUnavailable() {
     _clockAvailable = false;
-    _transportLocked = false;
     _workerRetry?.cancel();
     _workerFailed = true;
-    _timeline = null;
     _clearLocalAlignment();
     text = '';
     phase = SubtitlePhase.clockUnavailable;
@@ -1235,7 +1098,13 @@ class ClientAudioSubtitles {
   }
 
   Future<void> _tick() async {
-    if (_disposed || _sampling || !_active) return;
+    if (_disposed ||
+        _sampling ||
+        !_active ||
+        !_resourceAlignment.hasResources ||
+        !SubtitlePreferences.instance.enabled) {
+      return;
+    }
     _sampling = true;
     try {
       final native = _native;
@@ -1257,8 +1126,6 @@ class ClientAudioSubtitles {
       if (_usesPlayerGuide && phase == SubtitlePhase.programmeUnavailable) {
         return;
       }
-      // Capture continues while resources are being discovered. Recognition
-      // remains bounded by the measured playback budget and window scheduler.
       if (!player.state.playing || player.state.buffering) return;
       final raw = await native.getProperty('af-metadata/$label');
       if (_disposed || raw.isEmpty) return;
@@ -1292,14 +1159,11 @@ class ClientAudioSubtitles {
               clock['audioRemoved'],
               clock['videoRemoved'],
             ]);
-      if ((_transportLocked ||
-              _resourceProtocol && _resourceAlignment.locked) &&
+      if (_resourceAlignment.locked &&
           !ad &&
           _ad == false &&
           _asset == segment.asset &&
           signature != _clockSignature) {
-        _transportLocked = false;
-        _timeline = null;
         _clearLocalAlignment();
         text = '';
       }
@@ -1318,9 +1182,6 @@ class ClientAudioSubtitles {
         _speechWindows.reset();
         _lastEnd = end;
         _lastAnalysisEnd = -1;
-        _lastClockObservation = -1;
-        _transportLocked = false;
-        _timeline = null;
         _clearLocalAlignment();
         _resourceAlignment.setPlayback(_epoch, segment.asset, ad: ad);
         text = '';
@@ -1334,30 +1195,7 @@ class ClientAudioSubtitles {
           'segmentStart': segment.start,
           'segmentEnd': segment.end,
         });
-        unawaited(
-          _observe(
-            math.max(0, segment.start),
-            math.min(end, segment.end),
-            [],
-            _epoch,
-            segment.asset,
-            ad,
-          ),
-        );
         return;
-      }
-      if (!ad && end - _lastClockObservation >= 3) {
-        _lastClockObservation = end;
-        unawaited(
-          _observe(
-            math.max(segment.start, end - .05),
-            end,
-            [],
-            _epoch,
-            segment.asset,
-            false,
-          ),
-        );
       }
       if (ad) return;
       final bytes = base64Decode(metadata['lavfi.bobtv_pcm.pcm'] as String);
@@ -1379,13 +1217,11 @@ class ClientAudioSubtitles {
       }
       _lastEnd = end;
       // Bound decoder work on mobile while retaining overlapping dialogue.
-      final aligned = _resourceProtocol
-          ? _resourceAlignment.locked
-          : _transportLocked;
-      final reacquiring = _resourceProtocol
-          ? !aligned
-          : (_verifiedProgrammeClock || _variants.pending) && !aligned;
-      // Try after six seconds, then grow the same PCM history naturally.
+      final aligned = _resourceAlignment.locked;
+      final reacquiring = !aligned;
+      // Start with one short sample. Keep the original overlap and
+      // playback buffer checks while growing context on subsequent attempts.
+      final minimum = aligned ? 12.0 : 4.0;
       // Fixed short recovery windows lose complete sentences and cue onsets.
       retainPcmContext(
         _chunks,
@@ -1397,9 +1233,9 @@ class ClientAudioSubtitles {
       final duration = _chunks.isEmpty ? 0.0 : end - _chunks.first.start;
       if (!_recognizing &&
           !_variants.awaitingRefresh &&
-          duration >= (reacquiring ? 6 : 12) &&
-          (!(aligned || phase == SubtitlePhase.unavailable) ||
-              end - _lastAnalysisEnd >= 30)) {
+          duration >= minimum &&
+          (!aligned || end - _lastAnalysisEnd >= 12) &&
+          _resourceAlignment.hasResources) {
         if (Platform.isAndroid || Platform.isIOS) {
           final buffered = double.tryParse(
             await native.getProperty('demuxer-cache-duration'),
@@ -1420,13 +1256,12 @@ class ClientAudioSubtitles {
           _waitingForPlaybackBuffer = !ready;
           if (!ready) return;
         }
-        // Expired display windows do not invalidate timestamped speech.
-        // Until transport is verified, consume pending audio in capture order.
+        // Preserve timestamped speech in capture order until local alignment.
         final overlap = _playbackBudget.overlapSeconds(16);
         final next = _speechWindows.take(
           _chunks,
-          minimumSeconds: reacquiring ? 6 : 12,
-          minimumNewSeconds: reacquiring ? 2 : 4,
+          minimumSeconds: minimum,
+          minimumNewSeconds: aligned ? 4 : 2,
           followLive: aligned,
           maximumSeconds: 16,
           overlapSeconds: overlap,
@@ -1436,7 +1271,7 @@ class ClientAudioSubtitles {
           'start': next.window.start,
           'end': next.window.end,
           'overlapSeconds': overlap,
-          'verifiedTransport': _transportLocked,
+          'localAlignmentLocked': aligned,
           'droppedSeconds': next.droppedSeconds,
         });
         if (next.droppedSeconds > 0) {
@@ -1463,59 +1298,6 @@ class ClientAudioSubtitles {
       onChanged();
     } finally {
       _sampling = false;
-    }
-  }
-
-  Future<void> _observe(
-    double start,
-    double end,
-    List<dynamic> words,
-    int epoch,
-    String asset,
-    bool ad, {
-    String? audioLanguage,
-  }) async {
-    if (_resourceProtocol ||
-        _disposed ||
-        epoch != _epoch ||
-        _session == null ||
-        _variants.awaitingRefresh) {
-      return;
-    }
-    try {
-      final serial = ++_serial;
-      final request = _variants.request;
-      final response = await _post('sessions/$_session/observations', {
-        'source': _source,
-        'programme': _programme,
-        'programmeKey': _programme?['key'],
-        'language': request.query['language'],
-        'sourceClock': segmentAt(math.max(0, end - .01))?.sourceClock,
-        'epoch': epoch,
-        'asset': asset,
-        'ad': ad,
-        'start': math.max(0, start),
-        'end': end,
-        'position': player.state.position.inMicroseconds / 1e6,
-        'words': words,
-        if (audioLanguage != null && _audioLanguageSupported)
-          'audioLanguage': audioLanguage,
-        'serial': serial,
-      });
-      if (!_disposed && epoch == _epoch) {
-        _accept(response, request, acknowledgesRequest: false);
-      }
-    } catch (error) {
-      if (error is _ObservationRejected &&
-          !_disposed &&
-          epoch == _epoch &&
-          !_polling) {
-        // Revalidate the session via GET. Never replay a rejected observation.
-        unawaited(_refresh());
-      }
-      AppDiagnostics.instance.log('client_subtitle_observation_error', {
-        'errorType': error.runtimeType.toString(),
-      });
     }
   }
 
@@ -1716,113 +1498,45 @@ class ClientAudioSubtitles {
       if (!_disposed &&
           epoch == _epoch &&
           response['id'] == epoch &&
-          (_resourceProtocol ||
-              words.isEmpty ||
-              audioLanguage == 'en' ||
-              (_audioLanguageSupported && audioLanguage != null))) {
+          _resourceProtocol &&
+          _resourceAlignment.hasResources) {
         final end = start + bytes.length / 32000;
-        if (_resourceProtocol) {
-          if (_ad == false && asset == _asset) {
-            final spoken = resourceRecognitionLanguage(
+        if (_ad == false && asset == _asset) {
+          final spoken = resourceRecognitionLanguage(
+            detected is String ? detected : null,
+            audioLanguage,
+          );
+          if (spoken != null &&
+              spoken != _resourceAudioLanguage &&
+              dialogue.length >= 4) {
+            _resourceAudioLanguage = spoken;
+            final present = _downloadedResources.any(
+              (r) => r.tracks.any((t) => t.language == spoken && !t.generated),
+            );
+            // Only a supported language enum is requested. No speech, PCM,
+            // offsets or session observation is sent to obtain a missing track.
+            if (!present) unawaited(_refresh());
+          }
+          _resourceAlignment.observe(
+            words,
+            start,
+            end,
+            epoch: epoch,
+            asset: asset,
+            audioLanguage: resourceRecognitionLanguage(
               detected is String ? detected : null,
               audioLanguage,
-            );
-            if (spoken != null &&
-                spoken != _resourceAudioLanguage &&
-                dialogue.length >= 4) {
-              _resourceAudioLanguage = spoken;
-              final present = _downloadedResources.any(
-                (r) =>
-                    r.tracks.any((t) => t.language == spoken && !t.generated),
-              );
-              // Only a supported language enum is requested. No speech, PCM,
-              // offsets or session observation is sent to obtain a missing track.
-              if (!present) unawaited(_refresh());
-            }
-            _resourceAlignment.observe(
-              words,
-              start,
-              end,
-              epoch: epoch,
-              asset: asset,
-              audioLanguage: resourceRecognitionLanguage(
-                detected is String ? detected : null,
-                audioLanguage,
-              ),
-            );
-            _resourceProofChanged();
-            render();
-          }
-          return;
-        }
-        // Empty/effects-only windows consume capture time, never a text-match
-        // request. The next overlapping window keeps collecting dialogue.
-        final observation = alignmentObservation(
-          words,
-          dialogue,
-          audioLanguage,
-        );
-        if (observation.isEmpty || _ad != false || asset != _asset) return;
-        if (!_localAlignmentActive && _timeline != null) {
-          final requested = subtitleLanguage(
-            SubtitlePreferences.instance.language.tag,
+            ),
           );
-          final alignmentLanguage =
-              _timeline!.renderedLanguageAt(
-                start,
-                requested ?? 'en',
-                variantId: _variants.pinnedId,
-              ) ??
-              requested ??
-              'en';
-          final offset = _timeline!.estimateLocalOffset(
-            observation,
-            start,
-            language: alignmentLanguage,
-            variantId: _variants.pinnedId,
-          );
-          if (offset != null) {
-            _localSubtitleOffset = offset;
-            _localAlignmentActive = true;
-            AppDiagnostics.instance.log('client_local_subtitle_alignment', {
-              'offsetSeconds': offset,
-              'epoch': epoch,
-            });
-            render();
-          }
+          _resourceProofChanged();
+          render();
         }
-        // A local offset locates only the current bounded legacy window.
-        // Its continuation needs a verified server transport clock, even if a
-        // refresh cleared that optional offset. Resource-first returned above.
-        if (_transportLocked) return;
-
-        _lastSpeech = (
-          start: start,
-          end: end,
-          words: observation,
-          epoch: epoch,
-          asset: asset,
-          audioLanguage: audioLanguage,
-          programmeKey: _programme?['key'],
-        );
-        await _observe(
-          start,
-          end,
-          observation,
-          epoch,
-          asset,
-          false,
-          audioLanguage: audioLanguage,
-        );
       }
     } catch (error) {
       _englishAudioEvidence.reset();
       _workerFailed = true;
       _recoveryTimedOut = reacquiring && error is TimeoutException;
-      if (!_transportLocked) {
-        _timeline = null;
-        _clearLocalAlignment();
-      }
+      _clearLocalAlignment();
       _worker?.kill();
       render();
       _scheduleWorkerRetry();

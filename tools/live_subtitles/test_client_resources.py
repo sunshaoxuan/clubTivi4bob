@@ -30,6 +30,21 @@ class ClientResourceTests(unittest.TestCase):
     def create(self, hub):
         return hub.create(hub.source, None, 'en', ['clientClockV1', RESOURCE_TIMELINE_FEATURE])
 
+    def test_strict_delivery_never_uses_acoustic_windows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub = self.hub(directory)
+            with self.assertRaisesRegex(ValueError, 'resource_timeline_required'):
+                hub.create(hub.source, None, 'en', ['clientClockV1', 'localAlignmentOnlyV1'])
+            self.assertFalse(hub.sessions)
+            token = hub.create(hub.source, None, 'en',
+                               ['clientClockV1', RESOURCE_TIMELINE_FEATURE, 'localAlignmentOnlyV1'])
+            with patch.object(hub, 'visible_windows', side_effect=AssertionError), \
+                 patch.object(hub, 'drafting_clock', side_effect=AssertionError):
+                response = hub.response(token)
+                self.assertEqual(response['windows'], [])
+                self.assertTrue(response['resourceManifest']['resources'])
+                self.assertEqual(response['subtitleStatus']['phase'], 'available')
+
     def test_approved_original_cues_available_without_server_alignment(self):
         with tempfile.TemporaryDirectory() as directory:
             hub = self.hub(directory)
@@ -605,6 +620,21 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
         hub = ClientResourceTests().hub(directory)
         hub.cache = cache
         return hub, cache, row, policy, save
+
+    def test_local_only_never_falls_back_to_clock_when_policy_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, cache, _, _, _ = self.fixture(directory)
+            self.assertFalse(cache.client_delivery_configured())
+            token = hub.create(hub.source, None, 'en',
+                               ['clientClockV1', RESOURCE_TIMELINE_FEATURE, 'localAlignmentOnlyV1'])
+            helper = clock_fixture.ClientClockTests()
+            with self.assertRaisesRegex(ValueError, 'local_alignment_required'):
+                hub.ingest(token, helper.observation(hub, words=[dict(word='hello',start=0,end=1,probability=.99)]))
+            with self.assertRaisesRegex(ValueError, 'local_alignment_required'):
+                hub.ingest(token, helper.observation(hub, words=[]))
+            self.assertEqual(hub.response(token)['windows'], [])
+            self.assertEqual(hub.response(token)['resourceManifest']['resources'], [])
+            self.assertIsNone(hub.sessions[token]['reference'])
 
     def test_missing_trusted_policy_preserves_legacy_windows_without_raw_export(self):
         with tempfile.TemporaryDirectory() as directory:

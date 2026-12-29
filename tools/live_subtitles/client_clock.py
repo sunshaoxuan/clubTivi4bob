@@ -603,8 +603,13 @@ class TextHub:
             configured=getattr(getattr(self,'cache',None),'client_delivery_configured',None)
             # Negotiate once. Explicit denial, revocation or a later missing
             # policy never downgrades an already-created raw-resource session.
-            resources=requested and (not callable(configured) or configured() is not False)
-            self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=resources,resourceTimelineRequested=requested)
+            # New clients cannot negotiate remote alignment, even without a delivery policy.
+            # resource_exports independently enforces identity, expiry and per-track rights.
+            strict = 'localAlignmentOnlyV1' in features
+            if strict and not requested:
+                raise ValueError('resource_timeline_required')
+            resources=requested and (strict or not callable(configured) or configured() is not False)
+            self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=resources,resourceTimelineRequested=requested,localAlignmentOnly=strict)
             if hasattr(self,'requested_languages'):self.fetch_subtitles(language)
             return token
     def resource_exports(self, session):
@@ -797,7 +802,7 @@ class TextHub:
             session=self.sessions[token]
             if not self.valid_context(data.get('source'),data.get('programme')) or data.get('programmeKey')!=self.programme['key']:raise ValueError('stale_programme')
             if session.get('localResources'):
-                if data.get('words'):
+                if session.get('localAlignmentOnly') or data.get('words'):
                     raise ValueError('local_alignment_required')
                 return
             epoch=data.get('epoch');asset=data.get('asset');ad=data.get('ad')
@@ -1278,6 +1283,7 @@ class TextHub:
             phase = ('programme_unavailable' if not valid else
                      'service_unavailable' if self.discovery_error else
                      'searching' if self.candidates is None else
+                     ('available' if self.candidates else 'unavailable') if session.get('localAlignmentOnly') else
                      'synchronizing' if session.get('semanticState',{}).get('inFlight') or self.drafting_clock(session) else
                      'unavailable' if not self.candidates or session['exhausted'] else
                      'matched' if reference else 'synchronizing')
@@ -1320,7 +1326,7 @@ class TextHub:
                                                     and reference and not session.get('ad')),
                         session=token, source=session['source'], clientClock=True, playbackReady=False,
                         playbackUrl=session['source'], programmeKey=self.programme['key'], programme=self.programme,
-                        mediaClockOrigin=0, subtitleStatus=status, windows=self.visible_windows(session) if current else [])
+                        mediaClockOrigin=0, subtitleStatus=status, windows=self.visible_windows(session) if current and not session.get('localAlignmentOnly') else [])
             if session.get('localResources'):
                 exported = self.resource_exports(session) if current else []
                 response['resourceTimelineV1'] = True

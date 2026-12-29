@@ -202,6 +202,11 @@
     "history_title": "Modifications récentes",
     "history": [
       [
+        "2026-12-29",
+        "v1.4.23 · Affichage et synchronisation des sous-titres",
+        "Corrige l’absence de sous-titres anglais détectés pour certains programmes. Le lecteur exploite les dialogues plus tôt et affine le décalage à chaque nouvelle réplique fiable. Des dialogues rares peuvent retarder la première synchronisation."
+      ],
+      [
         "2026-12-28",
         "v1.4.22 · Recherche et état des sous-titres",
         "La recherche utilise immédiatement les données vérifiées du programme actuel présentes sur l’appareil, sans attendre l’actualisation de la grille en arrière-plan. Les messages temporaires de synchronisation et de programme non confirmé ne suggèrent plus un flux non pris en charge ou une grille manquante. Les contrôles de la source et des horaires restent actifs ; la disponibilité dépend des résultats de recherche."

@@ -44,6 +44,37 @@ _RESOURCE_EXPORTS = OrderedDict()
 _RESOURCE_EXPORT_LOCK = threading.RLock()
 
 
+def original_locator(programme_key, identity, candidate, catalog):
+    """Return an opaque media ID and integrity metadata only, never a URL or file."""
+    imdb = identity.get('imdbId')
+    language = source_language(candidate)
+    facts = candidate.get('provenance', {}).get(language, {})
+    cues = source_track(candidate)
+    if (not identity.get('identityEvidence') or not isinstance(imdb, str)
+            or not re.fullmatch(r'tt[0-9]{7,10}', imdb) or facts.get('imdbId') != imdb
+            or facts.get('provider') != 'OpenSubtitles via Stremio'
+            or facts.get('identityLookup') != f'https://opensubtitles-v3.strem.io/subtitles/movie/{imdb}.json'
+            or facts.get('generated') or facts.get('partial')
+            or facts.get('clientDeliveryAllowed', True) is not True
+            or not isinstance(facts.get('url'), str) or language not in SOURCE_LANGUAGES
+            or not cues or not 3 <= len(cues) <= 20000):
+        return None
+    match = re.fullmatch(r'https://subs5[.]strem[.]io/en/download/subencoding-stremio-utf8/src-api/file/([1-9][0-9]{0,14})', facts['url'])
+    digest = facts.get('sha256')
+    if not match or not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
+        return None
+    if isinstance(cues, CachedCues) and cues.digest != digest:
+        return None
+    reference = track_fingerprint(cues)
+    choice = catalog.track(candidate, language)
+    variant = choice['id'] if choice else None
+    resource = hashlib.sha256(json.dumps([programme_key, imdb, language, reference]).encode()).hexdigest()
+    return dict(id=resource, version=digest, referenceVersion=reference,
+                sourceLanguage=language, languages=[language], variantIds=[variant] if variant else [],
+                identityVerified=True, deliveryAllowed=False,
+                originalSrt=dict(fileId=match[1], imdbId=imdb, cueCount=len(cues)))
+
+
 def export_resource(programme_key, identity, candidate, languages, catalog, permitted,
                     *, related=(), acoustic_language=None, pinned=None):
     """Export an explicitly delivery-approved file, never a playback clock.
@@ -609,7 +640,9 @@ class TextHub:
             if strict and not requested:
                 raise ValueError('resource_timeline_required')
             resources=requested and (strict or not callable(configured) or configured() is not False)
-            self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=resources,resourceTimelineRequested=requested,localAlignmentOnly=strict)
+            self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=resources,resourceTimelineRequested=requested,localAlignmentOnly=strict,
+                                      originalSrt=strict and 'originalSrtV1' in features
+                                      and callable(configured) and configured() is False)
             if hasattr(self,'requested_languages'):self.fetch_subtitles(language)
             return token
     def resource_exports(self, session):
@@ -642,6 +675,7 @@ class TextHub:
         if not callable(permitted):
             return []
         catalog = self.variant_catalog()
+        direct = (session.get('originalSrt') and self.cache.client_delivery_configured() is False)
         for candidate in self.candidates or []:
             pinned = session.get('variantId')
             if pinned and not catalog.supports(candidate, pinned):
@@ -655,6 +689,10 @@ class TextHub:
             item = export_resource(self.programme['key'], identity, candidate,
                                    languages, catalog, permitted,
                                    related=self.candidates, acoustic_language=hint, pinned=pinned)
+            if not item and direct:
+                locator = original_locator(self.programme['key'], identity, candidate, catalog)
+                if locator and (not pinned or pinned in locator['variantIds']):
+                    item = locator, None
             if not item:
                 continue
             existing = next((i for i, row in enumerate(result) if row[0]['id'] == item[0]['id']), None)
@@ -690,7 +728,7 @@ class TextHub:
         with self.lock:
             session = self.sessions[token]
             for descriptor, body, candidate in self.resource_exports(session):
-                if descriptor['id'] == resource_id and descriptor['version'] == version:
+                if body is not None and descriptor['id'] == resource_id and descriptor['version'] == version:
                     downloads = session.setdefault('resourceDownloads', {})
                     key = (resource_id, version)
                     # One normal fetch and one interrupted-transfer retry.

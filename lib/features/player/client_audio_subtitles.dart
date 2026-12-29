@@ -282,6 +282,7 @@ class ClientAudioSubtitles {
             'clientClockV1',
             'resourceTimelineV1',
             'localAlignmentOnlyV1',
+            'originalSrtV1',
           ],
         });
     try {
@@ -820,6 +821,11 @@ class ClientAudioSubtitles {
                   generation != _resourceGeneration ||
                   session != _session) {
                 throw const SubtitleResourceFetchCancelled();
+              }
+              if (descriptor.original != null) {
+                final bytes = await descriptor.downloadOriginal();
+                downloadedBytes += bytes.length;
+                return bytes;
               }
               final uri = endpoint.resolve(
                 'sessions/$session/resources/${descriptor.id}/${descriptor.version}',

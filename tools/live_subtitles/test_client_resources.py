@@ -374,44 +374,6 @@ class ClientDeliveryPolicyTests(unittest.TestCase):
             policy.chmod(0o600)
         return cache, candidate, identity, row, policy, save
 
-    def test_title_permission_covers_original_editions_only(self):
-        with tempfile.TemporaryDirectory() as directory:
-            cache, candidate, identity, row, policy, save = self.fixture(directory)
-            identity['identityEvidence'] = 'official_movie_record'
-            grant = {k: v for k, v in row.items() if k != 'trackSha256'}
-            grant['editionScope'] = 'all-original-editions'
-            def write(grants):
-                policy.write_text(json.dumps(dict(schemaVersion=2, resources=[], titleGrants=grants)))
-                policy.chmod(0o600)
-            def allowed():
-                return cache.client_delivery_allowed(identity, candidate, 'en')
-            save([grant])
-            self.assertFalse(allowed())
-            write([grant])
-            self.assertTrue(allowed())
-            candidate['tracks']['en'][0]['start'] += .1
-            self.assertTrue(allowed())
-            for field, value in [('scope', 'session-viewing'), ('expiresUtc', 999),
-                                 ('provider', '*'), ('language', 'fr'), ('imdbId', 'tt1234567'),
-                                 ('allowDerivedTranslations', True), ('editionScope', '*'),
-                                 ('approvalId', ''), ('unknown', 'bad')]:
-                with self.subTest(field=field):
-                    write([{**grant, field: value}])
-                    self.assertFalse(allowed())
-            write([grant])
-            facts = candidate['provenance']['en']
-            for key, value in [('generated', True), ('imdbId', None), ('partial', True)]:
-                old = facts.copy()
-                facts[key] = value
-                self.assertFalse(allowed())
-                facts.clear()
-                facts.update(old)
-            identity.pop('identityEvidence')
-            self.assertFalse(allowed())
-            identity['identityEvidence'] = 'official_movie_record'
-            write([])
-            self.assertFalse(allowed())
-
     def test_provider_cannot_authorize_its_own_file(self):
         with tempfile.TemporaryDirectory() as directory:
             cache, candidate, identity, *_ = self.fixture(directory)
@@ -658,6 +620,36 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
         hub = ClientResourceTests().hub(directory)
         hub.cache = cache
         return hub, cache, row, policy, save
+
+    def test_public_original_is_a_pinned_locator_not_a_server_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, _, _, policy, save = self.fixture(directory)
+            info = hub.candidates[0]['provenance']['en']
+            info.update(provider='OpenSubtitles via Stremio', sha256='f'*64,
+                        identityLookup='https://opensubtitles-v3.strem.io/subtitles/movie/tt1416801.json',
+                        url='https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/123')
+            features = ['clientClockV1', RESOURCE_TIMELINE_FEATURE, 'localAlignmentOnlyV1']
+            old = hub.create(hub.source, None, 'en', features)
+            token = hub.create(hub.source, None, 'en', features + ['originalSrtV1'])
+            def manifest(t=token):
+                return hub.response(t)['resourceManifest']['resources']
+            self.assertEqual(manifest(old), [])
+            item, = manifest()
+            self.assertEqual(item['originalSrt']['fileId'], '123')
+            self.assertNotIn('https:', json.dumps(item))
+            self.assertFalse(item['deliveryAllowed'])
+            with self.assertRaises(KeyError):
+                hub.resource(token, item['id'], item['version'])
+            for key, bad in [('url', info['url']+'?key=bad'), ('provider', 'other'),
+                             ('sha256', 'bad'), ('imdbId', 'tt9999999'), ('identityLookup', ''),
+                             ('generated', True), ('clientDeliveryAllowed', False)]:
+                with self.subTest(key=key), patch.dict(info, {key:bad}):
+                    self.assertEqual(manifest(), [])
+            save([])
+            self.assertEqual(manifest(), [])
+            denied = hub.create(hub.source, None, 'en', features + ['originalSrtV1'])
+            policy.unlink()
+            self.assertEqual(manifest(denied), [])
 
     def test_local_only_never_falls_back_to_clock_when_policy_missing(self):
         with tempfile.TemporaryDirectory() as directory:

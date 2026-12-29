@@ -21,6 +21,7 @@ class _Native extends Fake implements native.NativePlayer {
   _Native(this.owner);
   final _Player owner;
   var sequence = 0;
+  bool hold = false;
   String filter = '';
   @override
   Future<void> command(
@@ -38,7 +39,7 @@ class _Native extends Fake implements native.NativePlayer {
     bool waitForInitialization = true,
   }) async {
     if (name == 'af') return filter;
-    if (!name.startsWith('af-metadata/')) return '';
+    if (hold || !name.startsWith('af-metadata/')) return '';
     final start = sequence * 2.0;
     sequence++;
     owner.state = PlayerState(
@@ -170,6 +171,10 @@ void main() {
         await script.writeAsString("""import sys,json
 print(json.dumps({'ready':True,'model':'synthetic'}),flush=True)
 for line in sys.stdin:
+ import os
+ if os.path.exists(__file__+'.stop'):
+  open(__file__+'.exited','w').close()
+  sys.exit(6)
  r=json.loads(line)
  words=[{'word':w,'start':i*.3,'end':i*.3+.2,'probability':.99} for i,w in enumerate(['This','is','our','first','sentence','We','should','go','back','home'])]
  print(json.dumps({'id':r.get('id'),'words':words,'audioLanguage':'en','processSeconds':.001}),flush=True)
@@ -309,7 +314,30 @@ for line in sys.stdin:
                   'phase=${session.phase}, packets=${player.backend.sequence}',
             );
             expect(session.phase, SubtitlePhase.ready);
-            await Future<void>.delayed(const Duration(milliseconds: 500));
+            // Fail the next recognition, not the decoder or playback clock.
+            await File('${script.path}.stop').create();
+            final exited = File('${script.path}.exited');
+            while (!await exited.exists() && DateTime.now().isBefore(limit)) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+            }
+            player.backend.hold = true;
+            expect(await exited.exists(), isTrue);
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+            player.state = PlayerState(
+              position: const Duration(seconds: 8),
+              playing: true,
+            );
+            session.render();
+            expect(
+              session.text,
+              data.phrases[1],
+              reason: 'worker restart must preserve current clock',
+            );
+            expect(session.phase, SubtitlePhase.ready);
+            session.clockUnavailable();
+            session.render();
+            expect(session.text, isEmpty);
+            expect(session.phase, SubtitlePhase.clockUnavailable);
           } else {
             await Future<void>.delayed(const Duration(milliseconds: 400));
           }

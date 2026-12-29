@@ -365,8 +365,8 @@ class ClientAudioSubtitles {
           }
           if (_timer?.isActive == true && !_disposed) {
             _workerFailed = true;
-            _clearLocalAlignment();
-            failed();
+            // A recognizer exit does not invalidate decoded media time.
+            render();
             _scheduleWorkerRetry();
           }
         }
@@ -1054,7 +1054,9 @@ class ClientAudioSubtitles {
       phase = SubtitlePhase.suspended;
     } else if (!_resourceProtocol) {
       if (_resourceNegotiated) phase = _missingResourcePhase;
-    } else if (_workerFailed && _resourceAlignment.hasResources) {
+    } else if (_workerFailed &&
+        _resourceAlignment.hasResources &&
+        !_resourceAlignment.locked) {
       phase = _recoveryTimedOut
           ? SubtitlePhase.synchronizing
           : SubtitlePhase.serviceUnavailable;
@@ -1076,7 +1078,7 @@ class ClientAudioSubtitles {
             player.state.playing &&
             !player.state.buffering &&
             !_variants.pending &&
-            !_workerFailed) {
+            (!_workerFailed || _resourceAlignment.locked)) {
           text = _resourceAlignment.textAt(position);
         }
         final display = _resourceAlignment.displayLanguage;
@@ -1542,7 +1544,7 @@ class ClientAudioSubtitles {
       _englishAudioEvidence.reset();
       _workerFailed = true;
       _recoveryTimedOut = reacquiring && error is TimeoutException;
-      _clearLocalAlignment();
+      // Keep a proven clock across ASR retry. Playback boundaries still reset it.
       _worker?.kill();
       render();
       _scheduleWorkerRetry();

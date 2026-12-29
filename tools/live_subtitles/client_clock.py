@@ -759,7 +759,9 @@ class TextHub:
         session['windows'] = [window for window in session['windows']
                               if window['end'] <= start and window['end'] > end-180]
         session['windows'].append(dict(start=start, end=end, state='LOCKED',
-            program=self.programme['movieId'], asset=session['asset'],
+            # Generic guide entries have no provider movie id. The active
+            # session already binds this programme key to the verified asset.
+            program=self.programme.get('movieId') or self.programme['key'], asset=session['asset'],
             tracks=tracks, subtitleClock=dict(rate=rate, intercept=intercept)))
 
     def project_transport(self,session,clock,*,start,end,position,epoch,asset,token):

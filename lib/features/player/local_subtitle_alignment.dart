@@ -409,7 +409,9 @@ class LocalSubtitleAlignment {
       words: List<dynamic>.unmodifiable(words),
       language: resourceLanguage(audioLanguage),
     );
-    if (_speech.any((s) => s.start == start)) return;
+    // Growing PCM windows reuse the same origin. Only discard a replay
+    // without new audio. Edition clocks deduplicate by cue, not by decode.
+    if (_speech.any((s) => s.start == start && s.end >= end)) return;
     _speech.add(speech);
     _speech.sort((a, b) => a.start.compareTo(b.start));
     if (_speech.length > 8) _speech.removeRange(0, _speech.length - 8);

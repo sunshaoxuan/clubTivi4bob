@@ -477,3 +477,27 @@ def test_a_guide_that_is_gone_is_not_overdue_and_one_that_is_back_is_read(five, 
     assert state == 'retired' and retry > NOW + 86400
     monkeypatch.setattr(guides, 'SOURCES', both)
     assert [r['sourceId'] for r in guides.run(five, now=NOW + 120, fetcher=serve({b: guide(*STATIONS)}))['reads']] == [b]
+
+
+def test_dayparts_are_not_film_titles():
+    line = [(NOW+i*10800, NOW+(i+1)*10800, 'Fixture - '+t)
+            for i,t in enumerate(['Late Night', 'Overnight Re-run', 'Early Morning'])]
+    assert guides.schedule(line, NOW) is None
+    real = [(a,b,'Fixture - Film '+str(i)) for i,(a,b,_) in enumerate(line)]
+    assert guides.schedule(real, NOW) == real
+    mixed = [real[0], *line[1:]]
+    assert guides.schedule(mixed, NOW) == mixed
+
+
+def test_cached_dayparts_cannot_be_reselected_or_published(world):
+    import zlib
+    root, _, _ = world
+    guides.run(root, now=NOW, fetcher=serve({A['id']: guide(('x1', '湖南卫视高清'))}))
+    assert published(root)
+    with ingest.database(root / 'epg') as conn:
+        line = [(NOW+i*10800, NOW+(i+1)*10800, 'Fixture - '+t)
+                for i,t in enumerate(['Late Night', 'Overnight Re-run', 'Early Morning'])]
+        conn.execute('UPDATE epg_guide_candidates SET line=?', (zlib.compress(json.dumps(line).encode()),))
+        assert not list(guides.candidates(conn, {A['id']: A}, NOW)())
+        conn.execute("UPDATE epg_programmes SET title=CASE WHEN starts<=? THEN 'Fixture - Late Night' ELSE 'Fixture - Early Morning' END", (NOW,))
+    assert not published(root)

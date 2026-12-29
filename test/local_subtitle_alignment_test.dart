@@ -130,8 +130,9 @@ void main() {
         for (final cue in english['cues'] as List) {
           cue['start'] = (cue['start'] as num) + 100;
           cue['end'] = (cue['end'] as num) + 100;
-          if ((cue['index'] as int) < 2)
+          if ((cue['index'] as int) < 2) {
             cue['text'] = 'Different unobserved cue ${cue['index']}';
+          }
         }
         (body['tracks'] as List).add({
           'language': 'ja',
@@ -557,6 +558,33 @@ void main() {
     expect(value.locked, true);
     expect(value.textAt(30.5), phrases[3]);
   });
+  test(
+    'a growing sample retains a late cue even when its start is unchanged',
+    () {
+      final value = model();
+      value.observe(
+        words(0),
+        0,
+        4,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+      expect(value.locked, false);
+      value.observe(
+        [...words(0), ...words(1, at: 10)],
+        0,
+        12,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+      expect(value.locked, true);
+      expect(value.proof!.windows, 1);
+      expect(value.proof!.anchors, 2);
+      expect(value.textAt(10.5), phrases[1]);
+    },
+  );
   test('overlapping windows repeating one cue cannot confirm a lock', () {
     final value = model();
     hear(value, 1, 0, 10);

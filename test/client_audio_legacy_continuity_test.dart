@@ -12,6 +12,7 @@ import 'package:clubtivi/features/player/client_subtitle_runtime.dart';
 import 'package:clubtivi/features/player/hls_buffer_proxy.dart';
 import 'package:clubtivi/features/player/subtitle_preferences.dart';
 import 'package:clubtivi/features/player/subtitle_variants.dart';
+import 'package:clubtivi/features/player/subtitle_status.dart';
 import 'package:clubtivi/core/i18n/app_language.dart';
 
 class _Native extends Fake implements native.NativePlayer {
@@ -24,8 +25,9 @@ class _Native extends Fake implements native.NativePlayer {
     List<String> args, {
     bool waitForInitialization = true,
   }) async {
-    if (args.length >= 3 && args[0] == 'af' && args[1] == 'add')
+    if (args.length >= 3 && args[0] == 'af' && args[1] == 'add') {
       filter = args[2];
+    }
   }
 
   @override
@@ -67,6 +69,90 @@ class _Player extends Fake implements Player {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final mode in ['bound', 'wrong key', 'wrong asset', 'empty']) {
+    test('verified English generic EPG window: $mode', () async {
+      SubtitlePreferences.instance.initialize(null);
+      SubtitlePreferences.instance.choose(AppLanguage.japanese);
+      final player = _Player();
+      player.state = PlayerState(
+        position: const Duration(seconds: 5),
+        playing: true,
+      );
+      final context = <String, Object?>{
+        'key': 'player-epg:${'a' * 64}',
+        'contextKind': 'player-epg-v1',
+        'startUtc': DateTime.now().millisecondsSinceEpoch ~/ 1000 - 60,
+        'stopUtc': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 600,
+        'catalogChannelId': 'fixture',
+        'title': 'Fixture',
+        'movieId': null,
+      };
+      const source = 'https://public.example/movie.m3u8';
+      final session = ClientAudioSubtitles(
+        player,
+        Uri.parse('http://127.0.0.1/'),
+        (_) => HlsPlaybackSegment(
+          sequence: 1,
+          start: 0,
+          end: 100,
+          asset: 'actual',
+          movieId: null,
+          ad: false,
+        ),
+        onChanged: () {},
+        programmeLookup: (_) async => context,
+        variantOptions: ValueNotifier(const SubtitleVariantOptions()),
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'session': 'a' * 32,
+              'source': source,
+              'programme': context,
+              'programmeKey': mode == 'wrong key' ? 'stale' : context['key'],
+              'subtitleStatus': {
+                'phase': 'LOCKED',
+                'candidateCount': 0,
+                'availableLanguages': ['en'],
+              },
+              'windows': [
+                {
+                  'start': 0,
+                  'end': 10,
+                  'state': 'LOCKED',
+                  'program': null,
+                  'asset': mode == 'wrong asset' ? 'other' : 'actual',
+                  'tracks': [
+                    {
+                      'language': 'en',
+                      'verified': true,
+                      'cues': mode == 'empty'
+                          ? []
+                          : [
+                              {
+                                'start': 3,
+                                'end': 8,
+                                'text': 'a verified test sentence',
+                              },
+                            ],
+                    },
+                  ],
+                },
+              ],
+            }),
+            200,
+          ),
+        ),
+      );
+      try {
+        await session.start(source, context);
+        session.activate();
+        expect(session.text, mode == 'bound' ? 'a verified test sentence' : '');
+        expect(session.phase == SubtitlePhase.englishFallback, mode == 'bound');
+      } finally {
+        await session.dispose();
+      }
+    });
+  }
   for (final requiredSpeech in [1, 3]) {
     test(
       'bounded legacy windows keep bootstrap until transport proof ($requiredSpeech)',
@@ -97,6 +183,7 @@ for line in sys.stdin:
         SubtitlePreferences.instance.initialize(null);
         SubtitlePreferences.instance.choose(AppLanguage.english);
         final player = _Player();
+        double? firstWindowDuration;
         var speech = 0, clocks = 0;
         var acknowledged = false;
         double windowEnd = 18;
@@ -145,13 +232,17 @@ for line in sys.stdin:
               request.url.path.endsWith('/observations')) {
             final body = jsonDecode(request.body) as Map;
             if ((body['words'] as List).isNotEmpty) {
+              firstWindowDuration ??=
+                  (body['end'] as num).toDouble() -
+                  (body['start'] as num).toDouble();
               speech++;
               windowEnd = (body['end'] as num).toDouble() + 30;
               if (speech >= requiredSpeech) acknowledged = true;
             } else {
               clocks++;
-              if (acknowledged)
+              if (acknowledged) {
                 windowEnd = (body['position'] as num).toDouble() + 30;
+              }
             }
           }
           return http.Response(jsonEncode(response()), 200);
@@ -184,6 +275,7 @@ for line in sys.stdin:
             reason:
                 'a local anchor cannot replace server transport proof for a bounded timeline',
           );
+          expect(firstWindowDuration, lessThanOrEqualTo(4.0));
           final atAck = player.backend.sequence;
           while (player.backend.sequence < atAck + 16) {
             await Future<void>.delayed(const Duration(milliseconds: 50));

@@ -203,6 +203,11 @@
     "history": [
       [
         "2027-01-01",
+        "v1.4.26 · Automatic subtitle download retries",
+        "Temporary download failures now trigger a retry. When only a listing is cached, the player keeps looking for a downloadable subtitle and shows its progress."
+      ],
+      [
+        "2027-01-01",
         "v1.4.25 · Subtitle recovery during live playback",
         "When the guide arrives late, the player looks for subtitles as soon as it identifies the current programme. After a stall, it uses fresh dialogue to sync them again."
       ],

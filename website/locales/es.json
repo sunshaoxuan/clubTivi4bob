@@ -203,6 +203,11 @@
     "history": [
       [
         "2027-01-01",
+        "v1.4.26 · Reintentos de descarga de subtítulos",
+        "El reproductor vuelve a intentar la descarga tras un fallo temporal. Si solo hay referencias en la caché, sigue buscando subtítulos descargables y muestra el progreso."
+      ],
+      [
+        "2027-01-01",
         "v1.4.25 · Resincronización de subtítulos",
         "Si la guía tarda en cargar, el reproductor busca subtítulos en cuanto identifica el programa. Tras una interrupción, vuelve a sincronizarlos con el diálogo."
       ],

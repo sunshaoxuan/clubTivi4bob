@@ -625,7 +625,8 @@ class SubtitleCache:
         except (OSError, ValueError):
             return []
 
-    def store(self, folder, programme, candidates, download_root, *, searched=False, requested_language='en'):
+    def store(self, folder, programme, candidates, download_root, *, searched=False, requested_language='en',
+              preserve_searches=None):
         editions = []
         admitted = []
         for candidate in candidates:
@@ -675,11 +676,15 @@ class SubtitleCache:
         identity_pending = any(row.get('outcome') == 'identity_pending'
                                or row.get('reason') == 'verified_imdb_required'
                                for row in outcomes)
-        searches = {}
+        # A targeted original retry did not search the other languages.
+        # Preserve their exact ages and leave unsearched languages absent.
+        searches = dict(preserve_searches or {})
         now = self.clock()
         provider_searches = self.provider_state(
             previous, outcomes, provider_errors, requested_language, now)
         for language in LANGUAGES:
+            if preserve_searches is not None and language != requested_language:
+                continue
             variants = available.get(language, 0)
             if any(state.get('reason') == 'provider_failure' and state['retryAt'] > now
                    for states in provider_searches.values() if (state := states.get(language))):
@@ -905,7 +910,8 @@ class SubtitleCache:
                     values = sorted(merge_editions([*cached, *found]),
                         key=lambda c: 0 if source_facts(c).get('provider')=='OpenSubtitles via Stremio' else 1)
                     self.store(folder, programme, values, download_root, searched=True,
-                               requested_language=requested_language)
+                               requested_language=requested_language,
+                               preserve_searches=searches if recover_original else None)
                     return self.load(folder, lazy=True)[0] if lazy else values
             except (DiscoveryDeferred, MemoryError):
                 raise

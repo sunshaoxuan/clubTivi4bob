@@ -148,6 +148,22 @@ class SubtitleCacheTests(unittest.TestCase):
             self.assertEqual(len({row['id'] for row in json.loads(index.read_text())['editions']}), 3)
             self.assertEqual(loaded[0]['tracks']['ja'], original['tracks']['ja'])
 
+    def test_original_recovery_does_not_postpone_preferred_language_search(self):
+        from subtitle_catalog import discover
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            now = [1000.]
+            cache = SubtitleCache(root/'cache', clock=lambda: now[0])
+            with (patch('subtitle_stremio.discover', return_value=[]),
+                  patch('subtitle_catalog._discover_subtitlecat', return_value=[candidate(['en'])]) as other,
+                  patch('subtitle_subdl.discover', return_value=[])):
+                cache.get_or_discover(self.film, root/'first', discover)
+                now[0] += NEGATIVE_TTL + 1
+                cache.get_or_discover(self.film, root/'repair', discover, recover_original=True)
+                self.assertEqual(other.call_count, 1)
+                cache.get_or_discover(self.film, root/'preferred', discover, requested_language='zh-CN')
+                self.assertEqual(other.call_count, 2)
+
     def test_recover_original_only_after_provider_cooldown_without_paid_review(self):
         from subtitle_catalog import discover
         with tempfile.TemporaryDirectory() as directory:

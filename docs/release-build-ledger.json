@@ -523,6 +523,23 @@
       ],
       "fixesCommit": "2742558485fcf970d16f6a3274ee51fb37c0489f",
       "scope": "Preferred display language with English timing and faster local onset matching."
+    },
+    {
+      "version": "1.4.25+34",
+      "displayVersion": "1.4.25",
+      "status": "allocated",
+      "date": "2027-01-01",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "fixesCommit": "c057519d707c14929fc664c0af8b1e6d596bd7c9",
+      "scope": "Subtitle discovery on late guide arrival and local resynchronization after stalls."
     }
   ]
 }

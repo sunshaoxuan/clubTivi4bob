@@ -203,6 +203,11 @@
     "history": [
       [
         "2027-01-01",
+        "v1.4.25 · Resincronización de subtítulos",
+        "Si la guía tarda en cargar, el reproductor busca subtítulos en cuanto identifica el programa. Tras una interrupción, vuelve a sincronizarlos con el diálogo."
+      ],
+      [
+        "2027-01-01",
         "v1.4.24 · Cambio automático de subtítulos",
         "El diálogo en inglés marca el ritmo. Al descargarse los subtítulos compatibles en el idioma de la aplicación, se muestran sin perder la sincronización. Las frases cortas consecutivas ayudan a sincronizar antes."
       ],

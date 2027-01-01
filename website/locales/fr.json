@@ -203,6 +203,11 @@
     "history": [
       [
         "2027-01-01",
+        "v1.4.25 · Resynchronisation des sous-titres",
+        "Si le guide tarde à charger, la recherche de sous-titres démarre dès que le programme est identifié. Après une interruption, les dialogues permettent de recaler les sous-titres."
+      ],
+      [
+        "2027-01-01",
         "v1.4.24 · Changement automatique des sous-titres",
         "Les dialogues anglais servent à la synchronisation. Les sous-titres compatibles dans la langue de l’application prennent le relais dès leur téléchargement, sans perdre le calage. Les répliques courtes successives facilitent la synchronisation."
       ],

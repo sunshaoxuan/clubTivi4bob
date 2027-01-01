@@ -179,7 +179,27 @@ void main() {
       expect(model.proof, same(proof));
       expect(model.textAt(10.5), '中文字幕1');
       expect(model.displayLanguage, 'zh-CN');
-      model.install([english]);
+      final both = base.withDisplay(target);
+      final replacement = SubtitleResourceDescriptor.parse({
+        ...row,
+        'displaySrt': {...info(false), 'version': '9' * 64},
+      });
+      for (final next in [replacement, english.descriptor]) {
+        final retained = both.retainFor(next)!;
+        expect(retained.tracks, hasLength(1));
+        model.install([retained]);
+        expect(model.proof, same(proof));
+        expect(model.displayLanguage, 'en');
+      }
+      expect(
+        both.retainFor(
+          SubtitleResourceDescriptor.parse({
+            ...info(true),
+            'version': '8' * 64,
+          }),
+        ),
+        isNull,
+      );
       expect(model.proof, same(proof));
       expect(model.textAt(10.5), phrases[1]);
       expect(

@@ -806,26 +806,10 @@ class ClientAudioSubtitles {
     _resourceSignature = signature;
     _resourceState = manifest['state'] as String;
     final generation = ++_resourceGeneration;
-    final versions = descriptors
-        .map((d) => (d.id, d.version, d.display?.version))
-        .toSet();
-    _downloadedResources = _downloadedResources
-        .where(
-          (r) =>
-              versions.contains((
-                r.descriptor.id,
-                r.descriptor.version,
-                r.descriptor.display?.version,
-              )) ||
-              descriptors.any(
-                (d) =>
-                    d.id == r.descriptor.id &&
-                    d.version == r.descriptor.version &&
-                    d.original != null &&
-                    r.tracks.length == 1,
-              ),
-        )
-        .toList();
+    _downloadedResources = [
+      for (final d in descriptors)
+        for (final r in _downloadedResources) ?r.retainFor(d),
+    ];
     _resourceAlignment.install(_downloadedResources);
     if (descriptors.isEmpty) {
       _resourceLoading = false;
@@ -965,7 +949,12 @@ class ClientAudioSubtitles {
           downloaded.add(resource);
           // Begin with the first validated file. Another provider's download
           // must not hold up local speech recognition or an existing lock.
-          _downloadedResources = List.of(downloaded);
+          _downloadedResources = [
+            ...downloaded,
+            for (final old in _downloadedResources)
+              if (!downloaded.any((r) => r.descriptor.id == old.descriptor.id))
+                old,
+          ];
           _resourceAlignment.install(_downloadedResources);
           _resourceProofChanged();
           await _startResourceRecognition();
@@ -985,7 +974,14 @@ class ClientAudioSubtitles {
               });
               if (!current()) return;
               downloaded.last = resource.withDisplay(target);
-              _downloadedResources = List.of(downloaded);
+              _downloadedResources = [
+                ...downloaded,
+                for (final old in _downloadedResources)
+                  if (!downloaded.any(
+                    (r) => r.descriptor.id == old.descriptor.id,
+                  ))
+                    old,
+              ];
               _resourceAlignment.install(_downloadedResources);
               render();
             } catch (error) {

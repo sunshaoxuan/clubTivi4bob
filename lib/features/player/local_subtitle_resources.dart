@@ -223,6 +223,27 @@ class DownloadedSubtitleResource {
   LocalSubtitleTrack get reference =>
       tracks.singleWhere((track) => track.reference);
 
+  DownloadedSubtitleResource? retainFor(SubtitleResourceDescriptor next) {
+    bool sameFile(SubtitleResourceDescriptor a, SubtitleResourceDescriptor b) =>
+        a.id == b.id &&
+        a.version == b.version &&
+        a.sourceLanguage == b.sourceLanguage &&
+        a.referenceVersion == b.referenceVersion &&
+        a.original == b.original &&
+        a.variantIds.firstOrNull == b.variantIds.firstOrNull;
+    if (!sameFile(descriptor, next)) return null;
+    if (next.original == null) return this;
+    final old = descriptor.display, display = next.display;
+    final keepDisplay =
+        old != null && display != null && sameFile(old, display);
+    return DownloadedSubtitleResource(
+      next,
+      programmeKey,
+      imdbId,
+      keepDisplay ? tracks : [reference],
+    );
+  }
+
   DownloadedSubtitleResource withDisplay(DownloadedSubtitleResource other) {
     final expected = descriptor.display;
     if (expected == null ||

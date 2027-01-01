@@ -699,7 +699,9 @@ class TextHub:
                         if not tag or tag == 'en':
                             continue
                         display = original_locator(self.programme['key'], identity, candidate, catalog, track=tag)
-                        if (not display or not display['variantIds'] or display['version'] == locator['version']
+                        if (not display or not display['variantIds']
+                                or (pinned and display['variantIds'] != [pinned])
+                                or display['version'] == locator['version']
                                 or display['originalSrt']['fileId'] == locator['originalSrt']['fileId']
                                 or not timing_evidence(source_track(candidate), candidate['tracks'][tag],
                                                        source_facts(candidate), candidate['provenance'][tag])):

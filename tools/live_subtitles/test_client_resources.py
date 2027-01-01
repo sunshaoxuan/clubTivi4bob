@@ -646,6 +646,12 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
             self.assertEqual(paired['languages'], ['en','zh-CN'])
             self.assertEqual(paired['displaySrt']['originalSrt']['fileId'], '2')
             self.assertNotIn('https:', json.dumps(paired))
+            fixed = hub.create(hub.source, None, 'en', features+['originalDisplayV1'])
+            hub.set_language(fixed,'en',variant=en['variantIds'][0])
+            hub.set_audio_language(fixed,'zh-CN')
+            self.assertEqual(resource(fixed), en)
+            hub.set_language(fixed,'zh-CN',variant=paired['variantIds'][-1])
+            self.assertEqual(resource(fixed), paired)
             for key, value in [('imdbId','tt7654321'),('clientDeliveryAllowed',False),
                                ('generated',True), ('sha256','broken'),('partial',True)]:
                 with patch.dict(row['provenance']['zh-CN'], {key:value}):

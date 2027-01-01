@@ -103,7 +103,7 @@ class _EditionClock {
       prefixes[track.language] = index;
     }
   }
-  final DownloadedSubtitleResource resource;
+  DownloadedSubtitleResource resource;
   final prefixes = <String, Map<String, List<LocalSubtitleCue>>>{};
   final shortPairs =
       <String, Map<String, (LocalSubtitleCue, LocalSubtitleCue)>>{};
@@ -464,19 +464,31 @@ class LocalSubtitleAlignment {
       reject();
       return;
     }
-    final previous = {
-      for (final e in _editions) e.resource.descriptor.version: e,
-    };
+    // Direct display files never participate in the acoustic clock.
+    Object key(DownloadedSubtitleResource r) => (
+      r.descriptor.id,
+      r.descriptor.version,
+      r.descriptor.referenceVersion,
+      r.descriptor.sourceLanguage,
+      r.imdbId,
+      r.descriptor.original,
+    );
+    final previous = {for (final e in _editions) key(e.resource): e};
     _editions = resources
         .where(
           (r) => _variant == null || r.descriptor.variantIds.contains(_variant),
         )
         .take(3)
-        .map((r) => previous[r.descriptor.version] ?? _EditionClock(r))
+        .map((r) {
+          final clock = previous[key(r)];
+          if (clock == null) return _EditionClock(r);
+          clock.resource = r;
+          return clock;
+        })
         .toList();
     if (!_editions.contains(_winner)) _winner = null;
     for (final edition in _editions) {
-      if (!previous.containsKey(edition.resource.descriptor.version)) {
+      if (!previous.containsKey(key(edition.resource))) {
         for (final speech in _speech) {
           edition.accept(speech);
         }

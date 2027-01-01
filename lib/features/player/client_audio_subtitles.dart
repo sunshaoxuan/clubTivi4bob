@@ -283,6 +283,7 @@ class ClientAudioSubtitles {
             'resourceTimelineV1',
             'localAlignmentOnlyV1',
             'originalSrtV1',
+            'originalDisplayV1',
           ],
         });
     try {
@@ -779,7 +780,20 @@ class ClientAudioSubtitles {
         if (row is! Map) {
           throw const FormatException('Invalid resource manifest');
         }
-        descriptors.add(SubtitleResourceDescriptor.parse(row));
+        final descriptor = SubtitleResourceDescriptor.parse(row);
+        final display = descriptor.display;
+        if (display != null &&
+            (_variants.pinnedId != null
+                ? display.variantIds.single != _variants.pinnedId
+                : selectSubtitle(
+                        [display.sourceLanguage],
+                        SubtitlePreferences.instance.language.tag,
+                        language: (s) => s,
+                      ) ==
+                      null)) {
+          throw const FormatException('Unexpected display language');
+        }
+        descriptors.add(descriptor);
       }
       if (descriptors.map((d) => d.id).toSet().length != descriptors.length ||
           (manifest['state'] == 'available') != descriptors.isNotEmpty) {
@@ -792,9 +806,25 @@ class ClientAudioSubtitles {
     _resourceSignature = signature;
     _resourceState = manifest['state'] as String;
     final generation = ++_resourceGeneration;
-    final versions = descriptors.map((d) => d.version).toSet();
+    final versions = descriptors
+        .map((d) => (d.id, d.version, d.display?.version))
+        .toSet();
     _downloadedResources = _downloadedResources
-        .where((r) => versions.contains(r.descriptor.version))
+        .where(
+          (r) =>
+              versions.contains((
+                r.descriptor.id,
+                r.descriptor.version,
+                r.descriptor.display?.version,
+              )) ||
+              descriptors.any(
+                (d) =>
+                    d.id == r.descriptor.id &&
+                    d.version == r.descriptor.version &&
+                    d.original != null &&
+                    r.tracks.length == 1,
+              ),
+        )
         .toList();
     _resourceAlignment.install(_downloadedResources);
     if (descriptors.isEmpty) {
@@ -918,6 +948,20 @@ class ClientAudioSubtitles {
           if (imdb != null && imdb != resource.imdbId) {
             throw const FormatException('Subtitle film identity mismatch');
           }
+          final display = descriptor.display;
+          if (display != null) {
+            // Never make a later metadata refresh remove an already verified display.
+            for (final old in _downloadedResources) {
+              if (old.tracks.length == 2 &&
+                  old.descriptor.id == descriptor.id &&
+                  old.descriptor.version == descriptor.version &&
+                  old.descriptor.display?.version == display.version &&
+                  old.descriptor.display?.original == display.original &&
+                  old.descriptor.variantIds.last == display.variantIds.single) {
+                resource = old;
+              }
+            }
+          }
           downloaded.add(resource);
           // Begin with the first validated file. Another provider's download
           // must not hold up local speech recognition or an existing lock.
@@ -925,6 +969,33 @@ class ClientAudioSubtitles {
           _resourceAlignment.install(_downloadedResources);
           _resourceProofChanged();
           await _startResourceRecognition();
+          if (display != null && resource.tracks.length == 1) {
+            bool current() =>
+                !_disposed &&
+                generation == _resourceGeneration &&
+                session == _session &&
+                _variants.isCurrent(request);
+            if (!current()) return;
+            try {
+              final target = await _resourceCache.load(display, key, () async {
+                if (!current()) throw const SubtitleResourceFetchCancelled();
+                final bytes = await display.downloadOriginal();
+                downloadedBytes += bytes.length;
+                return bytes;
+              });
+              if (!current()) return;
+              downloaded.last = resource.withDisplay(target);
+              _downloadedResources = List.of(downloaded);
+              _resourceAlignment.install(_downloadedResources);
+              render();
+            } catch (error) {
+              if (!current()) return;
+              AppDiagnostics.instance.log(
+                'client_subtitle_display_unavailable',
+                {'errorType': error.runtimeType.toString()},
+              );
+            }
+          }
         }
         if (_disposed ||
             generation != _resourceGeneration ||

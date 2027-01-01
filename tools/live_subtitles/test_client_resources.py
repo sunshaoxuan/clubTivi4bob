@@ -621,6 +621,40 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
         hub.cache = cache
         return hub, cache, row, policy, save
 
+    def test_late_display_file_keeps_original_clock_and_requires_bound_timing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, _, _, _, save = self.fixture(directory)
+            row = hub.candidates[0]
+            def facts(n):
+                return dict(provider='OpenSubtitles via Stremio', sha256=str(n)*64,
+                            imdbId='tt1416801',
+                            identityLookup='https://opensubtitles-v3.strem.io/subtitles/movie/tt1416801.json',
+                            url='https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/'+str(n))
+            row['provenance']['en'] = facts(1)
+            features = ['clientClockV1', RESOURCE_TIMELINE_FEATURE, 'localAlignmentOnlyV1', 'originalSrtV1']
+            legacy = hub.create(hub.source, None, 'zh-CN', features)
+            token = hub.create(hub.source, None, 'zh-CN', features+['originalDisplayV1'])
+            def resource(t=token):
+                return hub.response(t)['resourceManifest']['resources'][0]
+            en = resource()
+            row['tracks']['zh-CN'] = [dict(c, text='字幕'+str(c['index'])) for c in row['tracks']['en']]
+            row['provenance']['zh-CN'] = facts(2)
+            hub.candidates = [row]
+            self.assertEqual(resource(legacy), en)
+            paired = resource()
+            self.assertEqual(paired['version'], en['version'])
+            self.assertEqual(paired['languages'], ['en','zh-CN'])
+            self.assertEqual(paired['displaySrt']['originalSrt']['fileId'], '2')
+            self.assertNotIn('https:', json.dumps(paired))
+            for key, value in [('imdbId','tt7654321'),('clientDeliveryAllowed',False),
+                               ('generated',True), ('sha256','broken'),('partial',True)]:
+                with patch.dict(row['provenance']['zh-CN'], {key:value}):
+                    self.assertEqual(resource(),en)
+            with patch.dict(row['tracks']['zh-CN'][0], {'start':0}):
+                self.assertEqual(resource(),en)
+            save([])
+            self.assertEqual(hub.response(token)['resourceManifest']['resources'], [])
+
     def test_public_original_is_a_pinned_locator_not_a_server_download(self):
         with tempfile.TemporaryDirectory() as directory:
             hub, _, _, policy, save = self.fixture(directory)

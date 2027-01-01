@@ -119,6 +119,82 @@ void hear(
 );
 
 void main() {
+  test(
+    'late direct display reuses English proof, withdrawal and mismatches are safe',
+    () async {
+      Uint8List srt(bool english) => Uint8List.fromList(
+        utf8.encode(
+          List.generate(
+            3,
+            (i) =>
+                '${i + 1}\n00:00:${i}0,000 --> 00:00:${i}4,000\n${english ? phrases[i] : "中文字幕$i"}',
+          ).join('\n\n'),
+        ),
+      );
+      final en = srt(true), zh = srt(false);
+      Map<String, dynamic> info(bool original) => <String, dynamic>{
+        'identityVerified': true,
+        'deliveryAllowed': false,
+        'sourceLanguage': original ? 'en' : 'zh-CN',
+        'variantIds': [original ? variant : 'e' * 64],
+        'id': original ? id : 'd' * 64,
+        'version': sha256.convert(original ? en : zh).toString(),
+        'referenceVersion': original ? reference : 'f' * 64,
+        'originalSrt': {
+          'fileId': original ? '123' : '456',
+          'imdbId': 'tt1416801',
+          'cueCount': 3,
+        },
+      };
+      final cache = LocalSubtitleResourceCache();
+      final english = await cache.load(
+        SubtitleResourceDescriptor.parse(info(true)),
+        'programme',
+        () async => en,
+      );
+      final model = LocalSubtitleAlignment()
+        ..configure('s', 'programme', 'zh-CN', null)
+        ..setPlayback(1, 'asset', ad: false)
+        ..install([english]);
+      hear(model, 0, 0, 0);
+      hear(model, 1, 8, 2);
+      final proof = model.proof!;
+      expect(model.textAt(10.5), phrases[1]);
+      final row = info(true)
+        ..['variantIds'] = [variant, 'e' * 64]
+        ..['displaySrt'] = info(false);
+      final paired = SubtitleResourceDescriptor.parse(row);
+      final base = await cache.load(
+        paired,
+        'programme',
+        () async => fail('re-downloaded English'),
+      );
+      model.install([base]);
+      final target = await cache.load(
+        paired.display!,
+        'programme',
+        () async => zh,
+      );
+      model.install([base.withDisplay(target)]);
+      expect(model.proof, same(proof));
+      expect(model.textAt(10.5), '中文字幕1');
+      expect(model.displayLanguage, 'zh-CN');
+      model.install([english]);
+      expect(model.proof, same(proof));
+      expect(model.textAt(10.5), phrases[1]);
+      expect(
+        () => base.withDisplay(
+          DownloadedSubtitleResource.decode(zh, paired.display!, 'other'),
+        ),
+        throwsFormatException,
+      );
+      row['displaySrt']['originalSrt']['imdbId'] = 'tt1234567';
+      expect(
+        () => SubtitleResourceDescriptor.parse(row),
+        throwsFormatException,
+      );
+    },
+  );
   for (final kind in ['repeat', 'low', 'reversed', 'wrong', 'ok']) {
     test('short line into longer dialogue: $kind', () {
       final f = fixture(

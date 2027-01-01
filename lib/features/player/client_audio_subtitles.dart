@@ -16,6 +16,7 @@ import 'client_audio_window.dart';
 import 'client_audio_language_hint.dart';
 import 'local_subtitle_resources.dart';
 import 'local_subtitle_alignment.dart';
+import 'subtitle_media_recovery.dart';
 import 'subtitle_policy.dart';
 import 'subtitle_preferences.dart';
 import 'subtitle_programme_context.dart';
@@ -41,6 +42,8 @@ class ClientAudioSubtitles {
     this.endpoint,
     this.segmentAt, {
     required this.onChanged,
+    this.discoveryOnly = false,
+    this.onClockLost,
     this.programmeLookup,
     http.Client? client,
     LocalSubtitleResourceCache? resourceCache,
@@ -55,6 +58,10 @@ class ClientAudioSubtitles {
   final Uri endpoint;
   final HlsPlaybackSegment? Function(double) segmentAt;
   final VoidCallback onChanged;
+  // A running decoder without a clock may still discover and cache resources.
+  final bool discoveryOnly;
+  final VoidCallback? onClockLost;
+  final _clockGap = SubtitleClockGap();
   final SubtitleProgrammeLookup? programmeLookup;
   final SubtitleVariantSelection _variants;
   bool get hasPinnedVariant => _variants.hasPin;
@@ -1052,6 +1059,10 @@ class ClientAudioSubtitles {
   }
 
   Future<void> _startResourceRecognition() async {
+    if (discoveryOnly) {
+      render();
+      return;
+    }
     if (_workerRetry?.isActive == true) return;
     try {
       await _startRecognitionIfReady();
@@ -1140,6 +1151,8 @@ class ClientAudioSubtitles {
                 _resourceAdmissionRetry?.isActive == true
             ? SubtitlePhase.searching
             : _missingResourcePhase;
+      } else if (discoveryOnly) {
+        phase = SubtitlePhase.connecting;
       } else {
         if (_active &&
             player.state.playing &&
@@ -1163,6 +1176,11 @@ class ClientAudioSubtitles {
   }
 
   void clockUnavailable() {
+    if (!_clockAvailable) return;
+    ++_epoch;
+    _nativeEpoch = -1;
+    _chunks.clear();
+    _speechWindows.reset();
     _clockAvailable = false;
     _workerRetry?.cancel();
     _workerFailed = true;
@@ -1201,9 +1219,22 @@ class ClientAudioSubtitles {
       if (_usesPlayerGuide && phase == SubtitlePhase.programmeUnavailable) {
         return;
       }
-      if (!player.state.playing || player.state.buffering) return;
+      final playback = player.state;
+      if (onClockLost != null &&
+          _clockGap.observe(
+            (
+              playing: playback.playing,
+              buffering: playback.buffering,
+              position: playback.position,
+            ),
+            mapped: segmentAt(playback.position.inMicroseconds / 1e6) != null,
+          )) {
+        onClockLost!();
+        return;
+      }
+      if (!playback.playing || playback.buffering) return;
       final raw = await native.getProperty('af-metadata/$label');
-      if (_disposed || raw.isEmpty) return;
+      if (_disposed || !_clockAvailable || raw.isEmpty) return;
       final metadata = jsonDecode(raw) as Map;
       final sequence = int.tryParse('${metadata['lavfi.bobtv_pcm.sequence']}');
       if (sequence == null || sequence == _sequence) return;

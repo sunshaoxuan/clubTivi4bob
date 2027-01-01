@@ -173,7 +173,8 @@ class PlayerService {
         request == _channelSwitchGeneration &&
         _routeAllowed(url) &&
         (!afterOutage ||
-            (_currentUrl == url && SubtitlePreferences.instance.enabled));
+            (_currentUrl == url && SubtitlePreferences.instance.enabled &&
+                original.liveSubtitles.recoveryStillNeeded));
     bool handoffReady() => !afterOutage ||
         (original.state.playing &&
             !original.state.buffering &&
@@ -249,7 +250,6 @@ class PlayerService {
       promoted = identical(_player, candidate);
       if (promoted) {
         candidate.subtitleStartupGrace = const Duration(seconds: 10);
-        _bindSubtitleMediaRecovery(candidate, url);
         subtitleMediaPromotions++;
         AppDiagnostics.instance.log('subtitle_media_prebuffered', {
           'elapsedMs': started.elapsedMilliseconds,
@@ -1489,6 +1489,9 @@ class PlayerService {
       throw StateError('Preview promotion was superseded');
     }
     _player = candidate;
+    if (candidate is ManagedPlayer) {
+      _bindSubtitleMediaRecovery(candidate, url);
+    }
     _videoController = controller;
     _currentUrl = url;
     _currentChannelId = channelId;

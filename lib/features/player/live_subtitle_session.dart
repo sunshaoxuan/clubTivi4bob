@@ -35,7 +35,7 @@ class LiveSubtitleSession {
   }
   HlsPlaybackSegment? Function(double)? segmentAt;
   ClientAudioSubtitles? _localAudio;
-  bool get usesClientAudio => _localAudio != null;
+  bool get usesClientAudio => _localAudio?.discoveryOnly == false;
   static const endpoint = String.fromEnvironment(
     'BOBTV_SUBTITLE_SERVICE',
     defaultValue: 'https://bobtv.briconbric.com/api/v1/subtitles/',
@@ -109,6 +109,7 @@ class LiveSubtitleSession {
     final generation = _generation;
     _phase = SubtitlePhase.searching;
     _render();
+    final guideRevision = SubtitleProgrammeContext.revision.value;
     Map<String, Object?>? context;
     try {
       context = await (programmeLookup ?? SubtitleProgrammeContext.lookup)
@@ -124,11 +125,17 @@ class LiveSubtitleSession {
       _phase = SubtitlePhase.programmeUnavailable;
       _render();
       _retryDiscovery(source, generation);
+      SubtitleProgrammeContext.revision.addListener(_guideChanged);
+      if (guideRevision != SubtitleProgrammeContext.revision.value) {
+        scheduleMicrotask(() {
+          if (generation == _generation) _guideChanged();
+        });
+      }
       return source;
     }
     await ClientSubtitleRuntime.initialize();
     if (_disposed || generation != _generation) return source;
-    // Admission depends on verified programme context and a usable local clock.
+    // Discovery needs verified programme context. Timing can recover later.
     // Explicit local fixtures exercise the same protocol as production.
     final localProtocolSource =
         production || (context != null && segmentAt != null);
@@ -139,11 +146,19 @@ class LiveSubtitleSession {
         player,
         Uri.parse(serviceEndpoint).resolve('client/'),
         segmentAt!,
+        discoveryOnly: monitorOnly,
+        onClockLost: () {
+          if (!_disposed && generation == _generation) mediaClockUnavailable();
+        },
         programmeLookup: programmeLookup ?? SubtitleProgrammeContext.lookup,
         variantOptions: variantOptions,
         onChanged: () {
           final current = _localAudio;
           if (current != null && !_disposed) {
+            if (current.discoveryOnly &&
+                current.hasDownloadedSubtitleResources) {
+              _startMediaRecovery();
+            }
             final requested = subtitleLanguage(
               SubtitlePreferences.instance.language.tag,
             );
@@ -191,11 +206,6 @@ class LiveSubtitleSession {
           });
         }),
       );
-      // A late EPG result needs a newly prepared local media clock. The owner
-      // keeps the original decoder visible while the candidate buffers.
-      if (monitorOnly && wasActive && onMediaReady != null) {
-        unawaited(onMediaReady!());
-      }
       return source;
     }
     if (localProtocolSource) {
@@ -340,6 +350,15 @@ class LiveSubtitleSession {
     });
   }
 
+  void _guideChanged() {
+    if (_disposed ||
+        _source == null ||
+        _phase != SubtitlePhase.programmeUnavailable) {
+      return;
+    }
+    unawaited(prepare(_source!, monitorOnly: true));
+  }
+
   void _retryDiscovery(String source, int generation) {
     if (_retry?.isActive ?? false) return;
     _retry = Timer(const Duration(seconds: 30), () {
@@ -402,7 +421,7 @@ class LiveSubtitleSession {
 
   void mediaClockUnavailable() {
     final source = _source;
-    if (source != null && onRecoveryMediaReady != null) {
+    if (source != null && (onRecoveryMediaReady != null || usesClientAudio)) {
       // Reuse the progress-driven, single-candidate recovery. The active
       // decoder stays visible until a replacement has verified captions.
       mediaUnavailable(source);
@@ -416,10 +435,23 @@ class LiveSubtitleSession {
     _localAudio?.clockUnavailable();
     _phase = SubtitlePhase.clockUnavailable;
     _render();
-    if (onRecoveryMediaReady == null) {
+    if (onRecoveryMediaReady == null && !usesClientAudio) {
       _retryDiscovery(source, _generation);
       return;
     }
+    _startMediaRecovery();
+  }
+
+  bool get recoveryStillNeeded {
+    final audio = _localAudio;
+    if (audio == null) return _phase == SubtitlePhase.clockUnavailable;
+    return audio.hasDownloadedSubtitleResources &&
+        (audio.discoveryOnly
+            ? audio.phase == SubtitlePhase.connecting
+            : audio.phase == SubtitlePhase.clockUnavailable);
+  }
+
+  void _startMediaRecovery() {
     _retry?.cancel();
     final recovery = _mediaRecovery ??= SubtitleMediaRecovery(
       sample: () {
@@ -431,7 +463,11 @@ class LiveSubtitleSession {
         );
       },
       enabled: () =>
-          _active && !_disposed && SubtitlePreferences.instance.enabled,
+          _active &&
+          !_disposed &&
+          onRecoveryMediaReady != null &&
+          recoveryStillNeeded &&
+          SubtitlePreferences.instance.enabled,
       warm: () async {
         final attempt = onRecoveryMediaReady;
         if (attempt == null) return false;
@@ -474,6 +510,7 @@ class LiveSubtitleSession {
 
   /// Refreshes programme discovery without reopening or seeking the decoder.
   Future<void> refreshProgramme() async {
+    if (_localAudio != null) return;
     if (!_disposed &&
         !_fetching &&
         _source != null &&
@@ -675,6 +712,7 @@ class LiveSubtitleSession {
   }
 
   void clear() {
+    SubtitleProgrammeContext.revision.removeListener(_guideChanged);
     final audio = _localAudio;
     _localAudio = null;
     if (audio != null) unawaited(audio.dispose());

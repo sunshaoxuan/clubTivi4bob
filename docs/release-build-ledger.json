@@ -540,6 +540,23 @@
       ],
       "fixesCommit": "c057519d707c14929fc664c0af8b1e6d596bd7c9",
       "scope": "Subtitle discovery on late guide arrival and local resynchronization after stalls."
+    },
+    {
+      "version": "1.4.26+35",
+      "displayVersion": "1.4.26",
+      "status": "allocated",
+      "date": "2027-01-01",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "fixesCommit": "d626c4b9153ad8da1be416286b95f4cf6b059e4a",
+      "scope": "Retry transient subtitle downloads and recover usable originals from incomplete caches."
     }
   ]
 }

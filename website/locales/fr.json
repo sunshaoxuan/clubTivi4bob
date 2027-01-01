@@ -203,6 +203,11 @@
     "history": [
       [
         "2027-01-01",
+        "v1.4.26 · Nouvelle tentative de téléchargement des sous-titres",
+        "Le lecteur réessaie après un échec temporaire. Si le cache ne contient que des références, il continue à chercher des sous-titres téléchargeables et affiche la progression."
+      ],
+      [
+        "2027-01-01",
         "v1.4.25 · Resynchronisation des sous-titres",
         "Si le guide tarde à charger, la recherche de sous-titres démarre dès que le programme est identifié. Après une interruption, les dialogues permettent de recaler les sous-titres."
       ],

@@ -202,6 +202,11 @@
     "history_title": "Modifications récentes",
     "history": [
       [
+        "2027-01-01",
+        "v1.4.24 · Changement automatique des sous-titres",
+        "Les dialogues anglais servent à la synchronisation. Les sous-titres compatibles dans la langue de l’application prennent le relais dès leur téléchargement, sans perdre le calage. Les répliques courtes successives facilitent la synchronisation."
+      ],
+      [
         "2026-12-29",
         "v1.4.23 · Affichage et synchronisation des sous-titres",
         "Corrige l’absence de sous-titres anglais détectés pour certains programmes. Le lecteur exploite les dialogues plus tôt et affine le décalage à chaque nouvelle réplique fiable. Des dialogues rares peuvent retarder la première synchronisation."

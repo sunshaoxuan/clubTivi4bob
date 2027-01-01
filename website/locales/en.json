@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2027-01-01",
+        "v1.4.24 · Automatic subtitle language switching",
+        "English dialogue sets the timing. When matching subtitles in the app language finish downloading, the player switches without resetting sync. Adjacent short lines can help it sync sooner."
+      ],
+      [
         "2026-12-29",
         "v1.4.23 · Live subtitle display and timing",
         "Fix missing English captions for some programmes with verified subtitles. The player uses dialogue earlier and refines timing as new lines arrive. Sparse dialogue can still delay initial sync."

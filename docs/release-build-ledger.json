@@ -506,6 +506,23 @@
       ],
       "fixesCommit": "beca13e7b7ee39d32ea206d7351e57d0ff3d74fe",
       "scope": "Verified programme and asset matching, earlier local dialogue alignment and incremental corrections."
+    },
+    {
+      "version": "1.4.24+33",
+      "displayVersion": "1.4.24",
+      "status": "allocated",
+      "date": "2027-01-01",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "fixesCommit": "2742558485fcf970d16f6a3274ee51fb37c0489f",
+      "scope": "Preferred display language with English timing and faster local onset matching."
     }
   ]
 }

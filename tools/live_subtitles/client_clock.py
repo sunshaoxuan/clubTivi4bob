@@ -303,6 +303,7 @@ class TextHub:
         self.source_validator=source_validator;self.stop_event=threading.Event()
         self.requested_languages=set()
         self.manual_searches=set()
+        self.original_retries=set()
         self.searching_language=None
         self.lock=threading.RLock();self.sessions={};self.candidates=None;self.discovery_error=False
         self.source,self.programme=self.guide();self.last_guide_success=time.time();self.gap=False
@@ -325,11 +326,13 @@ class TextHub:
             session.pop('semanticState',None)
             self.fetch_subtitles(language, refresh=True)
 
-    def fetch_subtitles(self,language='en',*,refresh=False):
+    def fetch_subtitles(self,language='en',*,refresh=False,recover_original=False):
         with self.lock:
             if getattr(self,'stop_event',None) and self.stop_event.is_set():return
             if refresh:
                 self.manual_searches.add(language)
+            if recover_original:
+                self.original_retries.add(language)
             self.requested_languages.add(language)
             if self.discovery_busy or time.monotonic() < getattr(self, 'deferred_until', 0):
                 return
@@ -345,6 +348,9 @@ class TextHub:
                     self.requested_languages.remove(language)
                     refresh = language in manual
                     manual.discard(language)
+                    retries = getattr(self, 'original_retries', set())
+                    recovering = language in retries and not refresh
+                    retries.discard(language)
                     self.searching_language = language
                     generation = self.discovery_generation
                     programme = dict(self.programme)
@@ -352,6 +358,8 @@ class TextHub:
                     options = dict(requested_language=language)
                     if refresh:
                         options['refresh'] = True
+                    elif recovering:
+                        options['recover_original'] = True
                     identity = getattr(self, 'discovery_identity', None)
                     lookup = identity(programme) if identity is not None else programme
                     resolver=getattr(self.cache,'resolve_programme',None)
@@ -378,6 +386,8 @@ class TextHub:
                         self.requested_languages.add(language)
                         if refresh:
                             self.manual_searches.add(language)
+                        if recovering:
+                            self.original_retries.add(language)
                         self.searching_language = None
                         self.discovery_busy = False
                         self.last_discovery = time.monotonic()
@@ -646,9 +656,7 @@ class TextHub:
                                       and callable(configured) and configured() is False)
             if hasattr(self,'requested_languages'):self.fetch_subtitles(language)
             return token
-    def resource_exports(self, session):
-        identity = getattr(self, 'resource_identity', None)
-        previous = session.pop('resourceReference', None)
+    def _current_resource_identity(self, session, identity):
         # A public route and a resolved movie title do not prove what is airing.
         # Only the server guide's current record can authorize a full file.
         # Player EPG hints still seed discovery through their legacy path.
@@ -666,10 +674,22 @@ class TextHub:
                     and identity.get(field) == self.programme[field]
                     for field in ('startUtc', 'stopUtc'))
             and self.programme['startUtc'] <= time.time() < self.programme['stopUtc'])
-        if (not session.get('localResources') or session['programmeKey'] != self.programme['key']
-                or not authoritative
-                or not self.valid_context(session['source'], None)
-                or getattr(self, 'resource_identity_programme', None) != self.programme['key']):
+        return (session.get('localResources') and session['programmeKey'] == self.programme['key']
+                and authoritative and self.valid_context(session['source'], None)
+                and getattr(self, 'resource_identity_programme', None) == self.programme['key'])
+
+    def _may_retry_original(self, session):
+        identity = getattr(self, 'resource_identity', None)
+        return (session.get('originalSrt') and not session.get('variantId')
+                and identity and identity.get('identityEvidence')
+                and re.fullmatch(r'tt[0-9]{7,10}', identity.get('imdbId') or '')
+                and self._current_resource_identity(session, identity)
+                and self.cache.client_delivery_configured() is False)
+
+    def resource_exports(self, session):
+        identity = getattr(self, 'resource_identity', None)
+        previous = session.pop('resourceReference', None)
+        if not self._current_resource_identity(session, identity):
             return []
         result = []
         permitted = getattr(getattr(self, 'cache', None), 'client_delivery_allowed', None)
@@ -1386,6 +1406,16 @@ class TextHub:
                         mediaClockOrigin=0, subtitleStatus=status, windows=self.visible_windows(session) if current and not session.get('localAlignmentOnly') else [])
             if session.get('localResources'):
                 exported = self.resource_exports(session) if current else []
+                # A warm cache can be older than the provider cooldown.
+                # Coalesce the first repair across viewers, then let maintenance
+                # handle further attempts. The worker checks the provider floor
+                # under the movie lock before making any request.
+                if (current and not exported and status['cacheHit']
+                        and not getattr(self, 'discovery_busy', False)
+                        and getattr(self, '_warm_repair_key', None) != self.programme['key']
+                        and self._may_retry_original(session)):
+                    self._warm_repair_key = self.programme['key']
+                    self.fetch_subtitles('en', recover_original=True)
                 response['resourceTimelineV1'] = True
                 response['resourceManifest'] = dict(programmeKey=self.programme['key'],
                     state='available' if exported else 'pending' if self.candidates is None else 'unavailable',
@@ -1421,6 +1451,7 @@ class TextHub:
                 if changed:
                     self.discovery_generation+=1
                     self.manual_searches.clear()
+                    getattr(self, 'original_retries', set()).clear()
                     self.requested_languages.clear()
                     self.candidates=None
                     self.variants=SubtitleVariants(None)
@@ -1435,8 +1466,16 @@ class TextHub:
                                  if not self.ai_track(candidate,language)}
                     # An aligned fallback must not stop discovery for an active
                     # viewer. The shared cache controls each provider retry.
+                    # A cached language can have no downloadable edition. Retry
+                    # discovery once per hub tick, never once per viewer/poll.
+                    recover = self.candidates and any(
+                        self._may_retry_original(s) and not self.resource_exports(dict(s))
+                        for s in self.sessions.values())
+                    if recover:
+                        self.fetch_subtitles('en', recover_original=True)
                     for language in languages - available:
-                        self.fetch_subtitles(language)
+                        if not recover or language != 'en':
+                            self.fetch_subtitles(language)
         except Exception as error:self.guide_failed(error)
 
     def maintain(self):

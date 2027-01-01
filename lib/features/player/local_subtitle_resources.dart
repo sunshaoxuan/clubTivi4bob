@@ -41,6 +41,13 @@ String? resourceLanguage(String? value) {
 String? resourceRecognitionLanguage(String? detected, String? normalized) =>
     resourceLanguage(normalized) ?? resourceLanguage(detected);
 
+/// HTTP status without the provider URL or response body.
+class SubtitleDownloadStatus implements Exception {
+  const SubtitleDownloadStatus(this.code, [this.retryAfter]);
+  final int code;
+  final String? retryAfter;
+}
+
 /// The initiating playback scope ended; another current scope may fetch afresh.
 class SubtitleResourceFetchCancelled implements Exception {
   const SubtitleResourceFetchCancelled();
@@ -78,9 +85,14 @@ class SubtitleResourceDescriptor {
       final response = await request.close().timeout(
         const Duration(seconds: 8),
       );
-      if (response.statusCode != 200 ||
-          response.contentLength > maxSubtitleResourceBytes) {
-        throw const HttpException('Original caption unavailable');
+      if (response.statusCode != 200) {
+        throw SubtitleDownloadStatus(
+          response.statusCode,
+          response.headers.value('retry-after'),
+        );
+      }
+      if (response.contentLength > maxSubtitleResourceBytes) {
+        throw const FormatException('Oversized subtitle');
       }
       final data = BytesBuilder(copy: false);
       await for (final chunk in response.timeout(const Duration(seconds: 8))) {

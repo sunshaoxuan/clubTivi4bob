@@ -39,6 +39,42 @@ MAX_SCAN_ENTRIES = 32768
 MAX_SCAN_REFERENCES = 262144
 
 
+def matches_bound_title_year(label, title, year):
+    """Only for an independently IMDb-bound file. Keep every token and year."""
+    if matches_movie_title(label, title, year):
+        return True
+    def latin_ascii(word):
+        parts = unicodedata.normalize('NFD', word)
+        plain = ''.join(c for c in parts if not unicodedata.combining(c))
+        return plain if plain.isascii() and plain.isalpha() else word
+    expected, actual = title_norm(title), title_norm(label)
+    n = len(expected)
+    return bool(n and type(year) is int and 1800 <= year <= 2099
+                and actual[n:n+1] == [str(year)]
+                and all(a == b or (a.isascii() != b.isascii() and
+                                   latin_ascii(a) == latin_ascii(b))
+                        for a, b in zip(actual[:n], expected)))
+
+
+def discovery_aliases(programme, aliases):
+    """Spelling hints only. Cache admission still checks the exact release year."""
+    if not re.fullmatch(r'tt[0-9]{7,10}', str(programme.get('imdbId', ''))):
+        return aliases
+    title = programme['title']
+    plain = ''.join(c for c in unicodedata.normalize('NFD', title) if not unicodedata.combining(c))
+    if (plain != title and plain.isascii() and plain not in aliases
+            and matches_bound_title_year(f"{plain} {programme['year']}", title, programme['year'])):
+        return (*aliases, plain)
+    return aliases
+
+
+def release_matches(programme, source_imdb, label, name, year):
+    if (isinstance(source_imdb, str) and re.fullmatch(r'tt[0-9]{7,10}', source_imdb)
+            and source_imdb == programme.get('imdbId')):
+        return matches_bound_title_year(label, name, year)
+    return matches_movie_title(label, name, year)
+
+
 def matches_official_year(programme, label, source_imdb):
     # A verified release year may differ from the official programme year.
     # Retain that edition only with an independent exact film ID and title.
@@ -589,7 +625,8 @@ class SubtitleCache:
         except (OSError, ValueError):
             return []
 
-    def store(self, folder, programme, candidates, download_root, *, searched=False, requested_language='en'):
+    def store(self, folder, programme, candidates, download_root, *, searched=False, requested_language='en',
+              preserve_searches=None):
         editions = []
         admitted = []
         for candidate in candidates:
@@ -639,11 +676,15 @@ class SubtitleCache:
         identity_pending = any(row.get('outcome') == 'identity_pending'
                                or row.get('reason') == 'verified_imdb_required'
                                for row in outcomes)
-        searches = {}
+        # A targeted original retry did not search the other languages.
+        # Preserve their exact ages and leave unsearched languages absent.
+        searches = dict(preserve_searches or {})
         now = self.clock()
         provider_searches = self.provider_state(
             previous, outcomes, provider_errors, requested_language, now)
         for language in LANGUAGES:
+            if preserve_searches is not None and language != requested_language:
+                continue
             variants = available.get(language, 0)
             if any(state.get('reason') == 'provider_failure' and state['retryAt'] > now
                    for states in provider_searches.values() if (state := states.get(language))):
@@ -690,7 +731,7 @@ class SubtitleCache:
         # is still running.  Waiting for a cold worker here made a warm
         # subtitle cache look empty to the client.
         requested_language = options.get('requested_language', 'en')
-        if not options.get('refresh'):
+        if not options.get('refresh') and not options.get('recover_original'):
             cached = self._admitted_service_cache(programme)
             if cached and any(row.get('tracks', {}).get(requested_language)
                               for row in cached):
@@ -738,7 +779,7 @@ class SubtitleCache:
                     if source_imdb is not None and programme.get('imdbId') not in (None, source_imdb):
                         return False
                     return (matches_official_year(programme, label, source_imdb) or
-                            any(matches_movie_title(label, name, lookup_year)
+                            any(release_matches(programme, source_imdb, label, name, lookup_year)
                                 for name in (programme['title'], *aliases)) or
                             bool(source_imdb and source_imdb == programme.get('imdbId') and
                                  (facts.get('aiIdentityReviewed') is True or any(
@@ -752,7 +793,7 @@ class SubtitleCache:
     def get_or_discover_for_playback(self, programme, download_root, discover, **options):
         return self.get_or_discover(programme, download_root, discover, lazy=True, **options)
 
-    def get_or_discover(self, programme, download_root, discover, *, requested_language='en', refresh=False, lazy=False):
+    def get_or_discover(self, programme, download_root, discover, *, requested_language='en', refresh=False, lazy=False, recover_original=False):
         if requested_language not in LANGUAGES: raise ValueError('unsupported_language')
         programme=resolve_identity(programme,self.root)
         release_aliases = verified_release_aliases(programme)
@@ -786,7 +827,7 @@ class SubtitleCache:
                 if source_imdb is not None and programme.get('imdbId') not in (None, source_imdb):
                     return False
                 return (matches_official_year(programme, label, source_imdb) or
-                        any(matches_movie_title(label, name, lookup_year) for name in
+                        any(release_matches(programme, source_imdb, label, name, lookup_year) for name in
                             (programme['title'],*release_aliases)) or
                         bool(source_imdb and source_imdb == programme.get('imdbId') and
                              (facts.get('aiIdentityReviewed') is True or any(
@@ -809,7 +850,16 @@ class SubtitleCache:
                 raise RuntimeError('subtitle_provider_temporarily_unavailable')
             if refresh and resource_schema >= RESOURCE_SCHEMA and outcome and age < RETRY_TTL:
                 return cached
-            if not refresh and cached and resource_schema >= RESOURCE_SCHEMA and (
+            if recover_original:
+                from subtitle_stremio import PROVIDER as original
+                # A native download requires an independently bound original.
+                # Never refresh all adapters or spend review credits for this.
+                if refresh or requested_language != 'en' or discover is not catalog_discover:
+                    return cached
+                states = manifest.get('providerSearches', {}).get(original, {})
+                if any(state.get('retryAt', 0) > self.clock() for state in states.values()):
+                    return cached
+            if not recover_original and not refresh and cached and resource_schema >= RESOURCE_SCHEMA and (
                     (requested_language in languages and outcome != 'temporarily_unavailable') or fresh_miss):
                 return cached
             if not refresh and not cached and fresh_miss: return []
@@ -828,10 +878,17 @@ class SubtitleCache:
                                 and state.get('retryAt', 0) > now
                                 and (not refresh or state.get('reason') == 'provider_failure')
                             }
-                        if release_aliases: options['aliases'] = release_aliases
-                        if self.ai.enabled and programme.get('searchable') and programme.get('identityEvidence'):
+                        if recover_original:
+                            from subtitle_catalog import SUBTITLECAT
+                            from subtitle_subdl import PROVIDER as subdl
+                            options.setdefault('skip_providers', set()).update((SUBTITLECAT, subdl))
+                        hints = discovery_aliases(programme, release_aliases)
+                        if hints: options['aliases'] = hints
+                        if not recover_original and self.ai.enabled and programme.get('searchable') and programme.get('identityEvidence'):
                             options['reviewer'] = self.ai.review
                         found = discover(programme['title'],lookup_year,download_root,**options)
+                        if hints != release_aliases:
+                            found = [row for row in found if same_film(row)]
                     except (DiscoveryDeferred, MemoryError):
                         raise
                     except Exception:
@@ -853,7 +910,8 @@ class SubtitleCache:
                     values = sorted(merge_editions([*cached, *found]),
                         key=lambda c: 0 if source_facts(c).get('provider')=='OpenSubtitles via Stremio' else 1)
                     self.store(folder, programme, values, download_root, searched=True,
-                               requested_language=requested_language)
+                               requested_language=requested_language,
+                               preserve_searches=searches if recover_original else None)
                     return self.load(folder, lazy=True)[0] if lazy else values
             except (DiscoveryDeferred, MemoryError):
                 raise

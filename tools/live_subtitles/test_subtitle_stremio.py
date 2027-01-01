@@ -8,9 +8,13 @@ from live_engine import acoustic_norm, align
 SRT=b'1\n00:00:01,000 --> 00:00:02,000\nOne\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo\n\n3\n00:00:05,000 --> 00:00:06,000\nThree\n'
 class StremioTests(unittest.TestCase):
     def test_latin_accents_require_full_bound_title_and_exact_year(self):
-        self.assertTrue(adapter.matches_bound_release('Cafe de nuit 2024 BluRay','Café de nuit',2024))
+        from subtitle_cache import discovery_aliases, matches_bound_title_year
+        context = dict(title='Café de nuit', year=2024, imdbId='tt1234567')
+        self.assertEqual(discovery_aliases(context, ()), ('Cafe de nuit',))
+        self.assertFalse(discovery_aliases(dict(context, imdbId=None), ()))
+        self.assertTrue(matches_bound_title_year('Cafe de nuit 2024 BluRay','Café de nuit',2024))
         for name in ['Cafe de nuit 2 2024','Cafe de nuit 2023','Cafe de nuit BluRay','Cafe nuit 2024']:
-            self.assertFalse(adapter.matches_bound_release(name,'Café de nuit',2024))
+            self.assertFalse(matches_bound_title_year(name,'Café de nuit',2024))
         from subtitle_cache import release_matches
         programme = {'imdbId':'tt1234567'}
         for imdb in (None,'tt7654321','invalid'):

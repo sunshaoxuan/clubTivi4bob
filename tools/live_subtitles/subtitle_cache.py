@@ -26,7 +26,7 @@ from subtitle_edition import (chinese_script, merge_editions, timing_evidence, t
                               source_facts, source_language, source_track)
 from subtitle_identity import resolve as resolve_identity, release_year
 from subtitle_ai import SubtitleAI, TARGET_NAMES, PIPELINE, PROVIDER as AI_PROVIDER
-from subtitle_catalog import (LANGUAGES, SOURCE_LANGUAGES, PROVIDER_AUDIT, discover as catalog_discover, matches_movie_title, matches_bound_title_year, parse_srt,
+from subtitle_catalog import (LANGUAGES, SOURCE_LANGUAGES, PROVIDER_AUDIT, discover as catalog_discover, matches_movie_title, parse_srt,
                               resource_path, title_norm, variant_counts)
 from subtitle_edition import transcript_fingerprint
 
@@ -37,6 +37,35 @@ _PROVIDER_PROCESSES = threading.BoundedSemaphore(1)
 MAX_INDEX_BYTES = 4 * 1024 * 1024
 MAX_SCAN_ENTRIES = 32768
 MAX_SCAN_REFERENCES = 262144
+
+
+def matches_bound_title_year(label, title, year):
+    """Only for an independently IMDb-bound file. Keep every token and year."""
+    if matches_movie_title(label, title, year):
+        return True
+    def latin_ascii(word):
+        parts = unicodedata.normalize('NFD', word)
+        plain = ''.join(c for c in parts if not unicodedata.combining(c))
+        return plain if plain.isascii() and plain.isalpha() else word
+    expected, actual = title_norm(title), title_norm(label)
+    n = len(expected)
+    return bool(n and type(year) is int and 1800 <= year <= 2099
+                and actual[n:n+1] == [str(year)]
+                and all(a == b or (a.isascii() != b.isascii() and
+                                   latin_ascii(a) == latin_ascii(b))
+                        for a, b in zip(actual[:n], expected)))
+
+
+def discovery_aliases(programme, aliases):
+    """Spelling hints only. Cache admission still checks the exact release year."""
+    if not re.fullmatch(r'tt[0-9]{7,10}', str(programme.get('imdbId', ''))):
+        return aliases
+    title = programme['title']
+    plain = ''.join(c for c in unicodedata.normalize('NFD', title) if not unicodedata.combining(c))
+    if (plain != title and plain.isascii() and plain not in aliases
+            and matches_bound_title_year(f"{plain} {programme['year']}", title, programme['year'])):
+        return (*aliases, plain)
+    return aliases
 
 
 def release_matches(programme, source_imdb, label, name, year):
@@ -848,10 +877,13 @@ class SubtitleCache:
                             from subtitle_catalog import SUBTITLECAT
                             from subtitle_subdl import PROVIDER as subdl
                             options.setdefault('skip_providers', set()).update((SUBTITLECAT, subdl))
-                        if release_aliases: options['aliases'] = release_aliases
+                        hints = discovery_aliases(programme, release_aliases)
+                        if hints: options['aliases'] = hints
                         if not recover_original and self.ai.enabled and programme.get('searchable') and programme.get('identityEvidence'):
                             options['reviewer'] = self.ai.review
                         found = discover(programme['title'],lookup_year,download_root,**options)
+                        if hints != release_aliases:
+                            found = [row for row in found if same_film(row)]
                     except (DiscoveryDeferred, MemoryError):
                         raise
                     except Exception:

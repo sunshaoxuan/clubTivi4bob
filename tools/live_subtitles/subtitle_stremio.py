@@ -7,7 +7,7 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from subtitle_edition import chinese_script, pair_reference
-from subtitle_catalog import title_norm, matches_movie_title, matches_bound_title_year, parse_srt, save_resource, load_resource
+from subtitle_catalog import title_norm, matches_movie_title, parse_srt, save_resource, load_resource
 
 # Generic Chinese tags require inspecting actual characters after download.
 CODES = {'eng':'en', 'jpn':'ja', 'fre':'fr', 'fra':'fr', 'spa':'es', 'spl':'es', 'kor':'ko',
@@ -18,7 +18,7 @@ FOREIGN_CODES = {'deu':'de', 'ger':'de', 'ita':'it', 'por':'pt', 'pob':'pt', 'ru
 PROVIDER = 'OpenSubtitles via Stremio'
 
 def matches_bound_release(label, title, year):
-    if matches_bound_title_year(label, title, year):
+    if matches_movie_title(label, title, year):
         return True
     expected, words = title_norm(title), title_norm(label)
     if not expected or words[:len(expected)] != expected:

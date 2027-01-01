@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2027-01-01",
+        "v1.4.24 · Cambio automático de subtítulos",
+        "El diálogo en inglés marca el ritmo. Al descargarse los subtítulos compatibles en el idioma de la aplicación, se muestran sin perder la sincronización. Las frases cortas consecutivas ayudan a sincronizar antes."
+      ],
+      [
         "2026-12-29",
         "v1.4.23 · Visualización y ajuste de subtítulos",
         "Corrige un fallo que ocultaba subtítulos en inglés ya detectados en algunos programas. El reproductor usa antes el diálogo y ajusta la sincronización con nuevas frases. Si hay poco diálogo, la sincronización inicial puede tardar."

@@ -697,7 +697,7 @@ class SubtitleCache:
         # is still running.  Waiting for a cold worker here made a warm
         # subtitle cache look empty to the client.
         requested_language = options.get('requested_language', 'en')
-        if not options.get('refresh'):
+        if not options.get('refresh') and not options.get('recover_original'):
             cached = self._admitted_service_cache(programme)
             if cached and any(row.get('tracks', {}).get(requested_language)
                               for row in cached):
@@ -759,7 +759,7 @@ class SubtitleCache:
     def get_or_discover_for_playback(self, programme, download_root, discover, **options):
         return self.get_or_discover(programme, download_root, discover, lazy=True, **options)
 
-    def get_or_discover(self, programme, download_root, discover, *, requested_language='en', refresh=False, lazy=False):
+    def get_or_discover(self, programme, download_root, discover, *, requested_language='en', refresh=False, lazy=False, recover_original=False):
         if requested_language not in LANGUAGES: raise ValueError('unsupported_language')
         programme=resolve_identity(programme,self.root)
         release_aliases = verified_release_aliases(programme)
@@ -816,7 +816,16 @@ class SubtitleCache:
                 raise RuntimeError('subtitle_provider_temporarily_unavailable')
             if refresh and resource_schema >= RESOURCE_SCHEMA and outcome and age < RETRY_TTL:
                 return cached
-            if not refresh and cached and resource_schema >= RESOURCE_SCHEMA and (
+            if recover_original:
+                from subtitle_stremio import PROVIDER as original
+                # A native download requires an independently bound original.
+                # Never refresh all adapters or spend review credits for this.
+                if refresh or requested_language != 'en' or discover is not catalog_discover:
+                    return cached
+                states = manifest.get('providerSearches', {}).get(original, {})
+                if any(state.get('retryAt', 0) > self.clock() for state in states.values()):
+                    return cached
+            if not recover_original and not refresh and cached and resource_schema >= RESOURCE_SCHEMA and (
                     (requested_language in languages and outcome != 'temporarily_unavailable') or fresh_miss):
                 return cached
             if not refresh and not cached and fresh_miss: return []
@@ -835,8 +844,12 @@ class SubtitleCache:
                                 and state.get('retryAt', 0) > now
                                 and (not refresh or state.get('reason') == 'provider_failure')
                             }
+                        if recover_original:
+                            from subtitle_catalog import SUBTITLECAT
+                            from subtitle_subdl import PROVIDER as subdl
+                            options.setdefault('skip_providers', set()).update((SUBTITLECAT, subdl))
                         if release_aliases: options['aliases'] = release_aliases
-                        if self.ai.enabled and programme.get('searchable') and programme.get('identityEvidence'):
+                        if not recover_original and self.ai.enabled and programme.get('searchable') and programme.get('identityEvidence'):
                             options['reviewer'] = self.ai.review
                         found = discover(programme['title'],lookup_year,download_root,**options)
                     except (DiscoveryDeferred, MemoryError):

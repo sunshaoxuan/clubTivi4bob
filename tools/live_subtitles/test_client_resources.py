@@ -661,6 +661,43 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
             save([])
             self.assertEqual(hub.response(token)['resourceManifest']['resources'], [])
 
+    def test_unusable_cached_language_does_not_suppress_original_recovery(self):
+        import threading
+        with tempfile.TemporaryDirectory() as directory:
+            hub, cache, _, policy, save = self.fixture(directory)
+            hub.stop_event = threading.Event()
+            hub.guide = lambda: (hub.source, hub.programme)
+            hub.discovery_busy = False
+            hub.last_discovery = 0
+            features = ['clientClockV1', RESOURCE_TIMELINE_FEATURE, 'localAlignmentOnlyV1', 'originalSrtV1']
+            tokens = [hub.create(hub.source, None, 'en', features) for _ in range(2)]
+            def tick():
+                hub.next_guide = 0
+                hub.maintain_once()
+            with patch.object(hub, 'fetch_subtitles') as fetch, patch('client_clock.time.monotonic', return_value=61):
+                for token in tokens:
+                    body = hub.response(token)
+                    self.assertGreater(body['subtitleStatus']['candidateCount'], 0)
+                    self.assertEqual(body['resourceManifest']['resources'], [])
+                tick()
+                fetch.assert_called_once_with('en', recover_original=True)
+                fetch.reset_mock()
+                hub.last_discovery = 60
+                tick()
+                fetch.assert_not_called()
+                hub.last_discovery = 0
+                info = hub.candidates[0]['provenance']['en']
+                info.update(provider='OpenSubtitles via Stremio',sha256='f'*64,
+                            identityLookup='https://opensubtitles-v3.strem.io/subtitles/movie/tt1416801.json',
+                            url='https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/123')
+                self.assertTrue(hub.response(tokens[0])['resourceManifest']['resources'])
+                tick()
+                fetch.assert_not_called()
+                save([])
+                self.assertFalse(hub.response(tokens[0])['resourceManifest']['resources'])
+                tick()
+                fetch.assert_not_called()
+
     def test_public_original_is_a_pinned_locator_not_a_server_download(self):
         with tempfile.TemporaryDirectory() as directory:
             hub, _, _, policy, save = self.fixture(directory)

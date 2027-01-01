@@ -148,6 +148,33 @@ class SubtitleCacheTests(unittest.TestCase):
             self.assertEqual(len({row['id'] for row in json.loads(index.read_text())['editions']}), 3)
             self.assertEqual(loaded[0]['tracks']['ja'], original['tracks']['ja'])
 
+    def test_recover_original_only_after_provider_cooldown_without_paid_review(self):
+        from subtitle_catalog import discover
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            now = [1000.]
+            cache = SubtitleCache(root/'cache', clock=lambda:now[0])
+            found = candidate(['en'])
+            found['page'] = 'new-original'
+            found['provenance']['en'].update(provider='OpenSubtitles via Stremio',imdbId=self.film['imdbId'])
+            with (patch('subtitle_stremio.discover',side_effect=[OSError('offline'),[found]]) as original,
+                  patch('subtitle_catalog._discover_subtitlecat',return_value=[candidate(['en'])]) as other,
+                  patch('subtitle_subdl.discover',return_value=[]) as third):
+                def run(n):
+                    return cache.get_or_discover(self.film,root/str(n),discover,
+                                                 **({'recover_original':True} if n else {}))
+                self.assertEqual(len(run(0)),1)
+                self.assertEqual(len(run(1)),1)
+                self.assertEqual(original.call_count,1)
+                now[0]+=61
+                self.assertIn('new-original',[r['page'] for r in run(2)])
+                self.assertEqual(original.call_count,2)
+                self.assertEqual(other.call_count,1)
+                self.assertEqual(third.call_count,1)
+                self.assertNotIn('reviewer',original.call_args.kwargs)
+                run(3)
+                self.assertEqual(original.call_count,2)
+
     def test_provider_retry_keeps_other_provider_negative_floor(self):
         from subtitle_catalog import discover
 

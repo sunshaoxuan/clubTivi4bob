@@ -678,6 +678,14 @@ class TextHub:
                 and authoritative and self.valid_context(session['source'], None)
                 and getattr(self, 'resource_identity_programme', None) == self.programme['key'])
 
+    def _may_retry_original(self, session):
+        identity = getattr(self, 'resource_identity', None)
+        return (session.get('originalSrt') and not session.get('variantId')
+                and identity and identity.get('identityEvidence')
+                and re.fullmatch(r'tt[0-9]{7,10}', identity.get('imdbId') or '')
+                and self._current_resource_identity(session, identity)
+                and self.cache.client_delivery_configured() is False)
+
     def resource_exports(self, session):
         identity = getattr(self, 'resource_identity', None)
         previous = session.pop('resourceReference', None)
@@ -1398,6 +1406,16 @@ class TextHub:
                         mediaClockOrigin=0, subtitleStatus=status, windows=self.visible_windows(session) if current and not session.get('localAlignmentOnly') else [])
             if session.get('localResources'):
                 exported = self.resource_exports(session) if current else []
+                # A warm cache can be older than the provider cooldown.
+                # Coalesce the first repair across viewers, then let maintenance
+                # handle further attempts. The worker checks the provider floor
+                # under the movie lock before making any request.
+                if (current and not exported and status['cacheHit']
+                        and not getattr(self, 'discovery_busy', False)
+                        and getattr(self, '_warm_repair_key', None) != self.programme['key']
+                        and self._may_retry_original(session)):
+                    self._warm_repair_key = self.programme['key']
+                    self.fetch_subtitles('en', recover_original=True)
                 response['resourceTimelineV1'] = True
                 response['resourceManifest'] = dict(programmeKey=self.programme['key'],
                     state='available' if exported else 'pending' if self.candidates is None else 'unavailable',
@@ -1450,15 +1468,9 @@ class TextHub:
                     # viewer. The shared cache controls each provider retry.
                     # A cached language can have no downloadable edition. Retry
                     # discovery once per hub tick, never once per viewer/poll.
-                    identity = getattr(self, 'resource_identity', None)
-                    recover = (self.candidates and identity and identity.get('identityEvidence')
-                               and re.fullmatch(r'tt[0-9]{7,10}', identity.get('imdbId') or '')
-                               and any(
-                        s.get('originalSrt') and not s.get('variantId')
-                        and self._current_resource_identity(s, identity)
-                        and self.cache.client_delivery_configured() is False
-                        and not self.resource_exports(dict(s))
-                        for s in self.sessions.values()))
+                    recover = self.candidates and any(
+                        self._may_retry_original(s) and not self.resource_exports(dict(s))
+                        for s in self.sessions.values())
                     if recover:
                         self.fetch_subtitles('en', recover_original=True)
                     for language in languages - available:

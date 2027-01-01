@@ -661,6 +661,18 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
             save([])
             self.assertEqual(hub.response(token)['resourceManifest']['resources'], [])
 
+    def test_warm_unusable_original_recovers_on_first_poll_once_across_viewers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, _, _, _, _ = self.fixture(directory)
+            features = ['clientClockV1', RESOURCE_TIMELINE_FEATURE, 'localAlignmentOnlyV1', 'originalSrtV1']
+            tokens = [hub.create(hub.source,None,'en',features) for _ in range(2)]
+            hub.candidates[0]['cacheHit'] = True
+            hub.discovery_busy = False
+            with patch.object(hub, 'fetch_subtitles') as fetch:
+                for token in tokens * 2:
+                    self.assertFalse(hub.response(token)['resourceManifest']['resources'])
+                fetch.assert_called_once_with('en', recover_original=True)
+
     def test_unusable_cached_language_does_not_suppress_original_recovery(self):
         import threading
         with tempfile.TemporaryDirectory() as directory:

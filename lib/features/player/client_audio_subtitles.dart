@@ -117,8 +117,9 @@ class ClientAudioSubtitles {
         const {408, 500, 502, 503, 504}.contains(error.code)) {
       if (error.retryAfter == null) return 1;
       final seconds = int.tryParse(error.retryAfter!);
-      if (seconds != null && seconds >= 0 && seconds <= 15)
+      if (seconds != null && seconds >= 0 && seconds <= 15) {
         return math.max(1, seconds);
+      }
     }
     return null;
   }
@@ -127,10 +128,12 @@ class ClientAudioSubtitles {
     if (error is _ResourceAdmissionDeferred) return SubtitlePhase.downloadBusy;
     if (_retryDelay(error) != null) return SubtitlePhase.downloadFailed;
     if (error is SubtitleDownloadStatus) {
-      if (error.code == 401 || error.code == 403)
+      if (error.code == 401 || error.code == 403) {
         return SubtitlePhase.downloadDenied;
-      if (error.code == 429 || error.retryAfter != null)
+      }
+      if (error.code == 429 || error.retryAfter != null) {
         return SubtitlePhase.downloadBusy;
+      }
       return SubtitlePhase.resourceMissing;
     }
     return SubtitlePhase.resourceInvalid;
@@ -924,8 +927,9 @@ class ClientAudioSubtitles {
                   _resourceSessionRejected = true;
                   _poll?.cancel();
                 }
-                if (response.statusCode == 200)
+                if (response.statusCode == 200) {
                   throw const FormatException('Invalid resource length');
+                }
                 throw SubtitleDownloadStatus(
                   response.statusCode,
                   response.headers['retry-after'],
@@ -949,8 +953,9 @@ class ClientAudioSubtitles {
           } catch (error) {
             if (_disposed ||
                 generation != _resourceGeneration ||
-                session != _session)
+                session != _session) {
               return;
+            }
             final delay = _retryDelay(error);
             _failurePhase = _failureFor(error);
             AppDiagnostics.instance.log('client_subtitle_resource_rejected', {

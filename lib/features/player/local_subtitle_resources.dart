@@ -41,13 +41,14 @@ String? resourceLanguage(String? value) {
 String? resourceRecognitionLanguage(String? detected, String? normalized) =>
     resourceLanguage(normalized) ?? resourceLanguage(detected);
 
-/// The initiating playback scope ended; another current scope may fetch afresh.
+/// HTTP status without the provider URL or response body.
 class SubtitleDownloadStatus implements Exception {
   const SubtitleDownloadStatus(this.code, [this.retryAfter]);
   final int code;
   final String? retryAfter;
 }
 
+/// The initiating playback scope ended; another current scope may fetch afresh.
 class SubtitleResourceFetchCancelled implements Exception {
   const SubtitleResourceFetchCancelled();
 }

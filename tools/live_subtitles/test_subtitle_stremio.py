@@ -11,6 +11,11 @@ class StremioTests(unittest.TestCase):
         self.assertTrue(adapter.matches_bound_release('Cafe de nuit 2024 BluRay','Café de nuit',2024))
         for name in ['Cafe de nuit 2 2024','Cafe de nuit 2023','Cafe de nuit BluRay','Cafe nuit 2024']:
             self.assertFalse(adapter.matches_bound_release(name,'Café de nuit',2024))
+        from subtitle_cache import release_matches
+        programme = {'imdbId':'tt1234567'}
+        for imdb in (None,'tt7654321','invalid'):
+            self.assertFalse(release_matches(programme,imdb,'Cafe de nuit 2024','Café de nuit',2024))
+        self.assertTrue(release_matches(programme,'tt1234567','Cafe de nuit 2024','Café de nuit',2024))
         self.assertFalse(adapter.matches_movie_title('Cafe de nuit 2024','Café de nuit',2024))
 
     def test_exact_imdb_title_year_language_and_persisted_download(self):

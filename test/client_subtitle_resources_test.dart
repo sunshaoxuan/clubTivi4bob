@@ -11,6 +11,7 @@ import 'package:clubtivi/features/player/client_audio_subtitles.dart';
 import 'package:clubtivi/features/player/client_subtitle_runtime.dart';
 import 'package:clubtivi/features/player/local_subtitle_resources.dart';
 import 'package:clubtivi/features/player/subtitle_variants.dart';
+import 'package:clubtivi/features/player/subtitle_status.dart';
 import 'local_subtitle_alignment_test.dart' as data;
 
 class _Player extends Fake implements Player {
@@ -87,6 +88,7 @@ void main() {
   for (final mode in [
     'busy_valid',
     'http503',
+    'persistent503',
     'timeout',
     'offline',
     'permanent404',
@@ -161,6 +163,7 @@ void main() {
       final client = MockClient((request) async {
         if (request.url.path.contains('/resources/')) {
           gets++;
+          if (mode == 'persistent503') return http.Response('', 503);
           if (mode == 'permanent404') return http.Response('', 404);
           if (mode == 'forbidden') return http.Response('', 403);
           if (['timeout', 'offline', 'http503'].contains(mode)) {
@@ -224,6 +227,12 @@ void main() {
         _Player(),
         Uri.parse('https://bobtv.briconbric.com/api/v1/subtitles/client/'),
         (_) => null,
+        discoveryOnly: [
+          'http503',
+          'persistent503',
+          'permanent404',
+          'forbidden',
+        ].contains(mode),
         client: client,
         resourceCache: LocalSubtitleResourceCache(
           directory: () async => directory,
@@ -241,7 +250,13 @@ void main() {
         variants.dispose();
         await directory.delete(recursive: true);
       });
-      audio.clockUnavailable();
+      final checkStatus = [
+        'http503',
+        'persistent503',
+        'permanent404',
+        'forbidden',
+      ].contains(mode);
+      if (!checkStatus) audio.clockUnavailable();
       await audio.start('https://media.example.org/movie.m3u8', null);
       await _awaitFixture(
         () => gets >= (mode == 'secondary_busy' || mixed ? 2 : 1),
@@ -249,13 +264,23 @@ void main() {
       expect(gets, mode == 'secondary_busy' || mixed ? 2 : 1);
       expect(audio.hasDownloadedSubtitleResources, mode == 'secondary_busy');
       final transient = ['timeout', 'offline', 'http503'].contains(mode);
+      if (checkStatus) {
+        final phase = switch (mode) {
+          'forbidden' => SubtitlePhase.downloadDenied,
+          'permanent404' => SubtitlePhase.resourceMissing,
+          _ => SubtitlePhase.downloadRetry,
+        };
+        await _awaitFixture(() => audio.phase == phase);
+        expect(audio.phase.message, isNotEmpty);
+      }
       if (mode == 'dispose') {
         await audio.dispose();
         disposed = true;
       }
       await Future<void>.delayed(
         Duration(
-          milliseconds: mode == 'busy_forever' || mixed
+          milliseconds:
+              mode == 'busy_forever' || mode == 'persistent503' || mixed
               ? 5700
               : mode == 'denied' || mode == 'secondary_busy'
               ? 3500
@@ -268,7 +293,7 @@ void main() {
             ? 4
             : transient || mode == 'busy_valid' || mode == 'denied'
             ? 2
-            : mode == 'busy_forever'
+            : mode == 'busy_forever' || mode == 'persistent503'
             ? 3
             : 1,
       );
@@ -276,6 +301,9 @@ void main() {
         audio.hasDownloadedSubtitleResources,
         transient || mode == 'busy_valid' || mode == 'secondary_busy',
       );
+      if (mode == 'persistent503') {
+        expect(audio.phase, SubtitlePhase.downloadFailed);
+      }
       if (mode == 'secondary_busy') expect(droppedAfterReady, false);
       if (mixed) {
         expect(terminalGets, 1, reason: 'A terminal file is never retried');

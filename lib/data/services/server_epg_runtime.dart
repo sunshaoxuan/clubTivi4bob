@@ -10,6 +10,7 @@ import '../../core/app_diagnostics.dart';
 import '../../features/providers/provider_manager.dart';
 import '../resource_package/resource_package_client.dart';
 import 'server_epg_sync_service.dart';
+import 'epg_ui_refresh.dart';
 import 'server_epg_programme_lookup.dart';
 import '../../features/player/subtitle_programme_context.dart';
 
@@ -94,7 +95,20 @@ final serverEpgRuntimeProvider = Provider<ServerEpgRuntime>((ref) {
   final database = ref.watch(databaseProvider);
   final lookup = ServerEpgProgrammeLookup(database).forSource;
   SubtitleProgrammeContext.lookup = lookup;
+  Future<void> notifyGuide() async {
+    if (identical(SubtitleProgrammeContext.lookup, lookup)) {
+      SubtitleProgrammeContext.revision.value++;
+    }
+  }
+
+  final changes = EpgUiRefresh(database.watchEpgChanges(), notifyGuide);
+  final arrivals = EpgUiRefresh(
+    database.programmeArrivals.map((_) {}),
+    notifyGuide,
+  );
   ref.onDispose(() {
+    changes.dispose();
+    arrivals.dispose();
     if (identical(SubtitleProgrammeContext.lookup, lookup)) {
       SubtitleProgrammeContext.lookup = null;
     }

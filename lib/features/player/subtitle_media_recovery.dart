@@ -81,3 +81,28 @@ class SubtitleMediaRecovery {
     if (_failures < backoff.length - 1) ++_failures;
   }
 }
+
+/// Missing HLS timestamps only count while decoded media actually advances.
+/// Silence is valid audio and has no bearing on the clock.
+class SubtitleClockGap {
+  Duration? _last;
+  Duration _missing = Duration.zero;
+
+  bool observe(SubtitlePlaybackSample state, {required bool mapped}) {
+    final previous = _last;
+    _last = state.playing && !state.buffering && !mapped
+        ? state.position
+        : null;
+    if (_last == null || previous == null) {
+      _missing = Duration.zero;
+      return false;
+    }
+    final delta = state.position - previous;
+    if (delta.isNegative || delta > const Duration(seconds: 3)) {
+      _missing = Duration.zero;
+      return false;
+    }
+    _missing += delta;
+    return _missing >= const Duration(seconds: 3);
+  }
+}

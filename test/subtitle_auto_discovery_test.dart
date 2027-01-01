@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:clubtivi/features/player/subtitle_programme_context.dart';
+import 'local_subtitle_alignment_test.dart' as data;
+import 'package:clubtivi/features/player/client_subtitle_runtime.dart';
 import 'dart:convert';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,11 +71,186 @@ Map<String, Object?> reply({
     },
   ],
 };
+
 void main() {
   setUp(() {
     SubtitlePreferences.instance.initialize(null);
     SubtitlePreferences.instance.choose(AppLanguage.english);
   });
+  for (final binding in [
+    'active',
+    'preview',
+    'cancelled',
+    'denied',
+    'timer',
+    'stalled',
+  ]) {
+    test(
+      'late guide prepares a clock only through playback owner: $binding',
+      () async {
+        await ClientSubtitleRuntime.initialize();
+        final previous = (
+          ClientSubtitleRuntime.asr,
+          ClientSubtitleRuntime.remux,
+          ClientSubtitleRuntime.model,
+        );
+        addTearDown(() {
+          ClientSubtitleRuntime.asr = previous.$1;
+          ClientSubtitleRuntime.remux = previous.$2;
+          ClientSubtitleRuntime.model = previous.$3;
+        });
+        ClientSubtitleRuntime.asr = ClientSubtitleRuntime.remux =
+            ClientSubtitleRuntime.model = 'unused';
+        final player = _Player();
+        final selection = NativeSubtitleSelection(player);
+        var lookups = 0, legacy = 0, attempts = 0;
+        final f = data.fixture(programme: binding);
+        var searches = 0, downloads = 0;
+        final session = LiveSubtitleSession(
+          player,
+          selection,
+          client: MockClient(
+            (_) async => throw StateError('no remote session'),
+          ),
+          programmeLookup: (_) async => ++lookups == 1
+              ? null
+              : {
+                  'key': binding,
+                  'title': 'Synthetic Movie',
+                  'stopUtc':
+                      DateTime.now().millisecondsSinceEpoch ~/ 1000 + 300,
+                },
+        )..segmentAt = (_) => null;
+        const source = 'https://media.example.org/movie/master.m3u8';
+        session.onMediaReady = () async {
+          legacy++;
+          await expectLater(
+            session.attachReadyMedia(source),
+            throwsFormatException,
+          );
+        };
+        Future<bool> warm() async => ++attempts == 2;
+        if (binding == 'active') session.onRecoveryMediaReady = warm;
+        final clock = FakeAsync();
+        addTearDown(() async {
+          await session.dispose();
+          clock.flushMicrotasks();
+          await selection.dispose();
+        });
+        final mock = MockClient((request) async {
+          if (request.url.path.endsWith('/client/sessions')) {
+            searches++;
+            final body = jsonDecode(request.body);
+            expect(body['programme']['key'], binding);
+            expect(body['source'], source);
+            if (binding == 'denied') return http.Response('', 403);
+            return http.Response(
+              jsonEncode({
+                'session': '1' * 32,
+                'source': source,
+                'programmeKey': binding,
+                'programme': body['programme'],
+                'resourceTimelineV1': true,
+                'subtitleStatus': {
+                  'candidateCount': 1,
+                  'resourceLanguages': ['en'],
+                  'variantCandidates': [],
+                },
+                'resourceManifest': {
+                  'programmeKey': binding,
+                  'state': 'available',
+                  'resources': [
+                    {
+                      'id': f.descriptor.id,
+                      'version': f.descriptor.version,
+                      'referenceVersion': f.descriptor.referenceVersion,
+                      'sourceLanguage': 'en',
+                      'bytes': f.raw.length,
+                      'variantIds': [data.variant],
+                      'identityVerified': true,
+                      'deliveryAllowed': true,
+                    },
+                  ],
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.contains('/resources/')) {
+            downloads++;
+            return http.Response.bytes(f.raw, 200);
+          }
+          return http.Response('', 503);
+        });
+        await http.runWithClient(() async {
+          clock.run((_) {
+            session.prepare(source);
+            clock.flushMicrotasks();
+            expect(session.status.value, SubtitlePhase.programmeUnavailable);
+            session.activate();
+            if (binding == 'stalled') {
+              player.state = const PlayerState(playing: true, buffering: true);
+            }
+            if (binding == 'timer') {
+              clock.elapse(const Duration(seconds: 31));
+            } else {
+              SubtitleProgrammeContext.revision.value++;
+              SubtitleProgrammeContext.revision.value++;
+              clock.flushMicrotasks();
+            }
+          });
+          // The shared cache and streamed HTTP response complete on the outer event loop.
+          for (
+            var n = 0;
+            n < 600 &&
+                binding != 'denied' &&
+                session.status.value != SubtitlePhase.connecting;
+            n++
+          ) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+            clock.run((_) => clock.flushMicrotasks());
+          }
+          await Future<void>.delayed(Duration.zero);
+          clock.run((_) {
+            clock.flushMicrotasks();
+            expect(lookups, 2);
+            expect(legacy, 0);
+            expect(searches, 1);
+            expect(downloads, binding == 'denied' ? 0 : 1);
+            expect(attempts, 0);
+            if (binding != 'denied') {
+              expect(session.status.value, SubtitlePhase.connecting);
+            }
+            expect(session.hasAttachedMedia, isFalse);
+            void progress(int from) {
+              for (var i = from; i < from + 10; i++) {
+                player.state = PlayerState(
+                  playing: true,
+                  position: Duration(seconds: i),
+                );
+                clock.elapse(const Duration(seconds: 1));
+              }
+            }
+
+            if (binding == 'stalled') {
+              session.onRecoveryMediaReady = warm;
+              clock.elapse(const Duration(seconds: 4));
+              expect(attempts, 0);
+            }
+            if (binding != 'active' && binding != 'stalled') {
+              progress(2);
+              expect(attempts, 0);
+              if (binding == 'cancelled') session.clear();
+              session.onRecoveryMediaReady = warm;
+            }
+            progress(binding == 'active' ? 2 : 12);
+            expect(attempts, ['cancelled', 'denied'].contains(binding) ? 0 : 2);
+            session.clear();
+          });
+        }, () => mock);
+      },
+    );
+  }
   test('clock failure recovers after decoded playback advances', () async {
     final player = _Player();
     final selection = NativeSubtitleSelection(player);

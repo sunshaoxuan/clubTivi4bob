@@ -5,6 +5,37 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'only sustained missing timestamps on advancing video require a new clock',
+    () {
+      final gap = SubtitleClockGap();
+      bool tick(
+        int seconds, {
+        bool mapped = false,
+        bool buffering = false,
+        bool playing = true,
+      }) => gap.observe((
+        playing: playing,
+        buffering: buffering,
+        position: Duration(seconds: seconds),
+      ), mapped: mapped);
+      expect(tick(1), isFalse);
+      expect(tick(2), isFalse);
+      expect(tick(3, mapped: true), isFalse);
+      expect(tick(4), isFalse);
+      expect(tick(5, buffering: true), isFalse);
+      expect(tick(6), isFalse);
+      expect(tick(7, playing: false), isFalse);
+      expect(tick(8), isFalse);
+      expect(tick(8), isFalse);
+      expect(tick(99), isFalse);
+      expect(tick(100), isFalse);
+      expect(tick(101), isFalse);
+      expect(tick(102), isTrue);
+      expect(tick(103, mapped: true), isFalse);
+    },
+  );
+
   test('only starts after position advances on the recovered route', () {
     fakeAsync((clock) {
       var buffering = true;

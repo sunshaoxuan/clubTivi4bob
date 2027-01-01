@@ -22,6 +22,31 @@ class SubtitleCacheTests(unittest.TestCase):
 
     film=dict(movieId='film',marketCode='uk',title='Film',year=2003,imdbId='tt1234567')
 
+    def test_official_year_cache_hit_requires_exact_title_and_id(self):
+        film = dict(self.film, year=2004, identityEvidence='official_movie_record')
+        for label, imdb, evidence, accepted in [
+            ('Film 2004 HD', film['imdbId'], True, True),
+            ('Film 2004 HD', 'tt7654321', True, False),
+            ('Film 2004 HD', None, True, False),
+            ('Film 2004 HD', film['imdbId'], False, False),
+            ('Film Two 2004', film['imdbId'], True, False),
+            ('Film 2005', film['imdbId'], True, False),
+        ]:
+            with self.subTest(label=label, imdb=imdb, evidence=evidence), tempfile.TemporaryDirectory() as tmp, patch('subtitle_cache.release_year',return_value=2003):
+                root = Path(tmp)
+                cache = SubtitleCache(root/'cache')
+                row = candidate(['en'])
+                row['label'] = label
+                if imdb:
+                    row['provenance']['en']['imdbId'] = imdb
+                context = dict(film, identityEvidence=film['identityEvidence'] if evidence else None)
+                cache.get_or_discover(context, root/'downloads', lambda *a,**k: [row])
+                self.assertEqual(bool(cache._admitted_service_cache(context)), accepted)
+                if accepted:
+                    with patch('subtitle_cache.subprocess.run', side_effect=AssertionError('unneeded worker')):
+                        self.assertTrue(cache.discover_for_service(context))
+                        self.assertTrue(cache.get_or_discover(context, root/'downloads', lambda *a,**k: self.fail('unneeded discovery')))
+
     def test_imdb_release_year_retries_a_prior_negative_without_changing_epg_year(self):
         with tempfile.TemporaryDirectory() as directory:
             cache=SubtitleCache(Path(directory)/'cache');film=dict(self.film,year=2004);calls=[]

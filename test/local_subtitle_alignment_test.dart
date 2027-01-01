@@ -119,6 +119,235 @@ void hear(
 );
 
 void main() {
+  test(
+    'late direct display reuses English proof, withdrawal and mismatches are safe',
+    () async {
+      Uint8List srt(bool english) => Uint8List.fromList(
+        utf8.encode(
+          List.generate(
+            3,
+            (i) =>
+                '${i + 1}\n00:00:${i}0,000 --> 00:00:${i}4,000\n${english ? phrases[i] : "中文字幕$i"}',
+          ).join('\n\n'),
+        ),
+      );
+      final en = srt(true), zh = srt(false);
+      Map<String, dynamic> info(bool original) => <String, dynamic>{
+        'identityVerified': true,
+        'deliveryAllowed': false,
+        'sourceLanguage': original ? 'en' : 'zh-CN',
+        'variantIds': [original ? variant : 'e' * 64],
+        'id': original ? id : 'd' * 64,
+        'version': sha256.convert(original ? en : zh).toString(),
+        'referenceVersion': original ? reference : 'f' * 64,
+        'originalSrt': {
+          'fileId': original ? '123' : '456',
+          'imdbId': 'tt1416801',
+          'cueCount': 3,
+        },
+      };
+      final cache = LocalSubtitleResourceCache();
+      final english = await cache.load(
+        SubtitleResourceDescriptor.parse(info(true)),
+        'programme',
+        () async => en,
+      );
+      final model = LocalSubtitleAlignment()
+        ..configure('s', 'programme', 'zh-CN', null)
+        ..setPlayback(1, 'asset', ad: false)
+        ..install([english]);
+      hear(model, 0, 0, 0);
+      hear(model, 1, 8, 2);
+      final proof = model.proof!;
+      expect(model.textAt(10.5), phrases[1]);
+      final row = info(true)
+        ..['variantIds'] = [variant, 'e' * 64]
+        ..['displaySrt'] = info(false);
+      final paired = SubtitleResourceDescriptor.parse(row);
+      final base = await cache.load(
+        paired,
+        'programme',
+        () async => fail('re-downloaded English'),
+      );
+      model.install([base]);
+      final target = await cache.load(
+        paired.display!,
+        'programme',
+        () async => zh,
+      );
+      model.install([base.withDisplay(target)]);
+      expect(model.proof, same(proof));
+      expect(model.textAt(10.5), '中文字幕1');
+      expect(model.displayLanguage, 'zh-CN');
+      final both = base.withDisplay(target);
+      final replacement = SubtitleResourceDescriptor.parse({
+        ...row,
+        'displaySrt': {...info(false), 'version': '9' * 64},
+      });
+      for (final next in [replacement, english.descriptor]) {
+        final retained = both.retainFor(next)!;
+        expect(retained.tracks, hasLength(1));
+        model.install([retained]);
+        expect(model.proof, same(proof));
+        expect(model.displayLanguage, 'en');
+      }
+      expect(
+        both.retainFor(
+          SubtitleResourceDescriptor.parse({
+            ...info(true),
+            'version': '8' * 64,
+          }),
+        ),
+        isNull,
+      );
+      expect(model.proof, same(proof));
+      expect(model.textAt(10.5), phrases[1]);
+      expect(
+        () => base.withDisplay(
+          DownloadedSubtitleResource.decode(zh, paired.display!, 'other'),
+        ),
+        throwsFormatException,
+      );
+      row['displaySrt']['originalSrt']['imdbId'] = 'tt1234567';
+      expect(
+        () => SubtitleResourceDescriptor.parse(row),
+        throwsFormatException,
+      );
+    },
+  );
+  for (final kind in ['repeat', 'low', 'reversed', 'wrong', 'ok']) {
+    test('short line into longer dialogue: $kind', () {
+      final f = fixture(
+        edit: (body) {
+          final cues = body['tracks'][0]['cues'];
+          cues[0]['text'] = 'Take my hand';
+          cues[0]['end'] = 1201.8;
+          cues[1]['text'] = 'Watch your step now';
+          cues[1]['start'] = 1202.0;
+          if (kind == 'repeat') cues[3]['text'] = 'Please take my hand again';
+        },
+      );
+      final value = model(resource: f.resource);
+      final tokens = 'take my hand watch your step'.split(' ');
+      value.observe(
+        [
+          for (var i = 0; i < 6; i++)
+            {
+              'word': i == 4 && kind == 'wrong' ? 'one' : tokens[i],
+              'start': i == 1 && kind == 'reversed'
+                  ? 1.2
+                  : (i < 3 ? 0 : 2) + (i % 3) * .4,
+              'probability': i == 2 && kind == 'low' ? 0.6 : 0.97,
+            },
+        ],
+        0,
+        4,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+      expect(value.locked, kind == 'ok');
+    });
+  }
+  test('correct a repeated onset only with two other agreeing cues', () {
+    // Retained numeric onset trace. Text is synthetic. The recognizer
+    // reported the same prefix twice, 2.395 s apart, in one decode.
+    final f = fixture(
+      edit: (body) {
+        final cues = body['tracks'][0]['cues'];
+        for (var i = 0; i < 4; i++) {
+          final t = [3565.041, 3581.558, 3584.127, 3619.562][i];
+          cues[i]['start'] = t;
+          cues[i]['end'] = t + 2;
+        }
+      },
+    );
+    final value = model(resource: f.resource);
+    hear(value, 0, 74.419875, 6.98);
+    hear(value, 0, 77.2845, 4.1);
+    value.observe(
+      [...words(1, at: 7.085).take(4), ...words(1, at: 9.48).take(4)],
+      88.425625,
+      98.985625,
+      epoch: 1,
+      asset: 'asset',
+      audioLanguage: 'en',
+    );
+    expect(value.locked, isFalse);
+    value.observe(
+      [...words(1, at: 6), ...words(2, at: 9.16)],
+      90.985625,
+      101.3323125,
+      epoch: 1,
+      asset: 'asset',
+      audioLanguage: 'en',
+    );
+    expect(value.locked, isTrue);
+    expect(value.proof!.anchors, 3);
+    expect(value.textAt(100.4), phrases[2]);
+    final proof = value.proof;
+    hear(value, 1, 95.679, 2.22);
+    expect(value.proof, same(proof));
+  });
+
+  test('revised fourth onset recovers without waiting for another cue', () {
+    final value = model();
+    hear(value, 0, 0, 0);
+    hear(value, 1, 8, 2);
+    hear(value, 2, 18, 2);
+    expect(value.proof!.anchors, 3);
+    hear(value, 3, 24, 4.5);
+    expect(value.locked, isFalse);
+    hear(value, 3, 25, 4);
+    expect(value.locked, isFalse);
+    hear(value, 3, 26, 4);
+    expect(value.proof!.anchors, 4);
+    expect(value.textAt(30.5), phrases[3]);
+  });
+
+  test('an overlap cannot replace a conflicting cue on one witness', () {
+    final value = model();
+    hear(value, 0, 0, 1);
+    hear(value, 1, 5, 4);
+    hear(value, 1, 8, 3);
+    expect(value.locked, isFalse);
+    value.clearClock();
+    hear(value, 2, 19, 2);
+    expect(value.locked, isFalse);
+  });
+
+  for (final gap in [0.0, .7]) {
+    test('short adjacent lines with timing discrepancy $gap', () {
+      final f = fixture(
+        edit: (body) {
+          final cues = body['tracks'][0]['cues'];
+          cues[0]['text'] = 'Take my hand';
+          cues[0]['end'] = 1201.8;
+          cues[1]['text'] = 'Watch your step';
+          cues[1]['start'] = 1202.0;
+        },
+      );
+      final value = model(resource: f.resource);
+      final tokens = 'take my hand watch your step'.split(' ');
+      value.observe(
+        [
+          for (var i = 0; i < tokens.length; i++)
+            {
+              'word': tokens[i],
+              'start': (i < 3 ? 0 : 2 + gap) + (i % 3) * .4,
+              'probability': .98,
+            },
+        ],
+        0,
+        4,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+      expect(value.locked, gap == 0);
+      if (gap == 0) expect(value.textAt(2.2), 'Watch your step');
+    });
+  }
   test('a separately proven preferred edition replaces an English fallback', () {
     final original = fixture().resource;
     final preferred = fixture(

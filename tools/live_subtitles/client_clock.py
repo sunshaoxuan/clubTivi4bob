@@ -21,7 +21,7 @@ from subtitle_cache import CachedCues, RETRY_TTL
 from resource_limits import DISCOVERY, DiscoveryDeferred, clock_event, workspace
 from subtitle_ai import CHINESE, TARGET_NAMES
 from subtitle_edition import (track_fingerprint, translation_fingerprint, rebase_translation,
-                              source_language, source_track, timing_evidence)
+                              source_language, source_track, source_facts, timing_evidence)
 from subtitle_catalog import discover, LANGUAGES, SOURCE_LANGUAGES
 from subtitle_variants import SubtitleVariants, UNCHANGED
 from service import reviewed_pilot_source
@@ -44,12 +44,12 @@ _RESOURCE_EXPORTS = OrderedDict()
 _RESOURCE_EXPORT_LOCK = threading.RLock()
 
 
-def original_locator(programme_key, identity, candidate, catalog):
+def original_locator(programme_key, identity, candidate, catalog, *, track=None):
     """Return an opaque media ID and integrity metadata only, never a URL or file."""
     imdb = identity.get('imdbId')
-    language = source_language(candidate)
+    language = track or source_language(candidate)
     facts = candidate.get('provenance', {}).get(language, {})
-    cues = source_track(candidate)
+    cues = candidate['tracks'].get(language)
     if (not identity.get('identityEvidence') or not isinstance(imdb, str)
             or not re.fullmatch(r'tt[0-9]{7,10}', imdb) or facts.get('imdbId') != imdb
             or facts.get('provider') != 'OpenSubtitles via Stremio'
@@ -641,6 +641,7 @@ class TextHub:
                 raise ValueError('resource_timeline_required')
             resources=requested and (strict or not callable(configured) or configured() is not False)
             self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=resources,resourceTimelineRequested=requested,localAlignmentOnly=strict,
+                                      originalDisplay='originalDisplayV1' in features,
                                       originalSrt=strict and 'originalSrtV1' in features
                                       and callable(configured) and configured() is False)
             if hasattr(self,'requested_languages'):self.fetch_subtitles(language)
@@ -691,6 +692,24 @@ class TextHub:
                                    related=self.candidates, acoustic_language=hint, pinned=pinned)
             if not item and direct:
                 locator = original_locator(self.programme['key'], identity, candidate, catalog)
+                if locator and session.get('originalDisplay') and locator['sourceLanguage'] == 'en':
+                    # Keep English as the sole acoustic clock. A second verified
+                    # provider file is optional and is never served by this hub.
+                    for tag in languages if pinned else (session['language'], alternate):
+                        if not tag or tag == 'en':
+                            continue
+                        display = original_locator(self.programme['key'], identity, candidate, catalog, track=tag)
+                        if (not display or not display['variantIds']
+                                or (pinned and display['variantIds'] != [pinned])
+                                or display['version'] == locator['version']
+                                or display['originalSrt']['fileId'] == locator['originalSrt']['fileId']
+                                or not timing_evidence(source_track(candidate), candidate['tracks'][tag],
+                                                       source_facts(candidate), candidate['provenance'][tag])):
+                            continue
+                        locator['displaySrt'] = display
+                        locator['languages'].append(tag)
+                        locator['variantIds'].extend(display['variantIds'])
+                        break
                 if locator and (not pinned or pinned in locator['variantIds']):
                     item = locator, None
             if not item:

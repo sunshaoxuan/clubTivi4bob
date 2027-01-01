@@ -55,9 +55,11 @@ class SubtitleResourceDescriptor {
     required this.bytes,
     required this.variantIds,
     this.original,
+    this.display,
   });
   final String id, version, referenceVersion, sourceLanguage;
   final int bytes;
+  final SubtitleResourceDescriptor? display;
   final ({String fileId, String imdbId, int cueCount})? original;
   Future<Uint8List> downloadOriginal() async {
     final file = original;
@@ -115,9 +117,42 @@ class SubtitleResourceDescriptor {
       throw const FormatException('Invalid original subtitle');
     }
     final variants = value['variantIds'];
+    SubtitleResourceDescriptor? display;
+    final extra = value['displaySrt'];
+    if (extra != null) {
+      if (extra is! Map ||
+          extra.containsKey('displaySrt') ||
+          direct == null ||
+          language != 'en' ||
+          variants is! List ||
+          variants.length != 2) {
+        throw const FormatException('Invalid display attachment');
+      }
+      display = parse(extra);
+      if (display.original == null ||
+          display.original!.imdbId != direct['imdbId'] ||
+          display.original!.fileId == direct['fileId'] ||
+          display.version == version ||
+          display.variantIds.length != 1 ||
+          display.variantIds.single != variants.last ||
+          variants.first == variants.last ||
+          display.id == id ||
+          !const {
+            'zh-CN',
+            'zh-TW',
+            'ja',
+            'es',
+            'fr',
+            'ko',
+          }.contains(display.sourceLanguage)) {
+        throw const FormatException('Display attachment scope mismatch');
+      }
+    }
     if (value['identityVerified'] != true ||
         value['deliveryAllowed'] != (direct == null) ||
-        (direct != null && variants is List && variants.length > 1) ||
+        (direct != null &&
+            variants is List &&
+            variants.length > (display == null ? 1 : 2)) ||
         id is! String ||
         !_resourceHash.hasMatch(id) ||
         version is! String ||
@@ -136,6 +171,7 @@ class SubtitleResourceDescriptor {
     }
     return SubtitleResourceDescriptor(
       id: id,
+      display: display,
       version: version,
       referenceVersion: reference,
       sourceLanguage: language,
@@ -186,6 +222,54 @@ class DownloadedSubtitleResource {
   final List<LocalSubtitleTrack> tracks;
   LocalSubtitleTrack get reference =>
       tracks.singleWhere((track) => track.reference);
+
+  DownloadedSubtitleResource? retainFor(SubtitleResourceDescriptor next) {
+    bool sameFile(SubtitleResourceDescriptor a, SubtitleResourceDescriptor b) =>
+        a.id == b.id &&
+        a.version == b.version &&
+        a.sourceLanguage == b.sourceLanguage &&
+        a.referenceVersion == b.referenceVersion &&
+        a.original == b.original &&
+        a.variantIds.firstOrNull == b.variantIds.firstOrNull;
+    if (!sameFile(descriptor, next)) return null;
+    if (next.original == null) return this;
+    final old = descriptor.display, display = next.display;
+    final keepDisplay =
+        old != null && display != null && sameFile(old, display);
+    return DownloadedSubtitleResource(
+      next,
+      programmeKey,
+      imdbId,
+      keepDisplay ? tracks : [reference],
+    );
+  }
+
+  DownloadedSubtitleResource withDisplay(DownloadedSubtitleResource other) {
+    final expected = descriptor.display;
+    if (expected == null ||
+        other.programmeKey != programmeKey ||
+        other.imdbId != imdbId ||
+        other.descriptor.version != expected.version ||
+        other.descriptor.id != expected.id ||
+        other.descriptor.original != expected.original ||
+        other.reference.language != expected.sourceLanguage ||
+        other.reference.version != expected.referenceVersion ||
+        other.reference.variantId != expected.variantIds.single) {
+      throw const FormatException('Unbound display track');
+    }
+    final t = other.reference;
+    return DownloadedSubtitleResource(descriptor, programmeKey, imdbId, [
+      reference,
+      LocalSubtitleTrack(
+        t.language,
+        t.variantId,
+        t.version,
+        false,
+        false,
+        t.cues,
+      ),
+    ]);
+  }
 
   static Map<String, dynamic> _originalData(
     String raw,
@@ -405,7 +489,7 @@ class LocalSubtitleResourceCache {
       descriptor.referenceVersion,
       descriptor.sourceLanguage,
       descriptor.bytes,
-      descriptor.variantIds,
+      descriptor.variantIds.take(descriptor.original == null ? 3 : 1).toList(),
       descriptor.original?.imdbId,
       descriptor.original?.fileId,
       descriptor.original?.cueCount,
@@ -416,16 +500,32 @@ class LocalSubtitleResourceCache {
         known.descriptor.referenceVersion == descriptor.referenceVersion &&
         known.descriptor.sourceLanguage == descriptor.sourceLanguage &&
         known.descriptor.bytes == descriptor.bytes &&
-        known.descriptor.variantIds.join(',') ==
-            descriptor.variantIds.join(',')) {
+        (descriptor.original != null ||
+            known.descriptor.variantIds.join(',') ==
+                descriptor.variantIds.join(','))) {
       memoryHits++;
       _memory[key] = known;
-      return known;
+      return descriptor.original == null
+          ? known
+          : DownloadedSubtitleResource(
+              descriptor,
+              programmeKey,
+              known.imdbId,
+              known.tracks,
+            );
     }
     final pending = _pending[key];
     if (pending != null) {
       try {
-        return await pending;
+        final loaded = await pending;
+        return descriptor.original == null
+            ? loaded
+            : DownloadedSubtitleResource(
+                descriptor,
+                programmeKey,
+                loaded.imdbId,
+                loaded.tracks,
+              );
       } on SubtitleResourceFetchCancelled {
         // Only an inherited playback cancellation may start a new request.
         // HTTP refusals and invalid files never become automatic retries.

@@ -110,8 +110,10 @@ class _EditionClock {
   final alternatives = <int, List<_Anchor>>{};
   final points = <_Anchor>[];
   LocalAlignmentProof? proof;
+  (_Anchor, LocalAlignmentProof)? _suspendedOnset;
 
   void clear() {
+    _suspendedOnset = null;
     points.clear();
     alternatives.clear();
     proof = null;
@@ -253,6 +255,35 @@ class _EditionClock {
         }
       }
     }
+    // An overlapping decode can correct a single contradictory timestamp.
+    // Only replace the same cue within the same audio, never add a vote.
+    final suspended = _suspendedOnset;
+    if (suspended != null && proof == null && fresh.isEmpty) {
+      final (old, clock) = suspended;
+      final repeats = found.where((p) => p.cue == old.cue).toList();
+      if (repeats.length == 1 &&
+          old.media >= speech.start &&
+          old.media <= speech.end) {
+        final revised = repeats.single;
+        final delta = (old.media - revised.media).abs();
+        if (delta > .8 &&
+            delta <= 4 &&
+            revised.media >= old.window &&
+            (revised.subtitle - clock.rate * revised.media - clock.offset)
+                    .abs() <=
+                .35 &&
+            points.every(
+              (q) =>
+                  q.cue == revised.cue ||
+                  (q.media - revised.media) * (q.subtitle - revised.subtitle) >
+                      0,
+            )) {
+          points[points.indexOf(old)] = revised;
+          fresh.add(revised);
+        }
+      }
+    }
+    if (fresh.isNotEmpty) _suspendedOnset = null;
     final repaired = _resolveOnset();
     if (repaired != null) {
       fresh.removeWhere((p) => p.cue == repaired.cue);
@@ -338,6 +369,17 @@ class _EditionClock {
     }
     final previous = proof;
     proof = null;
+    if (previous != null &&
+        previous.anchors >= 3 &&
+        fresh.length == 1 &&
+        points.contains(fresh.single) &&
+        (fresh.single.subtitle -
+                    previous.rate * fresh.single.media -
+                    previous.offset)
+                .abs() >
+            .8) {
+      _suspendedOnset = (fresh.single, previous);
+    }
     if (proposals.isEmpty) {
       // An imprecise onset alone cannot invalidate an established clock.
       // Explicit timing contradictions must still suspend captions.

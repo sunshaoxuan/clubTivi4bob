@@ -290,6 +290,21 @@ void main() {
     expect(value.proof, same(proof));
   });
 
+  test('revised fourth onset recovers without waiting for another cue', () {
+    final value = model();
+    hear(value, 0, 0, 0);
+    hear(value, 1, 8, 2);
+    hear(value, 2, 18, 2);
+    expect(value.proof!.anchors, 3);
+    hear(value, 3, 24, 4.5);
+    expect(value.locked, isFalse);
+    hear(value, 3, 25, 4);
+    expect(value.locked, isFalse);
+    hear(value, 3, 26, 4);
+    expect(value.proof!.anchors, 4);
+    expect(value.textAt(30.5), phrases[3]);
+  });
+
   test('an overlap cannot replace a conflicting cue on one witness', () {
     final value = model();
     hear(value, 0, 0, 1);

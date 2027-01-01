@@ -86,6 +86,11 @@ void main() {
 
   for (final mode in [
     'busy_valid',
+    'http503',
+    'timeout',
+    'offline',
+    'permanent404',
+    'forbidden',
     'busy_forever',
     'dispose',
     'withdrawal',
@@ -156,6 +161,14 @@ void main() {
       final client = MockClient((request) async {
         if (request.url.path.contains('/resources/')) {
           gets++;
+          if (mode == 'permanent404') return http.Response('', 404);
+          if (mode == 'forbidden') return http.Response('', 403);
+          if (['timeout', 'offline', 'http503'].contains(mode)) {
+            if (gets > 1) return http.Response.bytes(f.raw, 200);
+            if (mode == 'timeout') throw TimeoutException('temporary');
+            if (mode == 'offline') throw const SocketException('temporary');
+            return http.Response('', 503);
+          }
           if (mixed) {
             if (!request.url.path.contains('/${'d' * 64}/')) {
               terminalGets++;
@@ -235,6 +248,7 @@ void main() {
       );
       expect(gets, mode == 'secondary_busy' || mixed ? 2 : 1);
       expect(audio.hasDownloadedSubtitleResources, mode == 'secondary_busy');
+      final transient = ['timeout', 'offline', 'http503'].contains(mode);
       if (mode == 'dispose') {
         await audio.dispose();
         disposed = true;
@@ -252,7 +266,7 @@ void main() {
         gets,
         mode == 'secondary_busy' || mixed
             ? 4
-            : mode == 'busy_valid' || mode == 'denied'
+            : transient || mode == 'busy_valid' || mode == 'denied'
             ? 2
             : mode == 'busy_forever'
             ? 3
@@ -260,7 +274,7 @@ void main() {
       );
       expect(
         audio.hasDownloadedSubtitleResources,
-        mode == 'busy_valid' || mode == 'secondary_busy',
+        transient || mode == 'busy_valid' || mode == 'secondary_busy',
       );
       if (mode == 'secondary_busy') expect(droppedAfterReady, false);
       if (mixed) {
@@ -268,7 +282,7 @@ void main() {
         expect(secondaryGets, 3, reason: 'Only the deferred file is retried');
       }
       expect(observations, 0);
-      if (mode == 'busy_valid' || mode == 'withdrawal') {
+      if (transient || mode == 'busy_valid' || mode == 'withdrawal') {
         expect(metadata, greaterThanOrEqualTo(1));
       }
     });

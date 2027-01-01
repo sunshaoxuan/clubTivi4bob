@@ -109,6 +109,33 @@ class ClientAudioSubtitles {
   int _resourceAdmissionRetries = 0;
   final _terminalResourceVersions = <String>{};
   bool _foundCandidate = false;
+  SubtitlePhase? _failurePhase;
+
+  int? _retryDelay(Object error) {
+    if (error is TimeoutException || error is SocketException) return 1;
+    if (error is SubtitleDownloadStatus &&
+        const {408, 500, 502, 503, 504}.contains(error.code)) {
+      if (error.retryAfter == null) return 1;
+      final seconds = int.tryParse(error.retryAfter!);
+      if (seconds != null && seconds >= 0 && seconds <= 15)
+        return math.max(1, seconds);
+    }
+    return null;
+  }
+
+  SubtitlePhase _failureFor(Object error) {
+    if (error is _ResourceAdmissionDeferred) return SubtitlePhase.downloadBusy;
+    if (_retryDelay(error) != null) return SubtitlePhase.downloadFailed;
+    if (error is SubtitleDownloadStatus) {
+      if (error.code == 401 || error.code == 403)
+        return SubtitlePhase.downloadDenied;
+      if (error.code == 429 || error.retryAfter != null)
+        return SubtitlePhase.downloadBusy;
+      return SubtitlePhase.resourceMissing;
+    }
+    return SubtitlePhase.resourceInvalid;
+  }
+
   String _resourceState = 'pending';
   final _resourceAlignment = LocalSubtitleAlignment();
   final LocalSubtitleResourceCache _resourceCache;
@@ -723,7 +750,10 @@ class ClientAudioSubtitles {
     onChanged();
   }
 
-  void _rejectResources() {
+  void _rejectResources([SubtitlePhase? failure]) {
+    _failurePhase = _resourceSessionRejected
+        ? SubtitlePhase.downloadDenied
+        : failure;
     _cancelResourceAdmissionRetry();
     _resourceGeneration++;
     _resourceAlignment.reject();
@@ -741,9 +771,11 @@ class ClientAudioSubtitles {
     onChanged();
   }
 
-  SubtitlePhase get _missingResourcePhase => _foundCandidate
-      ? SubtitlePhase.resourceUnavailable
-      : SubtitlePhase.unavailable;
+  SubtitlePhase get _missingResourcePhase =>
+      _failurePhase ??
+      (_foundCandidate
+          ? SubtitlePhase.resourceUnavailable
+          : SubtitlePhase.unavailable);
 
   void _syncResourceManifest(
     Map<String, dynamic> body,
@@ -761,7 +793,7 @@ class ClientAudioSubtitles {
           'pending',
           'unavailable',
         }.contains(manifest['state'])) {
-      _rejectResources();
+      _rejectResources(SubtitlePhase.resourceInvalid);
       return;
     }
     final session = _session;
@@ -807,9 +839,10 @@ class ClientAudioSubtitles {
         throw const FormatException('Invalid resource availability');
       }
     } catch (_) {
-      _rejectResources();
+      _rejectResources(SubtitlePhase.resourceInvalid);
       return;
     }
+    _failurePhase = null;
     _resourceSignature = signature;
     _resourceState = manifest['state'] as String;
     final generation = ++_resourceGeneration;
@@ -891,8 +924,11 @@ class ClientAudioSubtitles {
                   _resourceSessionRejected = true;
                   _poll?.cancel();
                 }
-                throw HttpException(
-                  'Subtitle resource rejected: ${response.statusCode}',
+                if (response.statusCode == 200)
+                  throw const FormatException('Invalid resource length');
+                throw SubtitleDownloadStatus(
+                  response.statusCode,
+                  response.headers['retry-after'],
                 );
               }
               final bytes = BytesBuilder(copy: false);
@@ -911,11 +947,21 @@ class ClientAudioSubtitles {
               return bytes.takeBytes();
             });
           } catch (error) {
+            if (_disposed ||
+                generation != _resourceGeneration ||
+                session != _session)
+              return;
+            final delay = _retryDelay(error);
+            _failurePhase = _failureFor(error);
             AppDiagnostics.instance.log('client_subtitle_resource_rejected', {
+              'failure': _failurePhase!.name,
+              if (error is SubtitleDownloadStatus) 'status': error.code,
               'errorType': error.runtimeType.toString(),
             });
             if (_resourceSessionRejected) rethrow;
-            if (error is _ResourceAdmissionDeferred) {
+            if (delay != null) {
+              deferredSeconds = math.max(deferredSeconds ?? 0, delay);
+            } else if (error is _ResourceAdmissionDeferred) {
               deferredSeconds = math.max(deferredSeconds ?? 0, error.seconds);
             } else if (error is! SubtitleResourceFetchCancelled &&
                 !_disposed &&
@@ -965,7 +1011,10 @@ class ClientAudioSubtitles {
           _resourceAlignment.install(_downloadedResources);
           _resourceProofChanged();
           await _startResourceRecognition();
-          if (display != null && resource.tracks.length == 1) {
+          final displayVersion = 'display:${display?.id}:${display?.version}';
+          if (display != null &&
+              resource.tracks.length == 1 &&
+              !_terminalResourceVersions.contains(displayVersion)) {
             bool current() =>
                 !_disposed &&
                 generation == _resourceGeneration &&
@@ -993,6 +1042,12 @@ class ClientAudioSubtitles {
               render();
             } catch (error) {
               if (!current()) return;
+              final delay = _retryDelay(error);
+              if (delay != null) {
+                deferredSeconds = math.max(deferredSeconds ?? 0, delay);
+              } else {
+                _terminalResourceVersions.add(displayVersion);
+              }
               AppDiagnostics.instance.log(
                 'client_subtitle_display_unavailable',
                 {'errorType': error.runtimeType.toString()},
@@ -1034,6 +1089,7 @@ class ClientAudioSubtitles {
           'memoryHits': _resourceCache.memoryHits,
           'diskHits': _resourceCache.diskHits,
         });
+        _resourceLoading = false;
         _resourceProofChanged();
         await _startResourceRecognition();
         render();
@@ -1041,7 +1097,7 @@ class ClientAudioSubtitles {
         if (!_disposed && generation == _resourceGeneration) {
           // Do not retry a rejected resource or switch endpoints. A new
           // manifest version or session is required to try it again.
-          _rejectResources();
+          _rejectResources(SubtitlePhase.resourceInvalid);
           _resourceSignature = signature;
         }
       } finally {
@@ -1145,10 +1201,9 @@ class ClientAudioSubtitles {
         _resourceAlignment.clearClock();
         phase = SubtitlePhase.programmeUnavailable;
       } else if (!_resourceAlignment.hasResources) {
-        phase =
-            _resourceState == 'pending' ||
-                _resourceLoading ||
-                _resourceAdmissionRetry?.isActive == true
+        phase = _resourceAdmissionRetry?.isActive == true
+            ? SubtitlePhase.downloadRetry
+            : _resourceState == 'pending' || _resourceLoading
             ? SubtitlePhase.searching
             : _missingResourcePhase;
       } else if (discoveryOnly) {

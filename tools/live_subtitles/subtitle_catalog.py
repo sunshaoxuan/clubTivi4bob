@@ -91,6 +91,23 @@ def matches_movie_title(label, title, year):
                 and words[len(expected):len(expected)+1] == [str(year)])
 
 
+def matches_bound_title_year(label, title, year):
+    """Only for an independently IMDb-bound file. Keep every token and year."""
+    if matches_movie_title(label, title, year):
+        return True
+    def latin_ascii(word):
+        parts = unicodedata.normalize('NFD', word)
+        plain = ''.join(c for c in parts if not unicodedata.combining(c))
+        return plain if plain.isascii() and plain.isalpha() else word
+    expected, actual = title_norm(title), title_norm(label)
+    n = len(expected)
+    return bool(n and type(year) is int and 1800 <= year <= 2099
+                and actual[n:n+1] == [str(year)]
+                and all(a == b or (a.isascii() != b.isascii() and
+                                   latin_ascii(a) == latin_ascii(b))
+                        for a, b in zip(actual[:n], expected)))
+
+
 def seconds(value):
     h, m, s = value.replace(',', '.').split(':')
     return int(h) * 3600 + int(m) * 60 + float(s)

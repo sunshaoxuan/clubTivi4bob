@@ -26,7 +26,7 @@ from subtitle_edition import (chinese_script, merge_editions, timing_evidence, t
                               source_facts, source_language, source_track)
 from subtitle_identity import resolve as resolve_identity, release_year
 from subtitle_ai import SubtitleAI, TARGET_NAMES, PIPELINE, PROVIDER as AI_PROVIDER
-from subtitle_catalog import (LANGUAGES, SOURCE_LANGUAGES, PROVIDER_AUDIT, discover as catalog_discover, matches_movie_title, parse_srt,
+from subtitle_catalog import (LANGUAGES, SOURCE_LANGUAGES, PROVIDER_AUDIT, discover as catalog_discover, matches_movie_title, matches_bound_title_year, parse_srt,
                               resource_path, title_norm, variant_counts)
 from subtitle_edition import transcript_fingerprint
 
@@ -37,6 +37,13 @@ _PROVIDER_PROCESSES = threading.BoundedSemaphore(1)
 MAX_INDEX_BYTES = 4 * 1024 * 1024
 MAX_SCAN_ENTRIES = 32768
 MAX_SCAN_REFERENCES = 262144
+
+
+def release_matches(programme, source_imdb, label, name, year):
+    if (isinstance(source_imdb, str) and re.fullmatch(r'tt[0-9]{7,10}', source_imdb)
+            and source_imdb == programme.get('imdbId')):
+        return matches_bound_title_year(label, name, year)
+    return matches_movie_title(label, name, year)
 
 
 def matches_official_year(programme, label, source_imdb):
@@ -738,7 +745,7 @@ class SubtitleCache:
                     if source_imdb is not None and programme.get('imdbId') not in (None, source_imdb):
                         return False
                     return (matches_official_year(programme, label, source_imdb) or
-                            any(matches_movie_title(label, name, lookup_year)
+                            any(release_matches(programme, source_imdb, label, name, lookup_year)
                                 for name in (programme['title'], *aliases)) or
                             bool(source_imdb and source_imdb == programme.get('imdbId') and
                                  (facts.get('aiIdentityReviewed') is True or any(
@@ -786,7 +793,7 @@ class SubtitleCache:
                 if source_imdb is not None and programme.get('imdbId') not in (None, source_imdb):
                     return False
                 return (matches_official_year(programme, label, source_imdb) or
-                        any(matches_movie_title(label, name, lookup_year) for name in
+                        any(release_matches(programme, source_imdb, label, name, lookup_year) for name in
                             (programme['title'],*release_aliases)) or
                         bool(source_imdb and source_imdb == programme.get('imdbId') and
                              (facts.get('aiIdentityReviewed') is True or any(

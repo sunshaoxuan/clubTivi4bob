@@ -7,6 +7,12 @@ from live_engine import acoustic_norm, align
 
 SRT=b'1\n00:00:01,000 --> 00:00:02,000\nOne\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo\n\n3\n00:00:05,000 --> 00:00:06,000\nThree\n'
 class StremioTests(unittest.TestCase):
+    def test_latin_accents_require_full_bound_title_and_exact_year(self):
+        self.assertTrue(adapter.matches_bound_release('Cafe de nuit 2024 BluRay','Café de nuit',2024))
+        for name in ['Cafe de nuit 2 2024','Cafe de nuit 2023','Cafe de nuit BluRay','Cafe nuit 2024']:
+            self.assertFalse(adapter.matches_bound_release(name,'Café de nuit',2024))
+        self.assertFalse(adapter.matches_movie_title('Cafe de nuit 2024','Café de nuit',2024))
+
     def test_exact_imdb_title_year_language_and_persisted_download(self):
         row=dict(lang='eng',movieReleaseName='The.Prince.2014.BluRay',url='https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/12')
         rows=[row,dict(row,lang='fre'),dict(row,lang='chi'),dict(row,movieReleaseName='The.Prince.2015.BluRay')]

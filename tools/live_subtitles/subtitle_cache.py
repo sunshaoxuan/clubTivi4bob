@@ -39,9 +39,20 @@ MAX_SCAN_ENTRIES = 32768
 MAX_SCAN_REFERENCES = 262144
 
 
+def indexed_title(title):
+    match = re.fullmatch(r'(The|An|A) +(.+)', title, re.IGNORECASE)
+    if match:
+        return f'{match[2]}, {match[1]}'
+    return None
+
+
 def matches_bound_title_year(label, title, year):
     """Only for an independently IMDb-bound file. Keep every token and year."""
     if matches_movie_title(label, title, year):
+        return True
+    inverted = indexed_title(title)
+    if (inverted and re.search(r',\s*' + re.escape(title.split()[0]) + r'\W+' + str(year) + r'\b', label, re.IGNORECASE)
+            and matches_movie_title(label, inverted, year)):
         return True
     def latin_ascii(word):
         parts = unicodedata.normalize('NFD', word)
@@ -61,6 +72,9 @@ def discovery_aliases(programme, aliases):
     if not re.fullmatch(r'tt[0-9]{7,10}', str(programme.get('imdbId', ''))):
         return aliases
     title = programme['title']
+    inverted = indexed_title(title)
+    if inverted and inverted not in aliases:
+        aliases = (*aliases, inverted)
     plain = ''.join(c for c in unicodedata.normalize('NFD', title) if not unicodedata.combining(c))
     if (plain != title and plain.isascii() and plain not in aliases
             and matches_bound_title_year(f"{plain} {programme['year']}", title, programme['year'])):
@@ -739,20 +753,32 @@ class SubtitleCache:
         if not _PROVIDER_PROCESSES.acquire(blocking=False):
             raise DiscoveryDeferred('subtitle_provider_process_capacity')
         try:
-            ensure_discovery_headroom()
-            request = json.dumps(dict(root=str(self.root), legacyRoots=[str(p) for p in self.legacy_roots],
-                                      programme=programme, options=options))
-            # glibc otherwise reserves separate virtual arenas for download
-            # threads. Share one within the Linux worker's existing RLIMIT_AS.
-            worker_env = {**os.environ, 'MALLOC_ARENA_MAX': '1'} if sys.platform == 'linux' else None
-            try:
-                result = subprocess.run(
-                    [sys.executable, str(Path(__file__).with_name('discovery_worker.py'))],
-                    input=request, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    env=worker_env, timeout=180, check=False,
-                )
-            except subprocess.TimeoutExpired:
-                raise DiscoveryDeferred('subtitle_provider_process_timeout') from None
+            def lookup(params):
+                ensure_discovery_headroom()
+                request = json.dumps(dict(root=str(self.root), legacyRoots=[str(p) for p in self.legacy_roots],
+                                          programme=programme, options=params))
+                # Share a single glibc arena within the existing worker limit.
+                env = {**os.environ, 'MALLOC_ARENA_MAX': '1'} if sys.platform == 'linux' else None
+                try:
+                    return subprocess.run(
+                        [sys.executable, str(Path(__file__).with_name('discovery_worker.py'))],
+                        input=request, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        env=env, timeout=180, check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    raise DiscoveryDeferred('subtitle_provider_process_timeout') from None
+            result = lookup(options)
+            # A large combined search may exhaust its parser before committing
+            # any editions. Retry only the bound original in a fresh worker.
+            if (result.returncode == 84
+                    and not options.get('refresh') and not options.get('recover_original')
+                    and programme.get('identityEvidence') and not programme.get('contextKind')
+                    and re.fullmatch(r'tt[0-9]{7,10}', str(programme.get('imdbId', '')))):
+                fallback = lookup(dict(requested_language='en', recover_original=True))
+                check_worker_status(fallback.returncode)
+                admitted = self._admitted_service_cache(programme)
+                if any(row.get('tracks', {}).get('en') for row in admitted):
+                    return admitted
             check_worker_status(result.returncode)
             programme = resolve_identity(programme, self.root)
             return self._admitted_service_cache(programme)

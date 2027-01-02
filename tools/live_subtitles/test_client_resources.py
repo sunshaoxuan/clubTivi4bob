@@ -642,6 +642,34 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
             self.assertEqual(status['resourceLanguages'], ['en'])
             self.assertEqual(response['resourceManifest']['resources'][0]['languages'], ['en'])
 
+    def test_subtitle_cat_direct_pair_requires_capability_and_film_binding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, _, _, _, _ = self.fixture(directory)
+            row = hub.candidates[0]
+            label = 'Film.2011.720p-[TEST].ENG'
+            row['tracks']['zh-CN'] = [dict(c, text='字幕'+str(c['index'])) for c in row['tracks']['en']]
+            for tag, number in [('en', '1'), ('zh-CN', '2')]:
+                row['provenance'][tag] = dict(provider='Subtitle Cat', language=tag, label=label,
+                    sha256=number*64, url=f'https://www.subtitlecat.com/subs/{number}/{label}-{tag}.srt')
+            hub.candidates = [row]
+            features = ['clientClockV1', RESOURCE_TIMELINE_FEATURE, 'localAlignmentOnlyV1',
+                        'originalSrtV1', 'originalDisplayV1']
+            legacy = hub.create(hub.source, None, 'zh-CN', features)
+            token = hub.create(hub.source, None, 'zh-CN', features+['subtitleCatSrtV1'])
+            def resources(t=token):
+                return hub.response(t)['resourceManifest']['resources']
+            self.assertEqual(resources(legacy), [])
+            paired, = resources()
+            self.assertEqual(paired['languages'], ['en', 'zh-CN'])
+            self.assertEqual(paired['displaySrt']['originalSrt']['fileId'], f'cat:2/{label}-zh-CN.srt')
+            self.assertNotIn('https:', json.dumps(paired))
+            hub.set_language(token, 'zh-CN', variant=paired['variantIds'][-1])
+            self.assertEqual(resources(), [paired])
+            with patch.dict(row['provenance']['zh-CN'], url='https://other.example/subs/2/'+label+'-zh-CN.srt'):
+                self.assertEqual(resources()[0]['languages'], ['en'])
+            with patch.dict(hub.resource_identity, year=2012):
+                self.assertEqual(resources(), [])
+
     def test_late_display_file_keeps_original_clock_and_requires_bound_timing(self):
         with tempfile.TemporaryDirectory() as directory:
             hub, _, _, _, save = self.fixture(directory)

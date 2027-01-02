@@ -163,6 +163,33 @@ void main() {
       final row = info(true)
         ..['variantIds'] = [variant, 'e' * 64]
         ..['displaySrt'] = info(false);
+      final cat = info(false);
+      cat['originalSrt']['fileId'] = 'cat:515/Film.2011-[TEST].ENG-zh-CN.srt';
+      final catDisplay = SubtitleResourceDescriptor.parse({
+        ...row,
+        'displaySrt': cat,
+      }).display!;
+      expect(
+        DownloadedSubtitleResource.decode(
+          zh,
+          catDisplay,
+          'programme',
+        ).reference.cues.length,
+        3,
+      );
+      for (final bad in [
+        'cat:1/../file-zh-CN.srt',
+        'cat:1/file-en.srt',
+        'cat:1/file-zh-CN.srt?x',
+        'cat:1/%2Ffile-zh-CN.srt',
+        'https://example.com/x',
+      ]) {
+        cat['originalSrt']['fileId'] = bad;
+        expect(
+          () => SubtitleResourceDescriptor.parse(cat),
+          throwsFormatException,
+        );
+      }
       final paired = SubtitleResourceDescriptor.parse(row);
       final base = await cache.load(
         paired,

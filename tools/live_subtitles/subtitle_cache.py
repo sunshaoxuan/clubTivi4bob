@@ -193,6 +193,26 @@ class BodyPin:
         self.handle.close()
 
 
+def prioritize_originals(rows):
+    """Rank direct English files at ingestion, never decode lazy hits to sort."""
+    def direct(row):
+        return (source_language(row) == 'en' and
+                source_facts(row).get('provider') == 'OpenSubtitles via Stremio')
+    def rank(row):
+        cues = row['tracks']['en']
+        previous = -1
+        for cue in cues:
+            if cue['start'] < previous:
+                return (1, 0)
+            previous = cue['start']
+        return (0, -len(cues))
+    originals = [row for row in rows if direct(row)]
+    if len(originals) < 2 or any(isinstance(row['tracks']['en'], CachedCues) for row in originals):
+        return rows
+    ordered = iter(sorted(originals, key=rank))
+    return [next(ordered) if direct(row) else row for row in rows]
+
+
 class CachedCues(Sequence):
     """Immutable cue metadata with a bounded, shared decoded body cache."""
     def __init__(self, path, record):
@@ -935,6 +955,7 @@ class SubtitleCache:
                     # search temporarily omits them. Different English grids stay separate.
                     values = sorted(merge_editions([*cached, *found]),
                         key=lambda c: 0 if source_facts(c).get('provider')=='OpenSubtitles via Stremio' else 1)
+                    values = prioritize_originals(values)
                     self.store(folder, programme, values, download_root, searched=True,
                                requested_language=requested_language,
                                preserve_searches=searches if recover_original else None)

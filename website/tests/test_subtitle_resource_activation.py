@@ -409,3 +409,43 @@ if __name__ == '__main__':
         backend.tempfile.mkstemp = mkstemp
         release.run(context['archive'])
         raise SystemExit('write checkpoint not reached')
+
+
+@pytest.mark.parametrize('fault', ['none','missing','changed','uncommitted','archive','wrong_root','unknown'])
+def test_pinned_history_never_retargets_recovery(tmp_path,monkeypatch,fault):
+    c = case(tmp_path)
+    old = runner(tmp_path)
+    old.run(c['archive'])
+    previous = old.roots['tools/live_subtitles']
+    new = tmp_path / 'new'
+    new.mkdir()
+    for name in FILES:
+        (new / Path(name).name).write_bytes(OLD)
+    live = runner(tmp_path)
+    live.roots['tools/live_subtitles'] = new
+    record = old.directory / 'record.json'
+    if fault == 'uncommitted':
+        j = json.loads(record.read_bytes())
+        j['state'] = j['events'][-1] = 'prepared'
+        record.write_text(json.dumps(j))
+    monkeypatch.setattr(backend, '_PREVIOUS_SUBTITLE_ROOT', previous.resolve())
+    monkeypatch.setattr(backend, '_PREVIOUS_SUBTITLE_BINDING', old.binding())
+    monkeypatch.setattr(backend, '_CURRENT_SUBTITLE_BINDING', live.binding())
+    monkeypatch.setattr(backend, '_PREVIOUS_SUBTITLE_RECORDS',
+                        {SHA: backend.digest(record.read_bytes())})
+    monkeypatch.setattr(backend, 'SUBTITLE_JOURNAL_ROOT', old.protected)
+    if fault == 'missing': old.directory.rename(tmp_path / 'retained')
+    if fault == 'changed': record.write_bytes(record.read_bytes()+b' ')
+    if fault == 'archive': (old.directory/'candidate.tar.gz').write_bytes(b'bad')
+    if fault == 'wrong_root': previous.rename(tmp_path/'prior'); previous.mkdir()
+    if fault == 'unknown': monkeypatch.setattr(backend, '_PREVIOUS_SUBTITLE_RECORDS', {})
+    def history():
+        with backend.subtitle_history_barrier(c['plan'],live.roots,()):
+            pass
+    if fault == 'none':
+        history()
+        assert live.load_history()['state'] == 'committed'
+    else:
+        with pytest.raises(ValueError): history()
+    with pytest.raises((ValueError,FileNotFoundError)): live.load()
+    assert all((new / Path(name).name).read_bytes() == OLD for name in FILES)

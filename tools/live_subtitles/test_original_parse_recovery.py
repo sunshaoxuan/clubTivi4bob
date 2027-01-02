@@ -36,10 +36,25 @@ class OriginalRecovery(unittest.TestCase):
 
     def test_no_recursive_repair_or_unverified_lookup(self):
         for status, film, opts in [(84,self.film,dict(recover_original=True)),(84,self.film,dict(refresh=True)),
-                                  (84,dict(self.film,identityEvidence=None),{}),(83,self.film,{})]:
+                                  (84,dict(self.film,identityEvidence=None),{}),(82,self.film,{})]:
             with tempfile.TemporaryDirectory() as d, patch('subtitle_cache.ensure_discovery_headroom'), \
                     patch('subtitle_cache.subprocess.run',return_value=SimpleNamespace(returncode=status)) as run:
                 cache = SubtitleCache(Path(d))
                 with self.assertRaises(DiscoveryDeferred):
                     cache.discover_for_service(film, **opts)
                 self.assertEqual(run.call_count, 1)
+
+    def test_download_memory_error_retries_only_verified_original(self):
+        import json
+        for fallback in (0, 83):
+            with self.subTest(fallback=fallback), tempfile.TemporaryDirectory() as d, \
+                    patch('subtitle_cache.ensure_discovery_headroom'), \
+                    patch('subtitle_cache.subprocess.run', side_effect=[
+                        SimpleNamespace(returncode=83), SimpleNamespace(returncode=fallback)]) as run:
+                cache = SubtitleCache(Path(d))
+                with patch.object(cache, '_admitted_service_cache', return_value=[]):
+                    with self.assertRaisesRegex(DiscoveryDeferred, 'memory_error_download'):
+                        cache.discover_for_service(self.film)
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(json.loads(run.call_args.kwargs['input'])['options'],
+                                 {'requested_language':'en','recover_original':True})

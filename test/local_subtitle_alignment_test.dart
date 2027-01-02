@@ -119,6 +119,51 @@ void hear(
 );
 
 void main() {
+  for (final mode in ['agree', 'drift', 'weak', 'repeated', 'reversed', 'ad']) {
+    test('sparse timestamps $mode', () {
+      final x = model(
+        resource: fixture(
+          edit: (body) {
+            final c = body['tracks'][0]['cues'];
+            c[0]['text'] = 'Compass through stormy mountain passages';
+            c[1]['text'] = 'Silver crosses frozen river waters';
+            if (mode == 'repeated') c[2]['text'] = c[0]['text'];
+          },
+        ).resource,
+      );
+      void feed(int start, List<String> terms) => x.observe(
+        [
+          for (var i = 0; i < terms.length; i++)
+            {
+              'word': terms[i],
+              'start': i * .32,
+              'probability': mode == 'weak' ? .35 : .95,
+            },
+        ],
+        start.toDouble(),
+        start + 3.0,
+        epoch: 1,
+        asset: 'asset',
+        audioLanguage: 'en',
+      );
+      feed(5, ['Compass', 'noise', 'stormy', 'noise', 'passages']);
+      expect(x.locked, isFalse);
+      if (mode == 'ad') {
+        x.setPlayback(1, 'asset', ad: true);
+        x.setPlayback(1, 'asset', ad: false);
+      }
+      feed(mode == 'drift' ? 17 : 15, [
+        'Silver',
+        'noise',
+        mode == 'reversed' ? 'waters' : 'frozen',
+        'noise',
+        mode == 'reversed' ? 'frozen' : 'waters',
+      ]);
+      expect(x.locked, mode == 'agree');
+      if (mode == 'agree') expect(x.textAt(15.3), contains('Silver'));
+    });
+  }
+
   test(
     'late direct display reuses English proof, withdrawal and mismatches are safe',
     () async {

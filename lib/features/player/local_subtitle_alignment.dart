@@ -63,12 +63,20 @@ class _EditionClock {
   _EditionClock(this.resource) {
     for (final track in resource.tracks.where((t) => !t.generated)) {
       final index = <String, List<LocalSubtitleCue>>{};
+      final lines = _lines[track.language] = {};
+      final frequency = _frequency[track.language] = {};
       final triples = <String, int>{};
       final starts = <int, String>{};
       final short = <int>{};
       final tail = <String>[];
       for (final cue in track.cues) {
         final words = subtitleAnchorTokens(cue.text);
+        if (words.length >= 4) {
+          (lines[words.first] ??= []).add((cue, words.take(8).toList()));
+          for (final word in words) {
+            frequency[word] = (frequency[word] ?? 0) + 1;
+          }
+        }
         // Count occurrences even inside longer lines and across cue breaks.
         for (final word in words) {
           tail.add(word);
@@ -112,7 +120,84 @@ class _EditionClock {
   LocalAlignmentProof? proof;
   (_Anchor, LocalAlignmentProof)? _suspendedOnset;
 
+  // Use only real cue onsets for time. Later words corroborate identity
+  // even when ASR skips or substitutes intervening words.
+  final _lines =
+      <String, Map<String, List<(LocalSubtitleCue, List<String>)>>>{};
+  final _frequency = <String, Map<String, int>>{};
+  final _pending = <String, Map<int, _Anchor>>{};
+
+  void _sparse(
+    String language,
+    List<_Token> tokens,
+    double window,
+    List<_Anchor> found,
+  ) {
+    final lines = _lines[language]!, freq = _frequency[language]!;
+    final pending = _pending.putIfAbsent(language, () => {});
+    for (var i = 0; i < tokens.length - 2; i++) {
+      final a = tokens[i];
+      final choices = lines[a.text];
+      if (a.probability < .7 || choices == null || choices.length > 80) {
+        continue;
+      }
+      _Anchor? hit;
+      for (final (cue, line) in choices) {
+        var index = 1, count = 1;
+        var rare = a.text.length >= 4 && freq[a.text]! <= 10;
+        var last = a.at;
+        final seen = {a.text};
+        for (var j = i + 1; j < tokens.length && j < i + 8; j++) {
+          final t = tokens[j];
+          if (t.at - a.at > math.min(4.0, cue.end - cue.start + .25)) break;
+          if (t.probability < .5 || t.at <= tokens[j - 1].at) break;
+          if (t.probability < .7 || seen.contains(t.text)) continue;
+          final pos = line.indexOf(t.text, index);
+          if (pos < 0) continue;
+          last = t.at;
+          index = pos + 1;
+          seen.add(t.text);
+          count++;
+          rare |= t.text.length >= 4 && freq[t.text]! <= 10;
+        }
+        if (count < 3 || !rare || last - a.at < .25) continue;
+        if (hit != null) {
+          hit = null;
+          break;
+        }
+        hit = (
+          cue: cue.index,
+          media: a.at,
+          subtitle: cue.start,
+          window: window,
+        );
+      }
+      if (hit != null) pending[hit.cue] = hit;
+    }
+    if (pending.length > 32) pending.clear();
+    // Require corroboration across different lines, not overlapping decodes.
+    final votes = [...pending.values, ...found];
+    final supported = <int, _Anchor>{};
+    for (final a in pending.values) {
+      if (votes.any(
+        (b) =>
+            a.cue != b.cue &&
+            (a.media - b.media).abs() >= 1 &&
+            (a.subtitle - b.subtitle - (a.media - b.media)).abs() <= .32,
+      )) {
+        supported[a.cue] = a;
+      }
+    }
+    if (supported.isEmpty) return;
+    final offsets = supported.values.map((p) => p.subtitle - p.media);
+    if (offsets.reduce(math.max) - offsets.reduce(math.min) > .4) return;
+    for (final a in supported.values) {
+      if (!found.any((b) => a.cue == b.cue)) found.add(a);
+    }
+  }
+
   void clear() {
+    _pending.clear();
     _suspendedOnset = null;
     points.clear();
     alternatives.clear();
@@ -235,6 +320,11 @@ class _EditionClock {
         }
         i += 5;
       }
+    }
+    if (proof == null && tokens.length <= 512) {
+      _sparse(speech.language!, tokens, speech.start, found);
+    } else if (proof != null) {
+      _pending.clear();
     }
     if (found.isEmpty) return;
     final fresh = <_Anchor>[];

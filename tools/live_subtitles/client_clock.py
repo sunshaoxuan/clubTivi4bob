@@ -686,6 +686,44 @@ class TextHub:
                 and self._current_resource_identity(session, identity)
                 and self.cache.client_delivery_configured() is False)
 
+    def _original_file(self, session, identity, candidate, catalog, languages, pinned):
+        locator = original_locator(self.programme['key'], identity, candidate, catalog)
+        if locator and session.get('originalDisplay') and locator['sourceLanguage'] == 'en':
+            # Keep English as the sole acoustic clock. A second verified
+            # provider file is optional and is never served by this hub.
+            for tag in languages:
+                if not tag or tag == 'en':
+                    continue
+                display = original_locator(self.programme['key'], identity, candidate, catalog, track=tag)
+                if (not display or not display['variantIds']
+                        or (pinned and display['variantIds'] != [pinned])
+                        or display['version'] == locator['version']
+                        or display['originalSrt']['fileId'] == locator['originalSrt']['fileId']
+                        or not timing_evidence(source_track(candidate), candidate['tracks'][tag],
+                                               source_facts(candidate), candidate['provenance'][tag])):
+                    continue
+                locator['displaySrt'] = display
+                locator['languages'].append(tag)
+                locator['variantIds'].extend(display['variantIds'])
+                break
+        if locator and (not pinned or pinned in locator['variantIds']):
+            return locator
+
+    def _original_choices(self, session, catalog):
+        # Resolve each edition independently before deduplication and the
+        # three-choice cap. A pin can expose files outside the automatic set.
+        allowed = {}
+        identity = getattr(self, 'resource_identity', None)
+        if not self._current_resource_identity(session, identity):
+            return allowed
+        for candidate in self.candidates or ():
+            for tag in candidate['tracks']:
+                choice = catalog.track(candidate, tag)
+                if choice and self._original_file(session, identity, candidate, catalog,
+                                                  (tag,), choice['id']):
+                    allowed[id(choice)] = choice['id']
+        return allowed
+
     def resource_exports(self, session):
         identity = getattr(self, 'resource_identity', None)
         previous = session.pop('resourceReference', None)
@@ -711,26 +749,9 @@ class TextHub:
                                    languages, catalog, permitted,
                                    related=self.candidates, acoustic_language=hint, pinned=pinned)
             if not item and direct:
-                locator = original_locator(self.programme['key'], identity, candidate, catalog)
-                if locator and session.get('originalDisplay') and locator['sourceLanguage'] == 'en':
-                    # Keep English as the sole acoustic clock. A second verified
-                    # provider file is optional and is never served by this hub.
-                    for tag in languages if pinned else (session['language'], alternate):
-                        if not tag or tag == 'en':
-                            continue
-                        display = original_locator(self.programme['key'], identity, candidate, catalog, track=tag)
-                        if (not display or not display['variantIds']
-                                or (pinned and display['variantIds'] != [pinned])
-                                or display['version'] == locator['version']
-                                or display['originalSrt']['fileId'] == locator['originalSrt']['fileId']
-                                or not timing_evidence(source_track(candidate), candidate['tracks'][tag],
-                                                       source_facts(candidate), candidate['provenance'][tag])):
-                            continue
-                        locator['displaySrt'] = display
-                        locator['languages'].append(tag)
-                        locator['variantIds'].extend(display['variantIds'])
-                        break
-                if locator and (not pinned or pinned in locator['variantIds']):
+                locator = self._original_file(session, identity, candidate, catalog,
+                                              languages if pinned else (session['language'], alternate), pinned)
+                if locator:
                     item = locator, None
             if not item:
                 continue
@@ -1357,6 +1378,12 @@ class TextHub:
             catalog = self.variant_catalog()
             reference = session.get('reference') if current else None
             pinned = session.get('variantId') if current else None
+            allowed = None
+            if current and session.get('originalSrt') and self.cache.client_delivery_configured() is False:
+                allowed = self._original_choices(session, catalog)
+                if pinned and self.candidates is not None and pinned not in allowed.values():
+                    session.pop('variantId', None)
+                    pinned = None
             phase = ('programme_unavailable' if not valid else
                      'service_unavailable' if self.discovery_error else
                      'searching' if self.candidates is None else
@@ -1364,7 +1391,7 @@ class TextHub:
                      'synchronizing' if session.get('semanticState',{}).get('inFlight') or self.drafting_clock(session) else
                      'unavailable' if not self.candidates or session['exhausted'] else
                      'matched' if reference else 'synchronizing')
-            choices = catalog.choices(reference, pinned) if valid else []
+            choices = catalog.choices(reference, pinned, allowed) if valid else []
             if pinned:
                 active = pinned if catalog.supports(reference, pinned) and not session.get('ad') else None
             else:
@@ -1390,7 +1417,7 @@ class TextHub:
             retry_after = max(0, math.ceil(getattr(self, 'deferred_until', 0) - time.monotonic()))
             status = dict(phase=phase, translation=translation, candidateCount=len(self.candidates or []),
                           searchingLanguages=sorted(searching) if valid else [],
-                          resourceLanguages=sorted({choice['language'] for choice in choices}) or discovered_languages,
+                          resourceLanguages=sorted({choice['language'] for choice in choices}) or (discovered_languages if allowed is None else []),
                           sourceLanguages=discovered_source_languages,
                           availableLanguages=available,
                           cacheHit=bool(self.candidates and all(candidate.get('cacheHit') for candidate in self.candidates)),

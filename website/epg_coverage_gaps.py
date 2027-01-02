@@ -9,6 +9,7 @@ import json
 
 from epg_ingest import EpgError, parse_source
 import epg_store as store
+from epg_title_rules import filter_rows
 
 
 def migrate(conn):
@@ -28,7 +29,7 @@ def migrate(conn):
 
 
 def _coverage(conn, mapping, now):
-    rows = conn.execute('''SELECT starts,stops,provenance FROM epg_programmes
+    rows = conn.execute('''SELECT starts,stops,title,provenance FROM epg_programmes
       WHERE channel_id=? AND source_id=? AND original_id=? AND stops>?
       AND starts<=? ORDER BY starts,stops LIMIT 10001''',
         (mapping['channel_id'], mapping['source_id'], mapping['original_id'],
@@ -40,6 +41,7 @@ def _coverage(conn, mapping, now):
         raise EpgError('channel_monitor_provenance_mismatch')
     if any(a['stops'] > b['starts'] for a, b in zip(rows, rows[1:])):
         raise EpgError('channel_monitor_overlapping_records')
+    rows = filter_rows(rows)
     current = any(row['starts'] <= now < row['stops'] for row in rows)
     future = any(row['starts'] > now for row in rows)
     return current, future, min((row['starts'] for row in rows if row['starts'] > now), default=None)

@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../../../core/server_egress.dart';
 import 'package:dio/dio.dart';
 import '../../models/channel.dart';
+import '../../models/epg_title_rules.dart';
 
 /// Xtream Codes API client.
 ///
@@ -155,9 +156,11 @@ class XtreamClient {
     );
     final data = response.data as Map<String, dynamic>;
     final listings = data['epg_listings'] as List? ?? [];
-    return listings
+    final rows = listings
         .map((e) => XtreamEpgEntry.fromJson(e as Map<String, dynamic>))
         .toList();
+    removeEpgRows(rows, rejectedTitleIndices(rows, title: (row) => row.title));
+    return rows;
   }
 
   /// Build a live stream URL.

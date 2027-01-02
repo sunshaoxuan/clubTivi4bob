@@ -507,4 +507,5 @@ def test_cached_dayparts_cannot_return_after_refresh(world):
         assert not list(guides.candidates(conn, {A['id']: A}, NOW)())
         conn.executemany('UPDATE epg_programmes SET title=? WHERE starts=?',
                          [('Station - ' + slot, NOW + i * 3600) for i, slot in enumerate(slots)])
-    assert published(root) == {}
+    # The old cache also contains real shows. Preserve them without filling the gap.
+    assert published(root)['guide-a'] == [(NOW + i * 3600, f'Show {i}') for i in [-1, *range(3, 10)]]

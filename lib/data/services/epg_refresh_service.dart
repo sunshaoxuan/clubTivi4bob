@@ -15,6 +15,7 @@ import '../datasources/local/database.dart' as db;
 import '../datasources/parsers/xmltv_parser.dart';
 import '../datasources/remote/xtream_client.dart';
 import '../models/server_epg_snapshot.dart';
+import '../models/epg_title_rules.dart';
 import '../../features/providers/provider_manager.dart';
 import 'epg_ui_refresh.dart';
 import 'local_epg_binding.dart';
@@ -316,6 +317,16 @@ class EpgRefreshService {
         'EPG source or programme identity is invalid',
       );
     }
+    // Server snapshots have already filtered rows together with their identities.
+    final programmes = result.programmes;
+    final rejected = sourceId == serverEpgSourceId
+        ? const <int>{}
+        : rejectedEpgRows(programmes);
+    final accepted = rejected.isEmpty ? programmes : programmes.toList();
+    removeEpgRows(accepted, rejected);
+    if (!accepted.any((p) => p.stop.isAfter(now))) {
+      throw const FormatException('No usable EPG after title filtering');
+    }
     await _db.transaction(() async {
       if (!(await _db.getAllEpgSources()).any(
         (source) => source.id == sourceId,
@@ -337,7 +348,7 @@ class EpgRefreshService {
 
       // Replacing programmes, channel metadata and refresh time is one commit.
       await _db.deleteEpgProgrammesForSource(sourceId);
-      final programmeCompanions = result.programmes.map((p) {
+      final programmeCompanions = accepted.map((p) {
         return db.EpgProgrammesCompanion.insert(
           epgChannelId: '${sourceId}_${p.channelId}',
           sourceId: sourceId,

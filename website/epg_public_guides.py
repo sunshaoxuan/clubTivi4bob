@@ -20,6 +20,7 @@ import argparse
 from collections import Counter, defaultdict
 from datetime import datetime
 import fcntl
+from operator import itemgetter
 import hashlib
 import json
 from pathlib import Path
@@ -42,6 +43,7 @@ from epg_publish_worker import guide_writers_paused
 import epg_guide_search as search
 import epg_site_guides as sites
 import epg_store as store
+from epg_title_rules import filter_rows
 from process_channel_inventory import _HTTPSHandler
 from source_registry import validate_public_url
 
@@ -94,8 +96,6 @@ PAST, KNOWN = 2 * HOUR, 54 * HOUR
 # What is published. Short, so that thousands of channels stay a download and a memory
 # load that an old TV box can take. A stored schedule is extended when half is over.
 AHEAD, EXTEND = 18 * HOUR, 10 * HOUR
-PLACEHOLDER = re.compile(r'暂无|暂未|未提供|精彩节目|节目预告|以播出为准|no (?:programme|program|information|data|epg)'
-                         r'|not available|to be announced|^tba$|нет (?:данных|программы)', re.I)
 # Two guides have these an hour apart, and nothing here tells which one is right.
 UNSETTLED = {'antenainternational', 'protvinternational'}
 FEEDS = {'', 'SD', 'HD', 'FHD', 'UHD', '4K', 'Panregional'}  # the same programmes
@@ -350,7 +350,7 @@ def read_guide(stream, keys, now, labels={}, own=(), suffix=False):
 
 def schedule(rows, now):
     """One clean line of programmes, or None when the guide says nothing useful."""
-    rows = sorted(set(rows))
+    rows = filter_rows(sorted(set(rows)), itemgetter(2))
     result, clashes = [], 0
     for a, b, title in rows:
         if result and a < result[-1][1]:
@@ -364,9 +364,7 @@ def schedule(rows, now):
     # Frequent overlaps mean two stations mixed under one name.
     if not result or clashes * 10 > len(rows):
         return None
-    if (store.daypart_template(title for _, _, title in result)
-            or len({title for _, _, title in result}) < 3
-            or sum(bool(PLACEHOLDER.search(title)) for _, _, title in result) * 2 > len(result)):
+    if len({title for _, _, title in result}) < 3:
         return None
     if not any(a <= now < b for a, b, _ in result) or not any(a > now for a, _, _ in result):
         return None
@@ -487,9 +485,7 @@ def candidates(conn, guides, now):
             if row['source_id'] not in guides:
                 continue
             cached = json.loads(zlib.decompress(row['line']))
-            if store.daypart_template(r[2] for r in cached):
-                continue
-            line = [tuple(r) for r in cached if r[1] > now - PAST]
+            line = [tuple(r) for r in filter_rows(cached, itemgetter(2)) if r[1] > now - PAST]
             if not any(a <= now < b for a, b, _ in line) or not any(a > now for a, _, _ in line):
                 continue
             if row['channel_id'] != current:
@@ -602,6 +598,7 @@ def store_channel(conn, guide, row, now):
     if same:
         stored = [tuple(r) for r in conn.execute('''SELECT starts,stops,title FROM epg_programmes WHERE channel_id=?
             AND source_id=? AND original_id=? AND stops>? ORDER BY starts''', (channel_id, sid, original, now - PAST))]
+        stored = filter_rows(stored, itemgetter(2))
         last = max((a for a, _, _ in stored), default=0)
         if (last >= min(now + EXTEND, reach(line))
                 and [r for r in stored if r[1] > now] == [r for r in row['line'] if r[1] > now and r[0] <= last]):

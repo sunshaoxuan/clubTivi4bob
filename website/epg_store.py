@@ -15,6 +15,7 @@ import re
 import time
 
 from epg_discovery import fingerprint
+from epg_title_rules import filter_rows
 from epg_ingest import EpgError, parse_xmltv, fetch
 from publish_channel_catalog import _atomic_write
 from source_registry import validate_public_url
@@ -454,25 +455,6 @@ def published_channel(mapping):
             'catalogIdentityHash': published_hash, 'confidence': mapping['confidence']}
 
 
-# Some XMLTV lists rotate the same generic dayparts under every station name.
-_DAYPART = re.compile(
-    r' - (?:Late Night|Overnight Re-run|Early Morning|Live Broadcast|Morning Edition|'
-    r'Midday Programming|Afternoon Programming|Evening Prime)$', re.I)
-
-
-def daypart_template(titles):
-    """Require several different slots with a shared prefix to protect real film titles."""
-    slots = {}
-    for title in titles:
-        match = _DAYPART.search(title)
-        if match and match.start():
-            seen = slots.setdefault(title[:match.start()].casefold(), set())
-            seen.add(match.group().casefold())
-            if len(seen) >= 3:
-                return True
-    return False
-
-
 def build_payload(conn, now=None, runway=0):
     """All publishable channels that still have a programme starting after ``runway`` seconds."""
     now = int(time.time() if now is None else now)
@@ -485,9 +467,6 @@ def build_payload(conn, now=None, runway=0):
         rows = conn.execute('''SELECT * FROM epg_programmes WHERE channel_id=? AND source_id=? AND original_id=?
           AND stops>? AND starts<=? ORDER BY starts,stops,title''',
             (identity, mapping['source_id'], mapping['original_id'], now - PUBLIC_HISTORY_SECONDS, now + 14 * 86400)).fetchall()
-        # Old schedules can survive a rejected refresh until the last row expires.
-        if mapping['source_id'].startswith('public-guide-') and daypart_template(r['title'] for r in rows):
-            continue
         # A grant or contextual review can change before the next ingestion.
         # Retain the last-good rows privately until their provenance is rebuilt
         # under the current approval, and never publish a mixed permission set.
@@ -504,10 +483,12 @@ def build_payload(conn, now=None, runway=0):
             checked_rows.append((row, provenance))
         if len(checked_rows) != len(rows):
             continue
+        # Validate the complete provenance set before dropping any cached placeholders.
+        checked_rows = filter_rows(checked_rows, lambda pair: pair[0]['title'])
         # A real source gap at now does not invalidate its dated future rows.
         # Coverage reports measure current + future separately; never invent a
         # current programme or drop the entire channel merely to fill a gap.
-        if not any(p['starts'] > now + runway for p in rows):
+        if not any(p['starts'] > now + runway for p, _ in checked_rows):
             continue
         channel = published_channel(mapping)
         channels.append(channel)

@@ -72,7 +72,7 @@ def main():
     groups = {
         'ccnode.briconbric.com': [('internal_epg_auth.py', '/opt/bobtv/site/internal_epg_auth.py'),
             *[(name, '/opt/bobtv/site/' + name) for name in
-              ['epg_store.py', 'epg_runtime_health.py', 'catalog_access.py', 'epg_api.py']]],
+              ['epg_title_rules.py', 'epg_store.py', 'epg_runtime_health.py', 'catalog_access.py', 'epg_api.py']]],
         'cndrp.com': [('resource_relay.py', '/opt/bobtv-relay/resource_relay.py'),
             ('deploy/bobtv-resource-relay-cache.conf', '/etc/nginx/conf.d/bobtv-resource-cache.conf')],
     }

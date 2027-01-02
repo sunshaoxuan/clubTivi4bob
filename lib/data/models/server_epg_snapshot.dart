@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 
 import '../datasources/parsers/xmltv_parser.dart';
 import 'epg.dart';
+import 'epg_title_rules.dart';
 import 'catalog_epg_identity.dart';
 
 const serverEpgSourceId = 'bobtv-server-epg';
@@ -275,6 +276,24 @@ Future<ServerEpgSnapshot> decodeServerEpg(Map<String, Object> message) async {
       maxStop != manifest.coverageEndUtc) {
     throw const FormatException('EPG coverage mismatch');
   }
+  final rejected = rejectedEpgRows(programmes);
+  if (rejected.isNotEmpty) {
+    removeEpgRows(programmes, rejected);
+    removeEpgRows(programmeIdentities, rejected);
+    final remaining = programmes
+        .where((p) => p.start.millisecondsSinceEpoch ~/ 1000 > now)
+        .map((p) => p.channelId)
+        .toSet();
+    if (remaining.isEmpty) {
+      throw const FormatException('No usable EPG after title filtering');
+    }
+    identities.removeWhere((key, _) => !remaining.contains(key));
+    channels.removeWhere((c) => !remaining.contains(c.id));
+    programmes.removeWhere((p) => !remaining.contains(p.channelId));
+    programmeIdentities.removeWhere(
+      (p) => !remaining.contains(p['catalogChannelId']),
+    );
+  }
   return ServerEpgSnapshot(
     XmltvResult(channels: channels, programmes: programmes),
     Map.unmodifiable(identities),
@@ -541,6 +560,9 @@ Future<ServerEpgProgrammes> decodeServerEpgProgrammes(
           ),
         );
       }
+      final rejected = rejectedEpgRows(rows);
+      removeEpgRows(rows, rejected);
+      removeEpgRows(facts, rejected);
       _requireOrdered(rows, now);
       result[id] = ServerEpgChannelProgrammes(rows, facts);
     } on FormatException {

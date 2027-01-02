@@ -202,6 +202,11 @@
     "history_title": "Modifications récentes",
     "history": [
       [
+        "2027-01-02",
+        "v1.4.27 · Synchronisation plus rapide des sous-titres",
+        "Le lecteur utilise des mots clés horodatés de plusieurs répliques, même si certains mots manquent. Il continue de corriger le décalage pendant la lecture."
+      ],
+      [
         "2027-01-01",
         "v1.4.26 · Nouvelle tentative de téléchargement des sous-titres",
         "Le lecteur réessaie après un échec temporaire. Si le cache ne contient que des références, il continue à chercher des sous-titres téléchargeables et affiche la progression."

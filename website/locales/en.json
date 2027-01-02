@@ -202,6 +202,11 @@
     "history_title": "Recent changes",
     "history": [
       [
+        "2027-01-02",
+        "v1.4.27 · Faster subtitle alignment",
+        "The player can match timed keywords across lines of dialogue even when some words are missed. It continues adjusting subtitle timing during playback."
+      ],
+      [
         "2027-01-01",
         "v1.4.26 · Automatic subtitle download retries",
         "Temporary download failures now trigger a retry. When only a listing is cached, the player keeps looking for a downloadable subtitle and shows its progress."

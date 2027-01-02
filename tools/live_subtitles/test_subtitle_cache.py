@@ -406,3 +406,19 @@ class SubtitleCacheTests(unittest.TestCase):
             self.assertNotIn('ja',loaded[1]['tracks']);self.assertNotIn('fr',loaded[1]['tracks'])
 
 if __name__=='__main__':unittest.main()
+
+class OriginalOrderTests(unittest.TestCase):
+    def test_invalid_original_cannot_crowd_out_usable_tracks(self):
+        from subtitle_cache import prioritize_originals
+        def original(times):
+            return dict(tracks={'en':[dict(start=x) for x in times]},
+                        provenance={'en':dict(provider='OpenSubtitles via Stremio')})
+        bad = original([1,4,3,7,8,9])
+        short = original([1,2,3])
+        full = original([0,0,3,4,5])
+        middle = original([0,1,3,4])
+        other = candidate(['en'])
+        rows = [bad, other, short, full, middle]
+        self.assertEqual(prioritize_originals(rows), [full, other, middle, short, bad])
+        self.assertEqual(rows[0], bad)
+        self.assertEqual(prioritize_originals([other,bad]), [other,bad])

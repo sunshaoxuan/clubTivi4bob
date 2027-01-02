@@ -477,3 +477,34 @@ def test_a_guide_that_is_gone_is_not_overdue_and_one_that_is_back_is_read(five, 
     assert state == 'retired' and retry > NOW + 86400
     monkeypatch.setattr(guides, 'SOURCES', both)
     assert [r['sourceId'] for r in guides.run(five, now=NOW + 120, fetcher=serve({b: guide(*STATIONS)}))['reads']] == [b]
+
+
+def test_moviesphere_dayparts_and_us_feed():
+    titles = ['MovieSphere - Late Night', 'MovieSphere - Overnight Re-run', 'MovieSphere - Early Morning']
+    line = [(NOW + i * 10800, NOW + (i + 1) * 10800, title) for i, title in enumerate(titles)]
+    assert guides.schedule(line, NOW) is None
+    movies = ['Late Night', 'John Wick: Chapter 3 - Parabellum', 'MovieSphere - Early Morning']
+    real = [(a, b, title) for (a, b, _), title in zip(line, movies)]
+    assert guides.schedule(real, NOW) == real
+
+    cards = [dict(CN, name='MovieSphere', id=f, epgId='MovieSphere.us@' + f, countryCode='US')
+             for f in ('US', 'AU')]
+    catalog = guides.Cards(cards, {'MovieSphere.us': {'moviesphere'}})
+    for feed, expected in [('', cards[0]), ('AU', cards[1]), ('US', cards[0])]:
+        assert catalog.by_id({}, 'x', {'x': ('MovieSphere.us', feed)}) == ('direct', [expected])
+
+
+def test_cached_dayparts_cannot_return_after_refresh(world):
+    import zlib
+    root, _, _ = world
+    guides.run(root, now=NOW, fetcher=serve({A['id']: guide(('x', '湖南卫视'))}))
+    assert published(root)
+    with ingest.database(root / 'epg') as conn:
+        slots = ['Late Night', 'Overnight Re-run', 'Early Morning']
+        line = [(NOW + i * 10800, NOW + (i + 1) * 10800, 'Station - ' + slot)
+                for i, slot in enumerate(slots)]
+        conn.execute('UPDATE epg_guide_candidates SET line=?', (zlib.compress(json.dumps(line).encode()),))
+        assert not list(guides.candidates(conn, {A['id']: A}, NOW)())
+        conn.executemany('UPDATE epg_programmes SET title=? WHERE starts=?',
+                         [('Station - ' + slot, NOW + i * 3600) for i, slot in enumerate(slots)])
+    assert published(root) == {}

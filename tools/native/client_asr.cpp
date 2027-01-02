@@ -129,7 +129,7 @@ int main(int argc,char **argv) {
     // Every live client uses one greedy pass. Repeated temperature fallback
     // on effects can block timestamped dialogue and must not depend on OS.
     p.temperature_inc=0.f;p.greedy.best_of=1;
-    if(turbo){
+    if(turbo || (multilingual && !tiny && duration<=16.1)){
      // Bound the short-window attention context with quiet padding.
      p.audio_ctx=std::min(whisper_model_n_audio_ctx(ctx),std::max(128,int((pcm.size()+319)/320)+100));
     }

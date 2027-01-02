@@ -768,9 +768,9 @@ class SubtitleCache:
                 except subprocess.TimeoutExpired:
                     raise DiscoveryDeferred('subtitle_provider_process_timeout') from None
             result = lookup(options)
-            # A large combined search may exhaust its parser before committing
+            # A combined search can exhaust memory downloading or parsing before committing
             # any editions. Retry only the bound original in a fresh worker.
-            if (result.returncode == 84
+            if (result.returncode in (83, 84)
                     and not options.get('refresh') and not options.get('recover_original')
                     and programme.get('identityEvidence') and not programme.get('contextKind')
                     and re.fullmatch(r'tt[0-9]{7,10}', str(programme.get('imdbId', '')))):

@@ -128,6 +128,20 @@ def identity_title(value):
     return re.findall(r'[^\W_]+',unicodedata.normalize('NFKC',film_number(value)).casefold())
 
 
+def video_identity_candidates(exact, programme_type):
+    """Filter a published video guide lookup, never a client-supplied type."""
+    excluded = {'podcastSeries', 'podcastEpisode'}
+    if programme_type in FILM_TYPES:
+        excluded.update({'tvSeries', 'tvMiniSeries', 'tvEpisode'})
+    # Keep unknown types and conflicting classifications of the same ID
+    # ambiguous. Neither channel branding nor runtime proves a film identity.
+    remaining = [row for row in exact if row.get('qid') not in excluded]
+    retained_ids = {row['id'] for row in remaining}
+    if any(row['id'] in retained_ids and row.get('qid') in excluded for row in exact):
+        return []
+    return remaining
+
+
 def route_key(source):
     return provider_route_key(source)
 
@@ -216,16 +230,21 @@ class ProgrammeGuide:
         else:
             # An exact unique movie title can seed retrieval, but cannot authorize
             # captions: every edition still needs independent acoustic alignment.
-            title=p['title'];hint=official_imdb_id(facts);year=facts.get('year');identity_key=(title,hint,year)
+            title=p['title'];hint=official_imdb_id(facts);year=facts.get('year');kind=facts.get('programmeType')
+            if not isinstance(kind, str):
+                kind = None
+            if kind in {'tvSeries', 'tvMiniSeries', 'tvEpisode', 'podcastSeries', 'podcastEpisode'}:
+                return source, result
+            identity_key=(title,hint,year,kind)
             with self.lock:cached=self.identities.get(identity_key)
             if cached is None or now-cached[0]>3600:
                 rows=json.loads(public_read('https://v3.sg.media-imdb.com/suggestion/x/'+quote(title.lower(),safe='')+'.json')).get('d',[])
                 exact=[r for r in rows if identity_title(title) and identity_title(r.get('l',''))==identity_title(title) and re.fullmatch(r'tt[0-9]{7,10}',r.get('id','')) and isinstance(r.get('y'),int) and (not hint or hint==r['id']) and (not isinstance(year,int) or year==r['y'])]
-                # Same-name series/episodes are identity ambiguity, not entries
-                # that can be discarded to manufacture a unique film match.
-                found=exact[0] if (len({r['id'] for r in exact})==1
-                    and len({r.get('qid') for r in exact})==1
-                    and exact[0].get('qid') in FILM_TYPES) else None
+                eligible = video_identity_candidates(exact, kind)
+                found=eligible[0] if (len({r['id'] for r in eligible})==1
+                    and len({r.get('qid') for r in eligible})==1
+                    and len({r['y'] for r in eligible})==1
+                    and eligible[0].get('qid') in FILM_TYPES) else None
                 with self.lock:
                     if len(self.identities)>=1024:self.identities.pop(next(iter(self.identities)))
                     self.identities[identity_key]=(now,found)

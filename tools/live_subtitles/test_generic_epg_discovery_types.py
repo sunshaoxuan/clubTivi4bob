@@ -12,12 +12,14 @@ SOURCE = 'https://media.example.org/published/movie.m3u8'
 TITLE = 'Synthetic Feature'
 
 
-def run_hub(kind, *, ambiguous=False, conflicting_type=None):
+def run_hub(kind, *, ambiguous=False, conflicting_type=None, programme_type=None):
     now = int(time.time())
     catalogue = {'channels': [{'id': 'published-fixture', 'routes': [{'url': SOURCE}]}]}
     programmes = [{'channelId': 'published-fixture', 'sourceId': 'approved-xmltv-fixture',
                    'originalChannelId': 'fixture', 'title': TITLE,
                    'startUtc': now - 60, 'stopUtc': now + 3600, 'provenance': {}}]
+    if programme_type:
+        programmes[0]['provenance']['programmeType'] = programme_type
     metadata = [{'id': 'tt1234567', 'qid': kind, 'l': TITLE, 'y': 2020}]
     if ambiguous:
         metadata.append({'id': 'tt7654321', 'qid': kind, 'l': TITLE, 'y': 2021})
@@ -80,6 +82,25 @@ class GenericEpgDiscoveryTypes(unittest.TestCase):
         searchable, calls = run_hub('tvEpisode', conflicting_type='movie')
         self.assertFalse(searchable)
         self.assertEqual(calls, [])
+
+    def test_same_name_podcast_does_not_block_video_search(self):
+        for audio in ('podcastSeries', 'podcastEpisode'):
+            with self.subTest(audio=audio):
+                searchable, calls = run_hub('movie', conflicting_type=audio)
+                self.assertTrue(searchable)
+                self.assertTrue(calls)
+                self.assertTrue(all(row['imdbId'] == 'tt1234567' for row in calls))
+
+    def test_published_film_type_distinguishes_series_but_not_remakes(self):
+        searchable, calls = run_hub('movie', conflicting_type='tvSeries', programme_type='movie')
+        self.assertTrue(searchable and calls)
+        self.assertEqual(run_hub('movie', ambiguous=True, programme_type='movie'), (False, []))
+
+    def test_nonfilm_programme_and_unknown_conflict_are_not_films(self):
+        for kind in ('tvSeries', 'tvEpisode', 'podcastSeries', 'podcastEpisode'):
+            self.assertEqual(run_hub('movie', programme_type=kind), (False, []))
+        self.assertEqual(run_hub('movie', conflicting_type='unknown'), (False, []))
+        self.assertEqual(run_hub('podcastSeries'), (False, []))
 
     def test_unpublished_private_route_does_not_reach_identity_or_discovery(self):
         guide = ProgrammeGuide()

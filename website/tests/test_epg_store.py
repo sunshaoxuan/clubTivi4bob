@@ -749,3 +749,20 @@ def test_search_checkpoint_writes_do_not_cancel_programme_publication(conn, tmp_
         assert store.active_manifest(conn)['version'] == result['version']
     finally:
         external.close()
+
+
+def test_approved_xmltv_filters_before_storage_and_again_on_publication(conn, tmp_path):
+    grant(conn)
+    ingest(conn)
+    body = xml('No EPG')
+    update_source(conn, tmp_path, body, NOW + 900)
+    result = ingest(conn, body, NOW + 900)
+    assert result[0]['retainedLastGood']
+    assert [r['title'] for r in store.build_payload(conn, NOW)['programmes']] == ['Fixture version one', 'Next fixture']
+    with conn:
+        conn.execute("UPDATE epg_programmes SET title='TBA' WHERE starts<=?", (NOW,))
+    assert [r['title'] for r in store.build_payload(conn, NOW)['programmes']] == ['Next fixture']
+    with conn:
+        conn.execute("UPDATE epg_programmes SET title='No EPG'")
+    with pytest.raises(epg.EpgError, match='no_publishable'):
+        store.build_payload(conn, NOW)

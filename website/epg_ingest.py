@@ -26,6 +26,7 @@ import xml.etree.ElementTree as ET
 import zlib
 
 from catalog_inventory import DATA
+from epg_title_rules import filter_source
 from process_channel_inventory import _HTTPHandler, _HTTPSHandler
 from source_registry import validate_public_url
 
@@ -180,6 +181,10 @@ def fetch_source(source, now):
 
 
 def parse_source(source, payload, now):
+    return filter_source(_parse_source(source, payload, now), now)
+
+
+def _parse_source(source, payload, now):
     if source.get('format') == 'publisher-json':
         from epg_publisher_json import parse_schedule
         return parse_schedule(payload, source, now)
@@ -208,7 +213,7 @@ def parse_source(source, payload, now):
                 'coverageStartUtc': min((p['startUtc'] for p in value['programmes']), default=None),
                 'coverageEndUtc': max((p['endUtc'] for p in value['programmes']), default=None)}}
     if source.get('format') != 'tvmaze-json':
-        return parse_xmltv(payload, now, channel_ids=source.get('xmltvChannelIds'))
+        return _parse_xmltv(payload, now, channel_ids=source.get('xmltvChannelIds'))
     from epg_tvmaze import parse_schedule
     value = parse_schedule(payload, source['countryCode'], source_day(source, now), now)
     q = value['quality']
@@ -346,6 +351,10 @@ def timestamp(value):
 
 def parse_xmltv(payload, now=None, *, include_route_proof=False, channel_ids=None):
     now = int(time.time() if now is None else now)
+    return filter_source(_parse_xmltv(payload, now, include_route_proof=include_route_proof, channel_ids=channel_ids), now)
+
+
+def _parse_xmltv(payload, now, *, include_route_proof=False, channel_ids=None):
     raw, doctype_removed = _strip_standard_xmltv_doctype(_decode_payload(payload))
     channels, ambiguous, candidates = {}, set(), defaultdict(list)
     rejected, count, channel_count = Counter(), 0, 0

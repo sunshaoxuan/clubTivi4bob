@@ -56,6 +56,27 @@ void main() {
           .toList()
         ..sort();
 
+  test('placeholder-only import retains the last usable local guide', () async {
+    await expectLater(
+      service.importParsed('shared', guide('shared', 'No EPG'), at: now),
+      throwsFormatException,
+    );
+    expect(await titles(), ['Old', 'Private guide']);
+    final valid = guide('shared', 'Film');
+    await service.importParsed(
+      'shared',
+      XmltvResult(
+        channels: valid.channels,
+        programmes: [
+          ...valid.programmes,
+          ...guide('shared', '暂无节目').programmes,
+        ],
+      ),
+      at: now,
+    );
+    expect(await titles(), ['Film', 'Private guide']);
+  });
+
   test('two consecutive imports replace only their own source', () async {
     await service.importParsed(
       'shared',

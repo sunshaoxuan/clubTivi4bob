@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,6 +23,7 @@ class _Server extends BobTvApiClient {
   late List<String> ids;
   final sources = <String, String>{};
   final invalid = <String>{};
+  final titles = <(String, int), String>{};
   int edition = 1, hours = 24, manifests = 0, lists = 0, snapshots = 0;
   bool perChannel = true;
   DateTime generatedAt = _at;
@@ -49,7 +49,9 @@ class _Server extends BobTvApiClient {
           'channelId': id,
           'sourceId': sources[id] ?? 'source',
           'originalChannelId': 'original-$id',
-          'title': invalid.contains(id) ? '' : '$id edition $edition $i',
+          'title': invalid.contains(id)
+              ? ''
+              : titles[(id, i)] ?? '$id edition $edition $i',
           'startUtc': from + i * 3600,
           'stopUtc': from + (i + 1) * 3600,
           'provenance': {'approval': 'fixture'},
@@ -57,7 +59,8 @@ class _Server extends BobTvApiClient {
     ];
   }
 
-  String get version => 'epg-${sha256.convert(utf8.encode('edition $edition'))}';
+  String get version =>
+      'epg-${sha256.convert(utf8.encode('edition $edition'))}';
   List<int> get _list => gzip.encode(
     utf8.encode(
       jsonEncode({
@@ -165,10 +168,34 @@ void main() {
     return database.getUpcomingProgrammes(epgChannelId: _epg(id), at: clock);
   }
 
-  Future<int> count(String table) async => (await database
-          .customSelect('SELECT count(*) AS n FROM $table')
-          .getSingle())
-      .read<int>('n');
+  Future<int> count(String table) async =>
+      (await database
+              .customSelect('SELECT count(*) AS n FROM $table')
+              .getSingle())
+          .read<int>('n');
+
+  for (final perChannel in [true, false]) {
+    test(
+      'filters templates with matching identity rows, perChannel=$perChannel',
+      () async {
+        server.perChannel = perChannel;
+        server.titles.addAll({
+          ('channel-3', 0): 'Movies - Late Night',
+          ('channel-3', 1): 'Movies - Overnight Re-run',
+          ('channel-3', 2): 'Movies - Early Morning',
+          ('channel-3', 3): 'Late Night',
+          ('channel-3', 4): 'TBA',
+          ('channel-4', 0): 'Movies - Late Night',
+        });
+        expect(await service.check(), isTrue);
+        expect((await shown('channel-3')).first.title, 'Late Night');
+        expect((await shown('channel-4')).first.title, 'Movies - Late Night');
+        final n = (perChannel ? 2 : 60) * 24 - 4;
+        expect(await count('epg_programmes'), n);
+        expect(await count('server_epg_programme_identities'), n);
+      },
+    );
+  }
 
   test('only shown channels are fetched, once, and announced', () async {
     expect(await service.check(), isTrue);
@@ -307,7 +334,9 @@ void main() {
     server.edition = 2;
     expect(await service.check(forceVersionCheck: true), isTrue);
     final left = await database
-        .customSelect('SELECT DISTINCT epg_channel_id AS id FROM epg_programmes')
+        .customSelect(
+          'SELECT DISTINCT epg_channel_id AS id FROM epg_programmes',
+        )
         .get();
     expect([for (final r in left) r.read<String>('id')], [_epg('channel-3')]);
     expect((await shown('channel-2')).first.title, 'channel-2 edition 2 0');

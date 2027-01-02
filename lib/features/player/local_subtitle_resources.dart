@@ -68,15 +68,30 @@ class SubtitleResourceDescriptor {
   final int bytes;
   final SubtitleResourceDescriptor? display;
   final ({String fileId, String imdbId, int cueCount})? original;
+  static Uri? _originalUri(String fileId, String language) {
+    if (RegExp(r'^[1-9][0-9]{0,14}$').hasMatch(fileId)) {
+      return Uri.https(
+        'subs5.strem.io',
+        '/en/download/subencoding-stremio-utf8/src-api/file/$fileId',
+      );
+    }
+    if (!_sourceLanguages.contains(language) ||
+        !RegExp(
+          r'^cat:[1-9][0-9]{0,7}/[A-Za-z0-9][A-Za-z0-9._()\[\]-]{0,199}-' +
+              RegExp.escape(language) +
+              r'\.srt$',
+        ).hasMatch(fileId)) {
+      return null;
+    }
+    return Uri.https('www.subtitlecat.com', '/subs/${fileId.substring(4)}');
+  }
+
   Future<Uint8List> downloadOriginal() async {
     final file = original;
-    if (file == null || !RegExp(r'^[1-9][0-9]{0,14}$').hasMatch(file.fileId)) {
+    final uri = file == null ? null : _originalUri(file.fileId, sourceLanguage);
+    if (uri == null) {
       throw const FormatException('Invalid original subtitle ID');
     }
-    final uri = Uri.https(
-      'subs5.strem.io',
-      '/en/download/subencoding-stremio-utf8/src-api/file/${file.fileId}',
-    );
     final client = ServerEgress.createMediaClient();
     client.connectionTimeout = const Duration(seconds: 5);
     try {
@@ -120,7 +135,8 @@ class SubtitleResourceDescriptor {
         (direct is! Map ||
             !_keys(direct, {'imdbId', 'fileId', 'cueCount'}) ||
             direct['fileId'] is! String ||
-            !RegExp(r'^[1-9][0-9]{0,14}$').hasMatch(direct['fileId']) ||
+            language is! String ||
+            _originalUri(direct['fileId'], language) == null ||
             direct['imdbId'] is! String ||
             !RegExp(r'^tt[0-9]{7,10}$').hasMatch(direct['imdbId']) ||
             direct['cueCount'] is! int ||

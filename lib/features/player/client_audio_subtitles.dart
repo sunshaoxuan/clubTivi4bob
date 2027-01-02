@@ -321,6 +321,7 @@ class ClientAudioSubtitles {
             'localAlignmentOnlyV1',
             'originalSrtV1',
             'originalDisplayV1',
+            'subtitleCatSrtV1',
           ],
         });
     try {

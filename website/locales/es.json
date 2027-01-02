@@ -202,6 +202,11 @@
     "history_title": "Cambios recientes",
     "history": [
       [
+        "2027-01-02",
+        "v1.4.27 · Sincronización más rápida de subtítulos",
+        "El reproductor compara palabras clave y tiempos de varias frases aunque falten palabras. Sigue ajustando los subtítulos durante la reproducción."
+      ],
+      [
         "2027-01-01",
         "v1.4.26 · Reintentos de descarga de subtítulos",
         "El reproductor vuelve a intentar la descarga tras un fallo temporal. Si solo hay referencias en la caché, sigue buscando subtítulos descargables y muestra el progreso."

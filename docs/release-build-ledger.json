@@ -557,6 +557,23 @@
       ],
       "fixesCommit": "d626c4b9153ad8da1be416286b95f4cf6b059e4a",
       "scope": "Retry transient subtitle downloads and recover usable originals from incomplete caches."
+    },
+    {
+      "version": "1.4.27+36",
+      "displayVersion": "1.4.27",
+      "status": "allocated",
+      "date": "2027-01-02",
+      "platforms": [
+        "windows-x64",
+        "windows-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "android-arm",
+        "android-arm64",
+        "android-x64"
+      ],
+      "fixesCommit": "f7630cb6d23b134724cbb6a2eeaff199dec94bcb",
+      "scope": "Use sparse timestamps to bootstrap local subtitles and shorten recognition context."
     }
   ]
 }

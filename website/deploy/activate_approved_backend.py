@@ -532,6 +532,24 @@ def subtitle_exec_digest(value):
     return digest(json.dumps(list(match.groups()), separators=(',', ':')).encode())
 
 
+# Only these completed receipts predate the January directory switch.
+# They remain immutable and must never be used for live recovery.
+_PREVIOUS_SUBTITLE_ROOT = Path('/opt/bobtv/live-subtitles/releases/a19e909840332c920219863d42eacbc81d989dfa')
+_PREVIOUS_SUBTITLE_BINDING = '893b083c1aaf119693d8aacdb66df704c88dbd65fab51c1c3d74319a6640c326'
+_CURRENT_SUBTITLE_BINDING = 'c17c6e174339e2b8333d5abdaf33a3f5866e7d37947fe144c0313a4db191b6af'
+_PREVIOUS_SUBTITLE_RECORDS = {
+    '340e0665207b1595ab3f430ad66c38f3e5448b2c': 'd2522e51dd3bddfa20e872f00c1c1ff2a6eb9d82fd466d38ea031546f7964cf9',
+    '3a4ddba7c8050b8ccdf77157b0ddcb95701a1808': 'cd937557929c5c3612c26a08db687efb0ca95a651168bef4fdc5ff79cfb86bc8',
+    '3a6db4fcdc851c3119cd2d904a73badd77b9d25c': 'dab7a71074d2fb5bd2a5f240c9212bbb3a894ef60a0fda81886b44ffc70dd145',
+    '41643329d5935ebb7fc5bab564cdfa5c44d73ea1': 'aa4389370b36f3dc30acfca18933e9edca04e33119b2dd66b6a771ef96a71ea6',
+    '442ca886314527823ea31fadbcc6e820275a9216': 'f353094428a3a3f9783970021420805b02c5dc1d5079aede3739a21eb2a4dae6',
+    '4d5221c5a9a17c556d4f0f8636f42546d979960a': 'fd36ee6a5ae07372bf1a237f10b1375307d3b15d6855abe1ce9415f017a8fceb',
+    '4ecdc3838b5085d688590edb456a07a19e81eff2': 'ee980db814857421992aa1f1bec875a10b63e2d0431391a593085c05e2bf6824',
+    '6f2629315b499775b7a52a56a51af9f0c9ad23ca': 'a4e2bb975340ac95bbe5fdc5426fa0a02426324d03d4c13b3724d2acb53b00e1',
+    '7c3bf917110054fe9755e6658806804b7c498ec3': '0767bb1edd6144ca5f902350e6312e1bd5eb496a0d49b86c1a1d679ebce763f0',
+}
+
+
 class SubtitleResourceRelease:
     """Exact opt-in resource transaction; legacy two-file recovery stays readable."""
     states = frozenset({'prepared', 'stopped', 'installed_0', 'installed_1',
@@ -689,7 +707,27 @@ class SubtitleResourceRelease:
                 raise ValueError('unsafe_subtitle_interrupted_record')
         finally: os.close(fd)
 
-    def load(self):
+    def check_history_set(self, directories):
+        if 'tools/live_subtitles' in self.roots and self.binding() == _CURRENT_SUBTITLE_BINDING:
+            names = {path.name for path in directories}
+            if any('subtitle-resources-' + key not in names for key in _PREVIOUS_SUBTITLE_RECORDS):
+                raise ValueError('missing_previous_subtitle_history')
+
+    def load_history(self):
+        expected = _PREVIOUS_SUBTITLE_RECORDS.get(self.commit)
+        if not expected or self.binding() != _CURRENT_SUBTITLE_BINDING:
+            return self.load()
+        root = _PREVIOUS_SUBTITLE_ROOT
+        self.trusted_directory(root)
+        if root.resolve(strict=True) != root:
+            raise ValueError('unexpected_previous_subtitle_root')
+        historic = SubtitleResourceRelease(self.commit, self.policy, self.plan,
+            {**self.roots, 'tools/live_subtitles': root}, protected=self.protected, unit=self.unit)
+        if historic.binding() != _PREVIOUS_SUBTITLE_BINDING:
+            raise ValueError('changed_previous_subtitle_root')
+        return historic.load(history_digest=expected)
+
+    def load(self, *, history_digest=None):
         self.trusted_directory(self.directory, private=True)
         expected = {'record.json', 'candidate.tar.gz', *(f'{i}.before' for i in range(len(self.names)))}
         members = list(islice(self.directory.iterdir(), 16))
@@ -703,7 +741,11 @@ class SubtitleResourceRelease:
                 continue
             _route_read(path, MAX_FILE * 4 if path.name == 'candidate.tar.gz' else
                         MAX_FILE if path.name.endswith('.before') else 65536)
-        record = json.loads(_route_read(self.directory / 'record.json', 65536))
+        raw = _route_read(self.directory / 'record.json', 65536)
+        record = json.loads(raw)
+        if history_digest is not None and (digest(raw) != history_digest or
+                not isinstance(record, dict) or record.get('state') != 'committed'):
+            raise ValueError('unexpected_previous_subtitle_record')
         if (not isinstance(record, dict) or set(record) != {
                 'schema', 'commit', 'policy', 'binding', 'entries', 'state', 'events'}
                 or record['schema'] != self.schema or record['commit'] != self.commit
@@ -804,6 +846,7 @@ class SubtitleResourceRelease:
             # SHA differs. Unknown records remain protected for formal review.
             directories = list(islice(self.protected.glob('subtitle-resources-*'), 129))
             if len(directories) > 128: raise ValueError('subtitle_journal_scan_limit')
+            self.check_history_set(directories)
             for directory in directories:
                 if directory != self.directory:
                     self.trusted_directory(directory, private=True)
@@ -815,7 +858,7 @@ class SubtitleResourceRelease:
                             self.roots, control=self.control, protected=self.protected,
                             unit=self.unit, health=self.health, pause=self.pause)
                         if prior.directory != directory: raise ValueError('subtitle_journal_name_mismatch')
-                        record = prior.load()
+                        record = prior.load_history()
                     except (KeyError, TypeError, AttributeError):
                         raise ValueError('invalid_subtitle_prior_journal') from None
                     if record['state'] not in self.finished:
@@ -903,6 +946,8 @@ def subtitle_history_barrier(plan, roots, consumers):
         directories = list(islice(probe.protected.glob('subtitle-resources-*'), 129))
         if len(directories) > 128:
             raise ValueError('subtitle_journal_scan_limit')
+        probe.roots = roots
+        probe.check_history_set(directories)
         for directory in directories:
             try:
                 probe.trusted_directory(directory, private=True)
@@ -913,7 +958,7 @@ def subtitle_history_barrier(plan, roots, consumers):
                     roots, protected=probe.protected)
                 if prior.directory != directory:
                     raise ValueError('subtitle_journal_name_mismatch')
-                record = prior.load()
+                record = prior.load_history()
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 raise ValueError('subtitle_transaction_state_unknown') from None
             if record['state'] not in prior.finished:

@@ -621,6 +621,55 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
         hub.cache = cache
         return hub, cache, row, policy, save
 
+    def test_original_picker_omits_subtitle_cat_and_recovers_stale_pin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, _, _, _, _ = self.fixture(directory)
+            row = hub.candidates[0]
+            row['provenance']['en'] = dict(provider='OpenSubtitles via Stremio', sha256='1'*64,
+                imdbId='tt1416801', identityLookup='https://opensubtitles-v3.strem.io/subtitles/movie/tt1416801.json',
+                url='https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/1')
+            row['tracks']['zh-CN'] = [dict(c, text='字幕'+str(c['index'])) for c in row['tracks']['en']]
+            row['provenance']['zh-CN'] = dict(provider='Subtitle Cat')
+            hub.candidates = [row]
+            pin = hub.variant_catalog().track(row, 'zh-CN')['id']
+            token = hub.create(hub.source, None, 'zh-CN', ['clientClockV1', RESOURCE_TIMELINE_FEATURE,
+                               'localAlignmentOnlyV1', 'originalSrtV1', 'originalDisplayV1'])
+            hub.set_language(token, 'zh-CN', variant=pin)
+            response = hub.response(token)
+            status = response['subtitleStatus']
+            self.assertEqual([v['language'] for v in status['variantCandidates']], ['en'])
+            self.assertIsNone(status['selectedVariantId'])
+            self.assertEqual(status['resourceLanguages'], ['en'])
+            self.assertEqual(response['resourceManifest']['resources'][0]['languages'], ['en'])
+
+    def test_subtitle_cat_direct_pair_requires_capability_and_film_binding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hub, _, _, _, _ = self.fixture(directory)
+            row = hub.candidates[0]
+            label = 'Film.2011.720p-[TEST].ENG'
+            row['tracks']['zh-CN'] = [dict(c, text='字幕'+str(c['index'])) for c in row['tracks']['en']]
+            for tag, number in [('en', '1'), ('zh-CN', '2')]:
+                row['provenance'][tag] = dict(provider='Subtitle Cat', language=tag, label=label,
+                    sha256=number*64, url=f'https://www.subtitlecat.com/subs/{number}/{label}-{tag}.srt')
+            hub.candidates = [row]
+            features = ['clientClockV1', RESOURCE_TIMELINE_FEATURE, 'localAlignmentOnlyV1',
+                        'originalSrtV1', 'originalDisplayV1']
+            legacy = hub.create(hub.source, None, 'zh-CN', features)
+            token = hub.create(hub.source, None, 'zh-CN', features+['subtitleCatSrtV1'])
+            def resources(t=token):
+                return hub.response(t)['resourceManifest']['resources']
+            self.assertEqual(resources(legacy), [])
+            paired, = resources()
+            self.assertEqual(paired['languages'], ['en', 'zh-CN'])
+            self.assertEqual(paired['displaySrt']['originalSrt']['fileId'], f'cat:2/{label}-zh-CN.srt')
+            self.assertNotIn('https:', json.dumps(paired))
+            hub.set_language(token, 'zh-CN', variant=paired['variantIds'][-1])
+            self.assertEqual(resources(), [paired])
+            with patch.dict(row['provenance']['zh-CN'], url='https://other.example/subs/2/'+label+'-zh-CN.srt'):
+                self.assertEqual(resources()[0]['languages'], ['en'])
+            with patch.dict(hub.resource_identity, year=2012):
+                self.assertEqual(resources(), [])
+
     def test_late_display_file_keeps_original_clock_and_requires_bound_timing(self):
         with tempfile.TemporaryDirectory() as directory:
             hub, _, _, _, save = self.fixture(directory)
@@ -641,6 +690,8 @@ class ResourceNegotiationCompatibilityTests(unittest.TestCase):
             row['provenance']['zh-CN'] = facts(2)
             hub.candidates = [row]
             self.assertEqual(resource(legacy), en)
+            self.assertEqual(hub.response(legacy)['subtitleStatus']['resourceLanguages'], ['en'])
+            self.assertIn('zh-CN', hub.response(token)['subtitleStatus']['resourceLanguages'])
             paired = resource()
             self.assertEqual(paired['version'], en['version'])
             self.assertEqual(paired['languages'], ['en','zh-CN'])

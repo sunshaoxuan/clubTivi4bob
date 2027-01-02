@@ -74,10 +74,12 @@ class SubtitleVariants:
     def matching(self, variant_id):
         return self._by_id.get(variant_id, ())
 
-    def choices(self, reference, pinned=None):
+    def choices(self, reference, pinned=None, allowed=None):
         result = []
         for language in LANGUAGES:
             options = self._choices[language]
+            if allowed is not None:
+                options = [v for v in options if id(v) in allowed]
             unique = {}
             active = self.track(reference, language)
             choice = next((option for option in options if option['id'] == pinned), None) if pinned else None
@@ -87,7 +89,8 @@ class SubtitleVariants:
                 unique.setdefault(option['id'],option)
             # A pinned AI edition remains addressable during clock acquisition.
             if choice and choice['generated']:add(choice)
-            add(active)
+            if allowed is None or id(active) in allowed:
+                add(active)
             add(choice)
             used_providers = {choice['provider'] for choice in unique.values()}
             for option in options:

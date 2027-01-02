@@ -22,7 +22,7 @@ from resource_limits import DISCOVERY, DiscoveryDeferred, clock_event, workspace
 from subtitle_ai import CHINESE, TARGET_NAMES
 from subtitle_edition import (track_fingerprint, translation_fingerprint, rebase_translation,
                               source_language, source_track, source_facts, timing_evidence)
-from subtitle_catalog import discover, LANGUAGES, SOURCE_LANGUAGES
+from subtitle_catalog import discover, LANGUAGES, SOURCE_LANGUAGES, matches_movie_title
 from subtitle_variants import SubtitleVariants, UNCHANGED
 from service import reviewed_pilot_source
 from transport_clock import clock as source_clock, project as project_clock
@@ -44,24 +44,40 @@ _RESOURCE_EXPORTS = OrderedDict()
 _RESOURCE_EXPORT_LOCK = threading.RLock()
 
 
-def original_locator(programme_key, identity, candidate, catalog, *, track=None):
+def original_locator(programme_key, identity, candidate, catalog, *, track=None, subtitle_cat=False):
     """Return an opaque media ID and integrity metadata only, never a URL or file."""
     imdb = identity.get('imdbId')
     language = track or source_language(candidate)
     facts = candidate.get('provenance', {}).get(language, {})
     cues = candidate['tracks'].get(language)
     if (not identity.get('identityEvidence') or not isinstance(imdb, str)
-            or not re.fullmatch(r'tt[0-9]{7,10}', imdb) or facts.get('imdbId') != imdb
-            or facts.get('provider') != 'OpenSubtitles via Stremio'
-            or facts.get('identityLookup') != f'https://opensubtitles-v3.strem.io/subtitles/movie/{imdb}.json'
+            or not re.fullmatch(r'tt[0-9]{7,10}', imdb)
             or facts.get('generated') or facts.get('partial')
             or facts.get('clientDeliveryAllowed', True) is not True
             or not isinstance(facts.get('url'), str) or language not in SOURCE_LANGUAGES
             or not cues or not 3 <= len(cues) <= 20000):
         return None
-    match = re.fullmatch(r'https://subs5[.]strem[.]io/en/download/subencoding-stremio-utf8/src-api/file/([1-9][0-9]{0,14})', facts['url'])
+    if subtitle_cat and facts.get('provider') == 'Subtitle Cat':
+        # Only known provider paths bound to this guide film. Never send a
+        # server-selected host, arbitrary URL, query or redirect to the client.
+        match = re.fullmatch(r'https://www[.]subtitlecat[.]com/subs/([1-9][0-9]{0,7})/([A-Za-z0-9][A-Za-z0-9._()\[\]-]{0,199})-'
+                             + re.escape(language) + r'[.]srt', facts['url'])
+        if (not match or facts.get('imdbId') not in (None, imdb)
+                or facts.get('language') != language or facts.get('label') != match[2]
+                or not isinstance(identity.get('title'), str)
+                or not matches_movie_title(match[2], identity['title'], identity.get('subtitleYear') or identity.get('year'))):
+            return None
+        file_id = f'cat:{match[1]}/{match[2]}-{language}.srt'
+    else:
+        if (facts.get('imdbId') != imdb or facts.get('provider') != 'OpenSubtitles via Stremio'
+                or facts.get('identityLookup') != f'https://opensubtitles-v3.strem.io/subtitles/movie/{imdb}.json'):
+            return None
+        match = re.fullmatch(r'https://subs5[.]strem[.]io/en/download/subencoding-stremio-utf8/src-api/file/([1-9][0-9]{0,14})', facts['url'])
+        if not match:
+            return None
+        file_id = match[1]
     digest = facts.get('sha256')
-    if not match or not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
+    if not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest):
         return None
     if isinstance(cues, CachedCues) and cues.digest != digest:
         return None
@@ -72,7 +88,7 @@ def original_locator(programme_key, identity, candidate, catalog, *, track=None)
     return dict(id=resource, version=digest, referenceVersion=reference,
                 sourceLanguage=language, languages=[language], variantIds=[variant] if variant else [],
                 identityVerified=True, deliveryAllowed=False,
-                originalSrt=dict(fileId=match[1], imdbId=imdb, cueCount=len(cues)))
+                originalSrt=dict(fileId=file_id, imdbId=imdb, cueCount=len(cues)))
 
 
 def export_resource(programme_key, identity, candidate, languages, catalog, permitted,
@@ -651,6 +667,7 @@ class TextHub:
                 raise ValueError('resource_timeline_required')
             resources=requested and (strict or not callable(configured) or configured() is not False)
             self.sessions[token]=dict(source=source,lastAccess=time.time(),language=language,epoch=None,asset=None,reference=None,rate=1.,intercept=None,points={},windows=[],lastObservation=-1,programmeKey=self.programme['key'],ad=False,lastWindow=None,unmatchedWindows=0,exhausted=False,pendingAnchors={},localResources=resources,resourceTimelineRequested=requested,localAlignmentOnly=strict,
+                                      subtitleCat='subtitleCatSrtV1' in features,
                                       originalDisplay='originalDisplayV1' in features,
                                       originalSrt=strict and 'originalSrtV1' in features
                                       and callable(configured) and configured() is False)
@@ -686,6 +703,45 @@ class TextHub:
                 and self._current_resource_identity(session, identity)
                 and self.cache.client_delivery_configured() is False)
 
+    def _original_file(self, session, identity, candidate, catalog, languages, pinned):
+        cat = session.get('subtitleCat', False)
+        locator = original_locator(self.programme['key'], identity, candidate, catalog, subtitle_cat=cat)
+        if locator and session.get('originalDisplay') and locator['sourceLanguage'] == 'en':
+            # Keep English as the sole acoustic clock. A second verified
+            # provider file is optional and is never served by this hub.
+            for tag in languages:
+                if not tag or tag == 'en':
+                    continue
+                display = original_locator(self.programme['key'], identity, candidate, catalog, track=tag, subtitle_cat=cat)
+                if (not display or not display['variantIds']
+                        or (pinned and display['variantIds'] != [pinned])
+                        or display['version'] == locator['version']
+                        or display['originalSrt']['fileId'] == locator['originalSrt']['fileId']
+                        or not timing_evidence(source_track(candidate), candidate['tracks'][tag],
+                                               source_facts(candidate), candidate['provenance'][tag])):
+                    continue
+                locator['displaySrt'] = display
+                locator['languages'].append(tag)
+                locator['variantIds'].extend(display['variantIds'])
+                break
+        if locator and (not pinned or pinned in locator['variantIds']):
+            return locator
+
+    def _original_choices(self, session, catalog):
+        # Resolve each edition independently before deduplication and the
+        # three-choice cap. A pin can expose files outside the automatic set.
+        allowed = {}
+        identity = getattr(self, 'resource_identity', None)
+        if not self._current_resource_identity(session, identity):
+            return allowed
+        for candidate in self.candidates or ():
+            for tag in candidate['tracks']:
+                choice = catalog.track(candidate, tag)
+                if choice and self._original_file(session, identity, candidate, catalog,
+                                                  (tag,), choice['id']):
+                    allowed[id(choice)] = choice['id']
+        return allowed
+
     def resource_exports(self, session):
         identity = getattr(self, 'resource_identity', None)
         previous = session.pop('resourceReference', None)
@@ -711,26 +767,9 @@ class TextHub:
                                    languages, catalog, permitted,
                                    related=self.candidates, acoustic_language=hint, pinned=pinned)
             if not item and direct:
-                locator = original_locator(self.programme['key'], identity, candidate, catalog)
-                if locator and session.get('originalDisplay') and locator['sourceLanguage'] == 'en':
-                    # Keep English as the sole acoustic clock. A second verified
-                    # provider file is optional and is never served by this hub.
-                    for tag in languages if pinned else (session['language'], alternate):
-                        if not tag or tag == 'en':
-                            continue
-                        display = original_locator(self.programme['key'], identity, candidate, catalog, track=tag)
-                        if (not display or not display['variantIds']
-                                or (pinned and display['variantIds'] != [pinned])
-                                or display['version'] == locator['version']
-                                or display['originalSrt']['fileId'] == locator['originalSrt']['fileId']
-                                or not timing_evidence(source_track(candidate), candidate['tracks'][tag],
-                                                       source_facts(candidate), candidate['provenance'][tag])):
-                            continue
-                        locator['displaySrt'] = display
-                        locator['languages'].append(tag)
-                        locator['variantIds'].extend(display['variantIds'])
-                        break
-                if locator and (not pinned or pinned in locator['variantIds']):
+                locator = self._original_file(session, identity, candidate, catalog,
+                                              languages if pinned else (session['language'], alternate), pinned)
+                if locator:
                     item = locator, None
             if not item:
                 continue
@@ -745,6 +784,13 @@ class TextHub:
                     result[existing] = (*item, candidate)
             elif len(result) < 3:
                 result.append((*item, candidate))
+            elif direct and session.get('subtitleCat') and session['language'] in item[0]['languages']:
+                for index in reversed(range(len(result))):
+                    if session['language'] not in result[index][0]['languages']:
+                        result[index] = (*item, candidate)
+                        break
+        if direct and session.get('subtitleCat'):
+            result.sort(key=lambda row: session['language'] not in row[0]['languages'])
         authorized = [row[2] for row in result]
         if authorized:
             session['resourceReference'] = next((row for row in authorized if row is previous), authorized[0])
@@ -1357,6 +1403,12 @@ class TextHub:
             catalog = self.variant_catalog()
             reference = session.get('reference') if current else None
             pinned = session.get('variantId') if current else None
+            allowed = None
+            if current and session.get('originalSrt') and self.cache.client_delivery_configured() is False:
+                allowed = self._original_choices(session, catalog)
+                if pinned and self.candidates is not None and pinned not in allowed.values():
+                    session.pop('variantId', None)
+                    pinned = None
             phase = ('programme_unavailable' if not valid else
                      'service_unavailable' if self.discovery_error else
                      'searching' if self.candidates is None else
@@ -1364,7 +1416,7 @@ class TextHub:
                      'synchronizing' if session.get('semanticState',{}).get('inFlight') or self.drafting_clock(session) else
                      'unavailable' if not self.candidates or session['exhausted'] else
                      'matched' if reference else 'synchronizing')
-            choices = catalog.choices(reference, pinned) if valid else []
+            choices = catalog.choices(reference, pinned, allowed) if valid else []
             if pinned:
                 active = pinned if catalog.supports(reference, pinned) and not session.get('ad') else None
             else:
@@ -1390,7 +1442,7 @@ class TextHub:
             retry_after = max(0, math.ceil(getattr(self, 'deferred_until', 0) - time.monotonic()))
             status = dict(phase=phase, translation=translation, candidateCount=len(self.candidates or []),
                           searchingLanguages=sorted(searching) if valid else [],
-                          resourceLanguages=sorted({choice['language'] for choice in choices}) or discovered_languages,
+                          resourceLanguages=sorted({choice['language'] for choice in choices}) or (discovered_languages if allowed is None else []),
                           sourceLanguages=discovered_source_languages,
                           availableLanguages=available,
                           cacheHit=bool(self.candidates and all(candidate.get('cacheHit') for candidate in self.candidates)),
